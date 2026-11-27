@@ -13,6 +13,7 @@
     hash2D,
     fbm2D,
     getClimate,
+    getRegionInfo,
     getBiomeName,
     getNearestVillage,
     getNearestWaystone,
@@ -514,7 +515,7 @@
     const tPos = new Float32Array(vCount * 3),
       tNorm = new Float32Array(vCount * 3),
       tBiome = new Float32Array(vCount * 4),
-      tGround = new Float32Array(vCount * 2);
+      tGround = new Float32Array(vCount * 3);
     const wPos = new Float32Array(vCount * 3),
       wDep = new Float32Array(vCount);
     let minY = 999,
@@ -555,24 +556,34 @@
           v && v.dist < v.radius * 0.92
             ? 1.0 - smoothstep(v.radius * 0.45, v.radius * 0.92, v.dist)
             : 0;
-        const autumn =
-          smoothstep(0.56, 0.36, c.temp) * smoothstep(0.62, 0.35, c.moisture);
-        const meadow =
-          smoothstep(0.55, 0.72, c.temp) * smoothstep(0.55, 0.32, c.moisture);
-        const snow = clamp(
-          smoothstep(24.0, 38.0, h) +
-            smoothstep(0.36, 0.24, c.temp) * smoothstep(2.0, 6.0, h),
+        const autumn = clamp(
+          smoothstep(0.56, 0.36, c.temp) * smoothstep(0.62, 0.35, c.moisture) +
+            c.wMoorland * 0.78,
           0,
           1,
         );
-        const forestMask = smoothstep(
-          0.56,
-          0.72,
-          fbm2D(wx * 0.018, wz * 0.018, 2, 809),
+        const meadow = clamp(
+          smoothstep(0.55, 0.72, c.temp) * smoothstep(0.55, 0.32, c.moisture) +
+            c.wDolomites * 0.65,
+          0,
+          1,
+        );
+        const snow = clamp(
+          smoothstep(0.36, 0.22, c.temp) * smoothstep(4.0, 10.0, h) +
+            smoothstep(48.0, 72.0, h) * smoothstep(0.45, 0.28, c.temp),
+          0,
+          1,
+        );
+        const rawForest = fbm2D(wx * 0.018, wz * 0.018, 2, 809);
+        const sparseWeight = clamp(c.wDolomites + c.wMoorland, 0, 1);
+        const forestMask = lerp(
+          smoothstep(0.32, 0.68, rawForest),
+          smoothstep(0.56, 0.72, rawForest),
+          sparseWeight,
         );
         const canopyZone =
           smoothstep(WATER_LEVEL + 0.85, WATER_LEVEL + 2.5, h) *
-          (1.0 - smoothstep(20.0, 28.0, h)) *
+          (1.0 - smoothstep(24.0, 28.0, h)) *
           smoothstep(0.72, 0.88, nyNorm) *
           (v && v.dist < v.radius + 4.5
             ? smoothstep(v.radius + 1.5, v.radius + 4.5, v.dist)
@@ -590,7 +601,7 @@
         vertAO = applyPropAO(lists.snags, wx, wz, 2.0, 0.2, vertAO);
         vertAO = applyPropAO(lists.boulders, wx, wz, 1.8, 0.24, vertAO);
 
-        const i2 = vi * 2,
+        const i2 = vi * 3,
           i3 = vi * 3,
           i4 = vi * 4;
         tPos[i3] = wx;
@@ -605,6 +616,7 @@
         tBiome[i4 + 3] = vPath;
         tGround[i2] = clamp(vertAO, 0.38, 1.0);
         tGround[i2 + 1] = forestMask * canopyZone;
+        tGround[i2 + 2] = c.wDolomites;
         const dep = WATER_LEVEL - h;
         if (dep > -0.35) hasWater = true;
         wPos[i3] = wx;
@@ -628,7 +640,7 @@
     addB(0, tPos, 3);
     addB(1, tNorm, 3);
     addB(2, tBiome, 4);
-    addB(3, tGround, 2);
+    addB(3, tGround, 3);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gridIBO);
 
     let wVAO = null;
@@ -760,7 +772,7 @@
     const tPos = new Float32Array(vCount * 3),
       tNorm = new Float32Array(vCount * 3),
       tBiome = new Float32Array(vCount * 4),
-      tGround = new Float32Array(vCount * 2);
+      tGround = new Float32Array(vCount * 3);
     const wPos = new Float32Array(vCount * 3),
       wDep = new Float32Array(vCount);
     let vi = 0;
@@ -783,27 +795,37 @@
         const invN = 1 / Math.hypot(nx, ny, nz);
         const nyNorm = ny * invN;
         const c = getClimate(wx, wz);
-        const autumn =
-          smoothstep(0.56, 0.36, c.temp) * smoothstep(0.62, 0.35, c.moisture);
-        const meadow =
-          smoothstep(0.55, 0.72, c.temp) * smoothstep(0.55, 0.32, c.moisture);
-        const snow = clamp(
-          smoothstep(24.0, 38.0, hRaw) +
-            smoothstep(0.36, 0.24, c.temp) * smoothstep(2.0, 6.0, hRaw),
+        const autumn = clamp(
+          smoothstep(0.56, 0.36, c.temp) * smoothstep(0.62, 0.35, c.moisture) +
+            c.wMoorland * 0.78,
           0,
           1,
         );
-        const forestMask = smoothstep(
-          0.56,
-          0.72,
-          fbm2D(wx * 0.018, wz * 0.018, 2, 809),
+        const meadow = clamp(
+          smoothstep(0.55, 0.72, c.temp) * smoothstep(0.55, 0.32, c.moisture) +
+            c.wDolomites * 0.65,
+          0,
+          1,
+        );
+        const snow = clamp(
+          smoothstep(0.36, 0.22, c.temp) * smoothstep(4.0, 10.0, hRaw) +
+            smoothstep(48.0, 72.0, hRaw) * smoothstep(0.45, 0.28, c.temp),
+          0,
+          1,
+        );
+        const rawForest = fbm2D(wx * 0.018, wz * 0.018, 2, 809);
+        const sparseWeight = clamp(c.wDolomites + c.wMoorland, 0, 1);
+        const forestMask = lerp(
+          smoothstep(0.32, 0.68, rawForest),
+          smoothstep(0.56, 0.72, rawForest),
+          sparseWeight,
         );
         const canopyZone =
           smoothstep(WATER_LEVEL + 0.85, WATER_LEVEL + 2.5, hRaw) *
-          (1.0 - smoothstep(20.0, 28.0, hRaw)) *
+          (1.0 - smoothstep(24.0, 28.0, hRaw)) *
           smoothstep(0.72, 0.88, nyNorm);
 
-        const i2 = vi * 2,
+        const i2 = vi * 3,
           i3 = vi * 3,
           i4 = vi * 4;
         tPos[i3] = wx;
@@ -818,6 +840,7 @@
         tBiome[i4 + 3] = 0;
         tGround[i2] = 1.0 - forestMask * canopyZone * 0.25;
         tGround[i2 + 1] = forestMask * canopyZone;
+        tGround[i2 + 2] = c.wDolomites;
 
         const dep = WATER_LEVEL - hRaw;
         wPos[i3] = wx;
@@ -869,7 +892,7 @@
     addB(0, tPos, 3);
     addB(1, tNorm, 3);
     addB(2, tBiome, 4);
-    addB(3, tGround, 2);
+    addB(3, tGround, 3);
     const tIBO = gl.createBuffer();
     bufs.push(tIBO);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, tIBO);
@@ -1179,6 +1202,34 @@
     }
     cand.sort((a, b) => a.d - b.d);
     swoopTo(cand[0].name, cand[0].x, cand[0].y, cand[0].z);
+  }
+  function startSwoopToRegion() {
+    const cur = getRegionInfo(player.x, player.z);
+    let best = null;
+    for (let r = 240; r <= 1500 && !best; r += 160) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const sx = player.x + Math.cos(a) * r;
+        const sz = player.z + Math.sin(a) * r;
+        const reg = getRegionInfo(sx, sz);
+        if (reg.id === cur.id) continue;
+        if (!discoveredRegions.has(reg.id)) {
+          best = { name: reg.name, x: sx, z: sz };
+          break;
+        }
+        if (!best) best = { name: reg.name, x: sx, z: sz };
+      }
+    }
+    if (!best) {
+      showToast("No other geological province in range");
+      return;
+    }
+    swoopTo(
+      best.name,
+      best.x,
+      Math.max(getTerrainHeight(best.x, best.z) + 14.0, 24.0),
+      best.z,
+    );
   }
 
   function renderJournal() {
@@ -1677,6 +1728,7 @@
     uiTimer += dt;
     if (uiTimer > 0.3) {
       uiTimer = 0;
+      updateRegionHUD();
       $("biome-val").textContent = getBiomeName(
         player.x,
         player.z,
@@ -1686,7 +1738,21 @@
     }
   }
 
-  // ─── Render Loop ────────────────────────────────────────────────────────
+  const discoveredRegions = new Set();
+  let lastRegionId = null;
+  function updateRegionHUD() {
+    const reg = getRegionInfo(player.x, player.z);
+    if (reg.id !== lastRegionId) {
+      const firstInit = lastRegionId === null;
+      lastRegionId = reg.id;
+      if (!discoveredRegions.has(reg.id)) {
+        discoveredRegions.add(reg.id);
+        if (!firstInit) showToast(`Discovered ${reg.name}`);
+      } else if (!firstInit) {
+        showToast(`Entering ${reg.name}`);
+      }
+    }
+  }
   const emptyVAO = gl.createVertexArray();
   const pointLightBuf = new Float32Array(32),
     chimneyBuf = new Float32Array(64),
@@ -3009,6 +3075,7 @@
     $("t-lantern").onclick = toggleLantern;
     $("t-attune").onclick = attuneWaystone;
     $("swoop-btn").onclick = startSwoopToLandmark;
+    $("region-btn").onclick = startSwoopToRegion;
     $("minimap-wrap").onclick = startSwoopToLandmark;
     $("tour-btn").onclick = toggleTour;
     $("journal-btn").onclick = toggleJournal;
@@ -3088,6 +3155,7 @@
       else if (e.code === "KeyL") toggleLantern();
       else if (e.code === "KeyE") attuneWaystone();
       else if (e.code === "KeyG") startSwoopToLandmark();
+      else if (e.code === "KeyX") startSwoopToRegion();
       else if (e.code === "KeyV") toggleTour();
       else if (e.code === "KeyJ") toggleJournal();
       else if (e.code === "KeyT") toggleFreeze();

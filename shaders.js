@@ -240,15 +240,15 @@
     progs.terrain = createProgram(
       gl,
       `
-      layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNorm; layout(location=2) in vec4 aBiome; layout(location=3) in vec2 aGroundData;
+      layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNorm; layout(location=2) in vec4 aBiome; layout(location=3) in vec3 aGroundData;
       uniform mat4 uViewProj;
-      out vec3 vWorldPos, vNorm; out vec4 vBiome; out float vAO, vForest;
-      void main(){ vWorldPos=aPos; vNorm=aNorm; vBiome=aBiome; vAO=aGroundData.x; vForest=aGroundData.y; gl_Position=uViewProj*vec4(aPos,1.0); }
+      out vec3 vWorldPos, vNorm; out vec4 vBiome; out float vAO, vForest, vDolomite;
+      void main(){ vWorldPos=aPos; vNorm=aNorm; vBiome=aBiome; vAO=aGroundData.x; vForest=aGroundData.y; vDolomite=aGroundData.z; gl_Position=uViewProj*vec4(aPos,1.0); }
     `,
       `
       uniform sampler2D uSoilAlb, uSoilNR, uRockAlb, uRockNR;
       uniform float uWetness, uRain, uTime;
-      in vec3 vWorldPos, vNorm; in vec4 vBiome; in float vAO, vForest;
+      in vec3 vWorldPos, vNorm; in vec4 vBiome; in float vAO, vForest, vDolomite;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
 
       vec3 triplanarCol(sampler2D t, vec3 p, vec3 n, float sc){
@@ -274,6 +274,7 @@
         vec3 soilA = mix(texture(uSoilAlb, uv).rgb, texture(uSoilAlb, uv*0.37 + 0.41).rgb, 0.45);
         vec4 soilNR = texture(uSoilNR, uv);
         vec3 rockA = triplanarCol(uRockAlb, vWorldPos, N, 0.14);
+        rockA = mix(rockA * vec3(0.46, 0.48, 0.52), rockA, vDolomite);
 
         // Low-frequency macro tint to break up distance tiling
         float macro = vnoise(vWorldPos.xz * 0.032);

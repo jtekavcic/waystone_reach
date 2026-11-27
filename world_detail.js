@@ -93,16 +93,49 @@
     const cont = fbm2D(x * 0.0024, z * 0.0024, 3, 17);
     const temp = fbm2D(x * 0.0031 + 19.2, z * 0.0031 - 11.4, 3, 53);
     const moisture = fbm2D(x * 0.0035 - 7.8, z * 0.0035 + 23.1, 3, 89);
-    return { cont, temp, moisture };
+    const region = fbm2D(x * 0.0009 + 31.4, z * 0.0009 - 17.8, 3, 419);
+
+    let wCoast = 1.0 - smoothstep(0.32, 0.44, region);
+    let wWoodland =
+      smoothstep(0.32, 0.44, region) * (1.0 - smoothstep(0.47, 0.57, region));
+    let wMoorland =
+      smoothstep(0.47, 0.57, region) * (1.0 - smoothstep(0.58, 0.68, region));
+    let wDolomites = smoothstep(0.58, 0.68, region);
+    const wSum = wCoast + wWoodland + wMoorland + wDolomites || 1;
+    wCoast /= wSum;
+    wWoodland /= wSum;
+    wMoorland /= wSum;
+    wDolomites /= wSum;
+
+    return {
+      cont,
+      temp,
+      moisture,
+      region,
+      wCoast,
+      wWoodland,
+      wMoorland,
+      wDolomites,
+    };
+  }
+
+  function getRegionInfo(x, z) {
+    const c = getClimate(x, z);
+    const weights = [
+      { id: "dolomites", name: "Dolomites Basin", w: c.wDolomites },
+      { id: "coast", name: "Tidebound Coast", w: c.wCoast },
+      { id: "woodland", name: "Whispering Woods", w: c.wWoodland },
+      { id: "moorland", name: "Amber Moorland", w: c.wMoorland },
+    ];
+    weights.sort((a, b) => b.w - a.w);
+    return { ...weights[0], ...c };
   }
 
   function getBiomeName(x, z, h) {
     if (h < WATER_LEVEL + 0.55) return "Coastal Bay";
-    const c = getClimate(x, z);
-    if (h > 13.5 || c.temp < 0.34) return "Alpine Peaks";
-    if (c.temp > 0.62 && c.moisture < 0.48) return "Highland Meadow";
-    if (c.temp < 0.52 && c.moisture < 0.56) return "Autumn Grove";
-    return "Woodland";
+    const reg = getRegionInfo(x, z);
+    if (reg.id === "dolomites" && h > 26.0) return "Dolomites Spires";
+    return reg.name;
   }
 
   function getRawHeight(x, z) {
@@ -115,30 +148,77 @@
       wz = z + warpZ;
 
     const c = getClimate(wx, wz);
-    const seaDip = (1.0 - smoothstep(0.24, 0.40, c.cont)) * 5.5;
+    const { wCoast, wWoodland, wMoorland, wDolomites } = c;
 
-    // Layer 1: Sweeping meadows (very low-frequency, gentle sine/fBM base: ~2m to 18m)
-    const meadowWave =
-      Math.sin(wx * 0.0075) * Math.cos(wz * 0.0068) * 0.5 + 0.5;
-    const meadowFbm = fbm2D(wx * 0.0045, wz * 0.0045, 3, 101);
-    const meadows = 2.0 + meadowFbm * 10.5 + meadowWave * 5.5 - seaDip;
+    // 1. Dolomites Basin: sweeping meadows (2m..18m) + abrupt serrated limestone massifs (90m..140m)
+    let hDolomites = 0;
+    if (wDolomites > 0.001) {
+      const meadowWave =
+        Math.sin(wx * 0.0075) * Math.cos(wz * 0.0068) * 0.5 + 0.5;
+      const meadowFbm = fbm2D(wx * 0.0045, wz * 0.0045, 3, 101);
+      const dMeadows = 2.0 + meadowFbm * 10.5 + meadowWave * 5.5;
+      const massifMask = fbm2D(wx * 0.0026 + 13.7, wz * 0.0026 - 9.2, 3, 211);
+      const massifZone = smoothstep(0.62, 0.85, massifMask);
+      const ridge =
+        1.0 - Math.abs(fbm2D(wx * 0.0075, wz * 0.0075, 3, 227) * 2.0 - 1.0);
+      const flute =
+        1.0 - Math.abs(vnoise2D(wx * 0.048, wz * 0.048, 251) * 2.0 - 1.0);
+      const spire =
+        Math.pow(ridge, 1.35) * (0.76 + 0.24 * Math.pow(flute, 1.8));
+      const massifAmp = 90.0 + 50.0 * smoothstep(0.68, 0.92, massifMask);
+      hDolomites = dMeadows + massifZone * spire * massifAmp;
+    }
 
-    // Layer 2: Abrupt vertical limestone massifs erupting out of flat meadows
-    const massifMask = fbm2D(wx * 0.0026 + 13.7, wz * 0.0026 - 9.2, 3, 211);
-    const massifZone = smoothstep(0.62, 0.85, massifMask);
-    const ridge =
-      1.0 - Math.abs(fbm2D(wx * 0.0075, wz * 0.0075, 3, 227) * 2.0 - 1.0);
-    const flute =
-      1.0 - Math.abs(vnoise2D(wx * 0.048, wz * 0.048, 251) * 2.0 - 1.0);
-    const spire =
-      Math.pow(ridge, 1.35) * (0.76 + 0.24 * Math.pow(flute, 1.8));
-    const massifAmp = 90.0 + 50.0 * smoothstep(0.68, 0.92, massifMask);
-    const massifs = massifZone * spire * massifAmp;
+    // 2. Coastal Archipelago & Fjords: lower continental baseline with coves & sea cliffs
+    let hCoast = 0;
+    if (wCoast > 0.001) {
+      const coastCont = (c.cont - 0.52) * 24.0;
+      const fjordRidge =
+        1.0 - Math.abs(fbm2D(wx * 0.009, wz * 0.009, 3, 193) * 2.0 - 1.0);
+      hCoast =
+        coastCont +
+        (fbm2D(wx * 0.012, wz * 0.012, 3, 179) - 0.45) * 9.0 +
+        Math.pow(fjordRidge, 2.0) * 10.5;
+    }
+
+    // 3. Ancient Woodland & Rolling Hills: original Waystone Reach terrain
+    let hWoodland = 0;
+    if (wWoodland > 0.001) {
+      const wCont = (c.cont - 0.41) * 24.0;
+      const wHigh = smoothstep(0.36, 0.72, c.cont);
+      const wHills =
+        (fbm2D(wx * 0.011, wz * 0.011, 4, 101) - 0.45) *
+        (10.5 + wHigh * 6.5);
+      const wR1 =
+        1.0 - Math.abs(fbm2D(wx * 0.0085, wz * 0.0085, 3, 211) * 2.0 - 1.0);
+      const wR2 =
+        1.0 - Math.abs(vnoise2D(wx * 0.022, wz * 0.022, 227) * 2.0 - 1.0);
+      const wPeaks =
+        (Math.pow(wR1, 2.2) * 0.8 + Math.pow(wR2, 2.6) * 0.2) *
+        smoothstep(0.45, 0.78, c.cont) *
+        21.5;
+      hWoodland = wCont + wHills + wPeaks;
+    }
+
+    // 4. Autumn Highlands / Moorland: broad windswept ridges & granite tors
+    let hMoorland = 0;
+    if (wMoorland > 0.001) {
+      const mBroad =
+        (fbm2D(wx * 0.0042, wz * 0.0042, 3, 263) - 0.35) * 24.0 + 4.5;
+      const mRidge =
+        1.0 - Math.abs(fbm2D(wx * 0.0068, wz * 0.0068, 3, 277) * 2.0 - 1.0);
+      hMoorland = mBroad + Math.pow(mRidge, 1.7) * 14.5;
+    }
 
     const detail =
-      (vnoise2D(x * 0.065, z * 0.065, 307) - 0.5) * (0.35 + massifZone * 1.4);
+      (vnoise2D(x * 0.065, z * 0.065, 307) - 0.5) * (0.4 + wDolomites * 0.8);
 
-    let h = meadows + massifs + detail;
+    let h =
+      hCoast * wCoast +
+      hWoodland * wWoodland +
+      hMoorland * wMoorland +
+      hDolomites * wDolomites +
+      detail;
 
     // Coastal shaping: gentle sandy beaches in sheltered areas, steeper headlands where cliffMask is high
     if (h > -2.5 && h < 2.2) {
@@ -1696,25 +1776,35 @@
       if (lh && lh.dist < 7.5) continue;
 
       const c = getClimate(x, z);
-      const forestMask = smoothstep(
-        0.56,
-        0.72,
-        fbm2D(x * 0.018, z * 0.018, 2, 809),
+      const rawForest = fbm2D(x * 0.018, z * 0.018, 2, 809);
+      const sparseWeight = clamp(c.wDolomites + c.wMoorland, 0, 1);
+      const forestMask = lerp(
+        smoothstep(0.32, 0.68, rawForest),
+        smoothstep(0.56, 0.72, rawForest),
+        sparseWeight,
       );
-      const dens =
-        forestMask * (0.65 + c.moisture * 0.55) - (h > 22.0 ? 0.75 : 0);
+      const woodDens = c.moisture * 0.75 + forestMask * 0.65;
+      const sparseDens = forestMask * (0.65 + c.moisture * 0.55);
+      const dens = lerp(woodDens, sparseDens, sparseWeight) - (h > 26.0 ? 0.75 : 0);
       if (hash2D(cx * 7 + i, cz * 13 + i, 839) > dens) continue;
 
       const sc = 0.72 + hash2D(cx + i, cz - i, 853) * 0.72;
       const rot = hash2D(cx - i, cz + i, 863) * Math.PI * 2;
       const seed = hash2D(cx + i * 3, cz + i * 5, 877);
-      const isConifer = h > 5.5 || c.temp < 0.52 || seed > 0.35;
+      const isConifer =
+        c.wMoorland > 0.45
+          ? seed > 0.72
+          : c.wDolomites > 0.45
+            ? h > 5.5 || c.temp < 0.55 || seed > 0.25
+            : h > 8.5 || c.temp < 0.45 || seed > 0.46;
       const tint =
-        h > 22.0 || c.temp < 0.34
-          ? 0.12
-          : c.temp < 0.52 && c.moisture < 0.58
-            ? 0.88
-            : 0.45;
+        c.wMoorland > 0.45 && !isConifer
+          ? 0.88
+          : h > 24.0 || c.temp < 0.34
+            ? 0.12
+            : c.temp < 0.52 && c.moisture < 0.58
+              ? 0.88
+              : 0.45;
       const isDeadwood =
         (dens > 0.62 || h > 11.2) &&
         hash2D(cx + i * 7, cz - i * 3, 889) < (h > 11.2 ? 0.22 : 0.09);
@@ -1757,7 +1847,8 @@
       if (v && v.dist < v.radius) continue;
       const isCoastal = h < WATER_LEVEL + 1.8;
       const isSteep = n[1] < 0.88;
-      if (!isCoastal && !isSteep && hash2D(cx * 3 + i, cz * 7, 923) > 0.35)
+      const rockChance = getClimate(x, z).wMoorland > 0.4 ? 0.62 : 0.35;
+      if (!isCoastal && !isSteep && hash2D(cx * 3 + i, cz * 7, 923) > rockChance)
         continue;
       const sc = 0.68 + hash2D(cx + i, cz + i, 929) * 1.12;
       pushInst(
@@ -1822,16 +1913,18 @@
         z = oz + hash2D(cx, cz * 29 + i, 967) * CHUNK_SIZE;
       const h = getTerrainHeight(x, z),
         n = getTerrainNormal(x, z);
-      if (h < WATER_LEVEL + 0.7 || h > 13.0 || n[1] < 0.82) continue;
+      if (h < WATER_LEVEL + 0.7 || h > 26.0 || n[1] < 0.82) continue;
       const v = getNearestVillage(x, z);
       if (v && v.dist < v.radius * 0.85) continue;
       const w = getNearestWaystone(x, z);
       if (w && w.dist < 3.5) continue;
       const c = getClimate(x, z);
-      const forestMask = smoothstep(
-        0.56,
-        0.72,
-        fbm2D(x * 0.018, z * 0.018, 2, 809),
+      const rawForest = fbm2D(x * 0.018, z * 0.018, 2, 809);
+      const sparseWeight = clamp(c.wDolomites + c.wMoorland, 0, 1);
+      const forestMask = lerp(
+        smoothstep(0.32, 0.68, rawForest),
+        smoothstep(0.56, 0.72, rawForest),
+        sparseWeight,
       );
       const isMeadowClearing =
         c.temp > 0.55 && c.moisture < 0.52 && forestMask < 0.38;
@@ -1863,16 +1956,18 @@
       const bv = getNearestVillage(bx, bz);
       const bw = getNearestWaystone(bx, bz);
       const blh = getNearestLighthouse(bx, bz);
+      const bc = getClimate(bx, bz);
       const bForest = smoothstep(
         0.56,
         0.72,
         fbm2D(bx * 0.018, bz * 0.018, 2, 809),
       );
       if (
+        (bc.wDolomites > 0.35 || bc.wMoorland > 0.35) &&
         bh >= WATER_LEVEL + 1.5 &&
-        bh <= 19.0 &&
+        bh <= 24.0 &&
         bn[1] >= 0.88 &&
-        bForest < 0.18 &&
+        bForest < 0.22 &&
         (!bv || bv.dist > bv.radius + 14.0) &&
         (!bw || bw.dist > 8.0) &&
         (!blh || blh.dist > 10.0)
@@ -1910,6 +2005,7 @@
     vnoise2D,
     fbm2D,
     getClimate,
+    getRegionInfo,
     getBiomeName,
     getRawHeight,
     getVillageAtCell,
