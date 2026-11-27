@@ -594,28 +594,33 @@
     });
 
     textures.cottage = genPBRTex(gl, 512, 3.0, (u, v) => {
-      const beam =
-        Math.abs(((u * 4) % 1) - 0.5) > 0.44 ||
-        Math.abs(((v * 2) % 1) - 0.5) > 0.45
-          ? 0
-          : 1;
-      const n = tileNoise(u, v, 16, 59) * 0.55 + tileNoise(u, v, 48, 61) * 0.45;
+      const warpU = (tileNoise(u, v, 8, 53) - 0.5) * 0.022;
+      const warpV = (tileNoise(u, v, 6, 55) - 0.5) * 0.016;
+      const dU = Math.abs((((u + warpU) * 3) % 1) - 0.5);
+      const dV = Math.abs(((v + warpV) % 1) - 0.5);
+      const beam = dU > 0.445 || dV > 0.474 ? 0 : 1;
+      const weather =
+        tileNoise(u, v, 4, 57) * 0.48 +
+        tileNoise(u, v, 14, 59) * 0.34 +
+        tileNoise(u, v, 42, 61) * 0.18;
       if (!beam) {
-        const grain = tileNoise(u, v, 192, 32, 67);
+        const grain = tileNoise(u, v, 64, 67);
         return [
-          0.18 + grain * 0.07,
-          0.12 + grain * 0.05,
-          0.08 + grain * 0.04,
+          0.16 + grain * 0.07,
+          0.11 + grain * 0.05,
+          0.07 + grain * 0.04,
           0.86,
           0.22 + grain * 0.18,
         ];
       }
+      const grime = Math.max(0, 1 - (0.474 - dV) * 8.0) * 0.1;
+      const patch = 0.54 + weather * 0.24 - grime;
       return [
-        0.66 + n * 0.13,
-        0.61 + n * 0.12,
-        0.53 + n * 0.1,
-        0.8,
-        0.64 + n * 0.22,
+        patch * 1.04,
+        patch * 0.96,
+        patch * 0.83,
+        0.78 + weather * 0.14,
+        0.6 + weather * 0.24,
       ];
     });
 
@@ -1448,8 +1453,8 @@
         b.box(sx, 1.75, sz, 0.22, 2.68, 0.22, 0.55, 0.82, -3);
       }
     b.roof(0, 3.02, 0, 5.55, 2.28, 4.55, -1); // Overhanging eaves
-    b.box(1.35, 4.2, 0.65, 0.76, 2.1, 0.76, 0.7, 0.95, -2); // Chimney
-    b.box(1.35, 5.28, 0.65, 0.92, 0.14, 0.92, 0.75, 1.0, -2); // Chimney cap
+    b.box(1.35, 4.2, 0.65, 0.76, 2.1, 0.76, 0.48, 0.7, -2); // Chimney
+    b.box(1.35, 5.28, 0.65, 0.92, 0.14, 0.92, 0.52, 0.76, -2); // Chimney cap
     b.box(0, 1.18, 1.83, 1.12, 1.88, 0.1, 0.52, 0.76, -3); // Door frame
     b.box(0, 1.14, 1.86, 0.9, 1.72, 0.1, 0.6, 0.82, -3); // Oak door
     meshes.cottageBody = b.build();
@@ -1463,8 +1468,16 @@
 
     // Lamppost
     b = makeBuilder(gl);
-    b.box(0, 1.6, 0, 0.22, 3.3, 0.22, 0.6, 0.9);
-    b.box(0, 3.45, 0, 0.52, 0.12, 0.52, 0.8, 1);
+    b.taperedBox(0, 0.22, 0, 0.56, 0.56, 0.34, 0.34, 0.48, 0.45, 0.72); // Flared base
+    b.taperedBox(0, 0.56, 0, 0.32, 0.32, 0.2, 0.2, 0.22, 0.6, 0.8); // Base collar
+    b.taperedBox(0, 1.82, 0, 0.2, 0.2, 0.15, 0.15, 2.35, 0.62, 0.9); // Tapered post
+    b.taperedBox(0, 3.01, 0, 0.24, 0.24, 0.42, 0.42, 0.1, 0.72, 0.92); // Lantern cradle
+    for (const sx of [-0.16, 0.16])
+      for (const sz of [-0.16, 0.16])
+        b.box(sx, 3.22, sz, 0.04, 0.38, 0.04, 0.75, 0.94); // Lantern corner struts
+    b.taperedBox(0, 3.43, 0, 0.56, 0.56, 0.48, 0.48, 0.08, 0.78, 0.96); // Cap eave
+    b.taperedBox(0, 3.61, 0, 0.46, 0.46, 0.06, 0.06, 0.28, 0.82, 1.0); // Pointed cap
+    b.box(0, 3.79, 0, 0.08, 0.1, 0.08, 0.88, 1.0); // Finial
     meshes.lampPost = b.build();
     b = makeBuilder(gl);
     b.box(0, 3.22, 0, 0.32, 0.38, 0.32, 1, 1);

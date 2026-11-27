@@ -355,6 +355,9 @@
       out vec3 vWorldPos, vNorm; out vec2 vUV; out float vAO, vTint, vPartId, vEmissive, vSeed, vLocalY;
       void main(){
         vec3 lp = aPos;
+        if(uMatType == 0){
+          lp.y *= 0.82 + fract(aInstMeta.z * 37.3) * 0.36;
+        }
         float bobY = 0.0, bobRoll = 0.0;
         if(uMatType == 6){
           float ph = aInstPosScale.x * 0.17 + aInstPosScale.z * 0.13;
@@ -374,7 +377,7 @@
           }
         }
         vWorldPos = wp; vNorm = normalize(R * aNorm); vUV = aUV;
-        vAO = aAO; vTint = aInstMeta.y; vPartId = aSway; vEmissive = aInstMeta.w; vSeed = aInstMeta.z; vLocalY = aPos.y * aInstPosScale.w;
+        vAO = aAO; vTint = aInstMeta.y; vPartId = aSway; vEmissive = aInstMeta.w; vSeed = aInstMeta.z; vLocalY = lp.y * aInstPosScale.w;
         gl_Position = uViewProj * vec4(wp, 1.0);
       }
     `,
@@ -420,9 +423,7 @@
 
         if(uAlphaTest == 1){
           vec3 autumn = vec3(1.52, 0.72, 0.34);
-          vec3 snowBough = vec3(0.92, 0.96, 1.02);
           if(vTint > 0.55) alb *= mix(vec3(1.0), autumn, (vTint - 0.55) * 2.2);
-          else if(vTint < 0.25) alb = mix(alb, snowBough, (0.25 - vTint) * 2.6);
         }
         if(uAlphaTest == 1 || uMatType == 0){
           float hShift = (fract(vSeed * 13.7) - 0.5) * 0.18;
@@ -435,7 +436,8 @@
             alb = vec3(0.25, 0.15, 0.08) * plank; rough = 0.74; nStr = 0.5;
           } else if(vPartId < -1.5){
             float n = vnoise(vWorldPos.xz * 2.8 + vWorldPos.y * 2.8);
-            alb = vec3(0.31, 0.30, 0.29) * (0.78 + 0.36 * n); rough = 0.88; nStr = 0.95;
+            float course = 0.86 + 0.14 * smoothstep(0.0, 0.16, abs(fract(vWorldPos.y * 2.5) - 0.5));
+            alb = vec3(0.22, 0.21, 0.21) * (0.76 + 0.34 * n) * course; rough = 0.88; nStr = 0.95;
           } else if(vPartId < -0.5){
             float sh = fract(vUV.y * 10.0);
             alb = vec3(0.15, 0.17, 0.21) * (0.82 + 0.22 * smoothstep(0.0, 0.15, sh)); rough = 0.70; nStr = 0.6;
@@ -460,6 +462,11 @@
           vec4 nr = texture(uNRTex, vUV);
           rough = nr.a;
           N = perturbNormal(N, vWorldPos, vUV, nr.rgb * 2.0 - 1.0, nStr * (1.0 - smoothstep(28.0, 56.0, dist)));
+        }
+        if(uAlphaTest == 1 && vTint < 0.25){
+          vec3 snowBough = vec3(0.92, 0.96, 1.02);
+          float snowMask = smoothstep(0.15, 0.55, N.y) * (0.25 - vTint) * 2.6;
+          alb = mix(alb, snowBough, clamp(snowMask, 0.0, 1.0));
         }
         alb *= mix(1.0, 0.66, uWetness * 0.65);
         rough = mix(rough, 0.20, uWetness * 0.58);
@@ -520,8 +527,10 @@
       void main(){
         vec3 wp = aPos;
         if(uIsInst == 1){
+          vec3 lp = aPos;
+          if(uLeanAmt > 0.01) lp.y *= 0.82 + fract(aInstMeta.z * 37.3) * 0.36;
           mat3 R = instBasis(aInstMeta.x, uLeanAmt, aInstMeta.z);
-          wp = aInstPosScale.xyz + (R * aPos) * aInstPosScale.w;
+          wp = aInstPosScale.xyz + (R * lp) * aInstPosScale.w;
           wp = applyWindSway(wp, aInstPosScale.xyz, max(aSway, 0.0), uTime, uWind);
         }
         vUV = aUV;
@@ -629,27 +638,65 @@
     progs.birds = createProgram(
       gl,
       `
-      uniform mat4 uViewProj; uniform vec3 uCamPos; uniform float uTime;
+      uniform mat4 uViewProj; uniform vec3 uCamPos; uniform float uTime, uSunY;
+      out float vAlpha;
       void main(){
-        int bId = gl_VertexID / 6, v = gl_VertexID % 6;
+        int bId = gl_VertexID / 30, v = gl_VertexID % 30;
         float fId = float(bId);
         float ang = uTime * (0.16 + mod(fId, 4.0)*0.03) + fId * 0.75;
         float rad = 38.0 + mod(fId * 13.7, 46.0);
         vec3 center = vec3(uCamPos.x + cos(ang)*rad, 24.0 + mod(fId*5.3, 18.0) + sin(uTime*0.7+fId)*2.5, uCamPos.z + sin(ang)*rad);
         vec3 fwd = normalize(vec3(-sin(ang), 0.0, cos(ang)));
-        vec3 right = vec3(fwd.z, 0.0, -fwd.x);
-        float flap = sin(uTime * 7.5 + fId * 2.1) * 0.36;
-        vec3 p = center;
-        if(v==0 || v==3) p += fwd * 0.55;
-        else if(v==1) p += right * 0.88 + vec3(0.0, flap, 0.0) - fwd * 0.25;
-        else if(v==2 || v==4) p -= fwd * 0.42;
-        else if(v==5) p -= right * 0.88 - vec3(0.0, flap, 0.0) + fwd * 0.25;
+        vec3 right = normalize(vec3(fwd.z, 0.0, -fwd.x) + vec3(0.0, 0.14, 0.0));
+        vec3 up = normalize(cross(fwd, right));
+        float glide = smoothstep(-0.2, 0.55, sin(uTime * 0.75 + fId * 1.9));
+        float flap = sin(uTime * 6.8 + fId * 2.1) * 0.24 * glide;
+        float yWrist = 0.09 + flap * 0.45;
+        float yTip = 0.17 + flap;
+        vec3 off = vec3(0.0);
+        if(v < 6){
+          vec3 head = fwd * 0.42;
+          vec3 tail = -fwd * 0.40;
+          vec3 bodyR = fwd * 0.08 + right * 0.065;
+          vec3 bodyL = fwd * 0.08 - right * 0.065;
+          if(v==0 || v==3) off = head;
+          else if(v==1) off = bodyR;
+          else if(v==2 || v==4) off = tail;
+          else off = bodyL;
+        } else {
+          float side = (v < 18) ? 1.0 : -1.0;
+          int lv = (v < 18) ? (v - 6) : (v - 18);
+          vec3 sLE = fwd * 0.16 + right * (0.05 * side);
+          vec3 sTE = -fwd * 0.07 + right * (0.05 * side);
+          vec3 wLE = fwd * 0.15 + right * (0.48 * side) + up * yWrist;
+          vec3 wTE = -fwd * 0.04 + right * (0.48 * side) + up * yWrist;
+          vec3 tLE = -fwd * 0.10 + right * (0.90 * side) + up * yTip;
+          vec3 tTE = -fwd * 0.15 + right * (0.90 * side) + up * yTip;
+          if(lv==0) off = sLE;
+          else if(lv==1 || lv==4) off = wLE;
+          else if(lv==2 || lv==3) off = sTE;
+          else if(lv==5 || lv==8 || lv==9) off = wTE;
+          else if(lv==6) off = wLE;
+          else if(lv==7 || lv==10) off = tLE;
+          else off = tTE;
+        }
+        vec3 p = center + off;
         gl_Position = uViewProj * vec4(p, 1.0);
+        float ndcY = gl_Position.y / max(gl_Position.w, 0.001);
+        float frustumFade = 1.0 - smoothstep(0.55, 0.95, ndcY);
+        float lightFade = smoothstep(0.08, 0.28, uSunY);
+        float distFade = 1.0 - smoothstep(55.0, 92.0, length(center - uCamPos));
+        vAlpha = lightFade * frustumFade * distFade;
       }
     `,
       `
+      in float vAlpha;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
-      void main(){ fragColor = vec4(0.06, 0.07, 0.09, 1.0); fragOcc = vec4(0.0, 0.0, 0.0, 1.0); }
+      void main(){
+        if(vAlpha <= 0.004) discard;
+        fragColor = vec4(0.06, 0.07, 0.09, vAlpha);
+        fragOcc = vec4(0.0);
+      }
     `,
     );
 

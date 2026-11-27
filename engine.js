@@ -1767,6 +1767,16 @@
         const z = ch.lists.cottages[j + 2] + s * (1.35 * sR + 0.65 * cR);
         const d2 = (x - camPos[0]) ** 2 + (z - camPos[2]) ** 2;
         if (d2 < 14400) chimneys.push([d2, x, y, z, s]);
+        if (glowInt > 0.65 && d2 < 2500) {
+          const wy = ch.lists.cottages[j + 1] + 1.55 * s;
+          const winInt = (glowInt - 0.55) * 1.55;
+          for (const side of [2.35, -2.35]) {
+            const wx = ch.lists.cottages[j] - s * side * sR;
+            const wz = ch.lists.cottages[j + 2] + s * side * cR;
+            const wd2 = (wx - camPos[0]) ** 2 + (wz - camPos[2]) ** 2;
+            lights.push([wd2 * 1.15, wx, wy, wz, winInt]);
+          }
+        }
       }
     }
     lights.sort((a, b) => a[0] - b[0]);
@@ -2421,11 +2431,17 @@
       0.14,
     );
 
-    // 2d. Soaring Birds (daylight and dusk only)
-    if (sd[1] > 0.05) {
+    // 2d. Soaring Birds (daylight and dusk only, fading out smoothly in low light)
+    if (sd[1] > 0.08) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
       useCamProg(progs.birds, vp, camPos, t);
+      gl.uniform1f(uLoc(progs.birds, "uSunY"), sd[1]);
       gl.bindVertexArray(emptyVAO);
-      gl.drawArrays(gl.TRIANGLES, 0, 144);
+      gl.drawArrays(gl.TRIANGLES, 0, 720);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
     }
 
     // 2e. Transparent Water (with Screen-Space Reflections, skipped if no water visible)
