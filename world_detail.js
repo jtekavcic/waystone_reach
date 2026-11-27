@@ -631,7 +631,8 @@
     }).nr;
 
     // Depth-shaded canvas foliage cards (darker interior, brighter tips + soft backing for mipmaps)
-    textures.pine = genCanvasTex(gl, 256, (ctx, s) => {
+    textures.pine = genCanvasTex(gl, 512, (ctx, s) => {
+      const sc = s / 256;
       ctx.clearRect(0, 0, s, s);
       // Soft irregular dark-green foliage backing behind twigs so distant mipmaps keep volume
       for (let i = 0; i < 42; i++) {
@@ -652,8 +653,8 @@
         ctx.ellipse(
           mx,
           my,
-          len * 0.42 + 4,
-          9 + (1 - t) * 5,
+          len * 0.42 + 4 * sc,
+          (9 + (1 - t) * 5) * sc,
           ang * 0.35,
           0,
           Math.PI * 2,
@@ -662,7 +663,7 @@
       }
       // Central woody stem
       ctx.strokeStyle = "#2d1f14";
-      ctx.lineWidth = 4.5;
+      ctx.lineWidth = 4.5 * sc;
       ctx.beginPath();
       ctx.moveTo(s * 0.5, s * 0.96);
       ctx.lineTo(s * 0.5, s * 0.14);
@@ -681,7 +682,7 @@
         const ey = y - Math.cos(ang) * len * 0.42;
 
         ctx.strokeStyle = "#332518";
-        ctx.lineWidth = 2.0;
+        ctx.lineWidth = 2.0 * sc;
         ctx.beginPath();
         ctx.moveTo(s * 0.5, y);
         ctx.lineTo(ex, ey);
@@ -694,10 +695,10 @@
           const ny = lerp(y, ey, nt);
           const nSide = n % 2 === 0 ? 1 : -1;
           const nAng = ang + nSide * (0.45 + (n % 3) * 0.18);
-          const nLen = (1 - nt * 0.45) * (10 + (n % 4) * 3.5);
+          const nLen = (1 - nt * 0.45) * (10 + (n % 4) * 3.5) * sc;
           const shade = 0.58 + t * 0.32 + nt * 0.22;
           ctx.strokeStyle = `rgb(${Math.round((20 + (i % 14)) * shade)},${Math.round((60 + (i % 26)) * shade)},${Math.round((26 + (i % 12)) * shade)})`;
-          ctx.lineWidth = 2.8;
+          ctx.lineWidth = 2.8 * sc;
           ctx.beginPath();
           ctx.moveTo(nx, ny);
           ctx.lineTo(nx + Math.sin(nAng) * nLen, ny - Math.cos(nAng) * nLen);
@@ -706,7 +707,8 @@
       }
     });
 
-    textures.leaf = genCanvasTex(gl, 256, (ctx, s) => {
+    textures.leaf = genCanvasTex(gl, 512, (ctx, s) => {
+      const sc = s / 256;
       ctx.clearRect(0, 0, s, s);
       for (let i = 0; i < 72; i++) {
         const a = i * 2.39996,
@@ -720,7 +722,7 @@
         ctx.rotate(a);
         ctx.fillStyle = `rgb(${Math.round((52 + (i % 26)) * shade)},${Math.round((94 + (i % 32)) * shade)},${Math.round((38 + (i % 18)) * shade)})`;
         ctx.beginPath();
-        ctx.ellipse(0, 0, 21, 12, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, 0, 21 * sc, 12 * sc, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
@@ -758,11 +760,15 @@
         const grad = ctx.createLinearGradient(x, s, x + lean, s - h);
         grad.addColorStop(
           0,
-          `rgb(${40 + (i % 16)},${66 + (i % 20)},${26 + (i % 12)})`,
+          `rgb(${68 + (i % 12)},${74 + (i % 14)},${42 + (i % 8)})`,
+        );
+        grad.addColorStop(
+          0.35,
+          `rgb(${62 + (i % 16)},${88 + (i % 18)},${38 + (i % 12)})`,
         );
         grad.addColorStop(
           1,
-          `rgb(${78 + (i % 24)},${118 + (i % 28)},${48 + (i % 18)})`,
+          `rgb(${88 + (i % 24)},${124 + (i % 26)},${52 + (i % 16)})`,
         );
         ctx.strokeStyle = grad;
         ctx.lineWidth = 5.5;
@@ -1717,6 +1723,8 @@
       if (h < WATER_LEVEL + 0.7 || h > 13.0 || n[1] < 0.82) continue;
       const v = getNearestVillage(x, z);
       if (v && v.dist < v.radius * 0.85) continue;
+      const w = getNearestWaystone(x, z);
+      if (w && w.dist < 3.5) continue;
       const c = getClimate(x, z);
       const forestMask = smoothstep(
         0.32,

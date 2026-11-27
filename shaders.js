@@ -79,6 +79,9 @@
       float sunAlign = max(dot(dir, uSunDir), 0.0);
       float mie = pow(sunAlign, 6.0) * 0.50 + pow(sunAlign, 24.0) * 0.28;
       vec3 fCol = mix(uFogCol, uSunCol * 1.15, clamp(mie, 0.0, 0.68)) + vec3(0.45, 0.55, 0.72) * uLightning;
+      float aerial = smoothstep(45.0, 260.0, dist);
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(col, vec3(luma), aerial * 0.42);
       return mix(col, fCol, clamp(f, 0.0, 0.985));
     }
   `;
@@ -92,7 +95,8 @@
     float sampleShadow(vec3 wp, vec3 N){
       vec4 lp = uLightVP * vec4(wp + N * 0.14, 1.0);
       vec3 p = lp.xyz / lp.w * 0.5 + 0.5;
-      if(p.x<0.01 || p.x>0.99 || p.y<0.01 || p.y>0.99 || p.z>1.0) return 1.0;
+      float edge = max(abs(p.x - 0.5), abs(p.y - 0.5)) * 2.0;
+      if(edge >= 0.98 || p.z > 1.0) return 1.0;
       float ang = hash12(gl_FragCoord.xy) * 6.28318;
       mat2 rot = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
       vec2 ts = 1.65 / vec2(textureSize(uShadowMap, 0));
@@ -101,7 +105,7 @@
         float d = texture(uShadowMap, p.xy + (rot * POISSON[i]) * ts).r;
         s += (p.z - 0.0016 <= d) ? 1.0 : 0.0;
       }
-      return s / 12.0;
+      return mix(s / 12.0, 1.0, smoothstep(0.80, 0.98, edge));
     }
   `;
   const GLSL_INST = `
@@ -273,7 +277,7 @@
         soilA *= mix(0.86, 1.14, macro);
 
         // Biome Albedo Blending (Sand, Woodland, Autumn, Meadow, Snow, Village Path)
-        float sandM = 1.0 - smoothstep(-0.2, 1.15, vWorldPos.y);
+        float sandM = 1.0 - smoothstep(-0.2, 1.65, vWorldPos.y);
         float snowM = smoothstep(0.45, 0.85, vBiome.z) * (1.0 - smoothstep(0.32, 0.58, slope));
         vec3 grassTint = mix(vec3(0.88, 1.0, 0.78), vec3(1.18, 0.86, 0.48), vBiome.x);
         grassTint = mix(grassTint, vec3(1.08, 1.05, 0.68), vBiome.y);
@@ -298,11 +302,20 @@
           N = normalize(N + mix(soilPert, rockPert, rockM) * nFade);
         }
 
-        // Shoreline & Rain Wetness
-        float shoreWet = 1.0 - smoothstep(-0.3, 0.65, vWorldPos.y);
+        // Shoreline & Rain Wetness + Animated Swash + Flat-Ground Puddles
+        float swash = sin(uTime * 1.45 + vWorldPos.x * 0.18 + vWorldPos.z * 0.14) * 0.22;
+        float shoreWet = 1.0 - smoothstep(-0.3, 0.95 + swash, vWorldPos.y);
         float wet = clamp(max(shoreWet, uWetness * (1.0 - snowM * 0.85)), 0.0, 1.0);
         alb *= mix(1.0, 0.52, wet);
         float rough = mix(mix(mix(0.86, 0.93, litterPatch * 0.65), 0.74, rockM), 0.14, wet);
+        float geomNy = normalize(vNorm).y;
+        if(uWetness > 0.2 && geomNy > 0.96 && snowM < 0.5){
+          float pNoise = fbm2D(vWorldPos.xz * 0.18);
+          float puddle = smoothstep(0.56, 0.74, pNoise) * smoothstep(0.96, 0.985, geomNy) * smoothstep(0.2, 0.55, uWetness) * (1.0 - snowM);
+          N = normalize(mix(N, vec3(0.0, 1.0, 0.0), puddle * 0.92));
+          rough = mix(rough, 0.04, puddle);
+          alb *= mix(1.0, 0.62, puddle);
+        }
         rough = mix(rough, 0.58, snowM);
 
         // Shallow Underwater Caustics
@@ -316,7 +329,7 @@
 
         // Subtle Snow Glint
         if(snowM > 0.4 && dist < 38.0 && sh > 0.2){
-          float glint = pow(hash12(floor(vWorldPos.xz * 18.0)), 14.0) * max(dot(reflect(-uSunDir, N), V), 0.0);
+          float glint = pow(hash12(floor(vWorldPos.xz * 36.0 + vnoise(vWorldPos.xz * 3.5) * 0.65)), 14.0) * max(dot(reflect(-uSunDir, N), V), 0.0);
           direct += uSunCol * glint * snowM * 1.6 * (1.0 - dist / 38.0);
         }
 
@@ -339,7 +352,7 @@
       layout(location=3) in float aAO; layout(location=4) in float aSway;
       layout(location=5) in vec4 aInstPosScale; layout(location=6) in vec4 aInstMeta;
       uniform mat4 uViewProj; uniform vec3 uPlayerPos; uniform float uTime, uWind, uLeanAmt, uFadeDist; uniform int uMatType;
-      out vec3 vWorldPos, vNorm; out vec2 vUV; out float vAO, vTint, vPartId, vEmissive;
+      out vec3 vWorldPos, vNorm; out vec2 vUV; out float vAO, vTint, vPartId, vEmissive, vSeed, vLocalY;
       void main(){
         vec3 lp = aPos;
         float bobY = 0.0, bobRoll = 0.0;
@@ -361,7 +374,7 @@
           }
         }
         vWorldPos = wp; vNorm = normalize(R * aNorm); vUV = aUV;
-        vAO = aAO; vTint = aInstMeta.y; vPartId = aSway; vEmissive = aInstMeta.w;
+        vAO = aAO; vTint = aInstMeta.y; vPartId = aSway; vEmissive = aInstMeta.w; vSeed = aInstMeta.z; vLocalY = aPos.y * aInstPosScale.w;
         gl_Position = uViewProj * vec4(wp, 1.0);
       }
     `,
@@ -369,7 +382,7 @@
       uniform sampler2D uAlbTex, uNRTex;
       uniform int uAlphaTest, uHasNR, uMatType;
       uniform float uFadeDist, uGlowIntensity, uWetness, uTime;
-      in vec3 vWorldPos, vNorm; in vec2 vUV; in float vAO, vTint, vPartId, vEmissive;
+      in vec3 vWorldPos, vNorm; in vec2 vUV; in float vAO, vTint, vPartId, vEmissive, vSeed, vLocalY;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
       vec3 perturbNormal(vec3 N, vec3 p, vec2 uv, vec3 mapN, float str){
         vec3 dp1 = dFdx(p), dp2 = dFdy(p); vec2 duv1 = dFdx(uv), duv2 = dFdy(uv);
@@ -411,6 +424,11 @@
           if(vTint > 0.55) alb *= mix(vec3(1.0), autumn, (vTint - 0.55) * 2.2);
           else if(vTint < 0.25) alb = mix(alb, snowBough, (0.25 - vTint) * 2.6);
         }
+        if(uAlphaTest == 1 || uMatType == 0){
+          float hShift = (fract(vSeed * 13.7) - 0.5) * 0.18;
+          float bShift = 1.0 + (fract(vSeed * 29.3) - 0.5) * 0.20;
+          alb *= vec3(1.0 + hShift, 1.0 + hShift * 0.35, 1.0 - hShift) * bShift;
+        }
         if(uMatType == 1 || uMatType == 6){
           if(vPartId < -2.5){
             float plank = 0.82 + 0.18 * sin(vUV.x * 26.0 + vnoise(vWorldPos.xz * 4.0) * 1.5);
@@ -424,6 +442,10 @@
           } else if(uMatType == 6){
             alb = vec3(0.92, 0.88, 0.80); rough = 0.86; nStr = 0.2;
           }
+        }
+        if(uMatType == 7){
+          alb = mix(alb * vec3(1.25, 1.28, 1.34), vec3(0.56, 0.59, 0.63), 0.35);
+          rough = 0.84;
         }
         if(uMatType == 4){
           if(vPartId < -1.5){ alb = vec3(0.11, 0.13, 0.16); rough = 0.38; nStr = 0.35; }
@@ -442,7 +464,23 @@
         alb *= mix(1.0, 0.66, uWetness * 0.65);
         rough = mix(rough, 0.20, uWetness * 0.58);
 
-        if(vWorldPos.y > 11.0 && N.y > 0.55 && ((uMatType == 0 && uAlphaTest == 0 && vPartId > -0.5) || (uMatType == 1 && vPartId > -1.5 && vPartId < -0.5))){
+        // Prop-to-terrain base blending (hides hard polygon intersection at ground level)
+        if(vLocalY < 0.35 && ((uMatType == 0 && uAlphaTest == 0) || (uMatType == 1 && vPartId < -1.5) || uMatType == 7)){
+          float baseBlend = 1.0 - smoothstep(0.0, 0.35, max(vLocalY, 0.0));
+          vec3 baseCol = vWorldPos.y > 11.5 ? vec3(0.76, 0.80, 0.86) : mix(vec3(0.14, 0.16, 0.10), vec3(0.18, 0.14, 0.10), vnoise(vWorldPos.xz * 2.5));
+          alb = mix(alb, baseCol, baseBlend * 0.72);
+          rough = mix(rough, 0.90, baseBlend * 0.5);
+        }
+
+        // Directional moss on upward- and north-facing boulders, waystones, and cottage roofs
+        if(N.y > 0.25 && vWorldPos.y < 12.5 && (((uMatType == 0 || uMatType == 7) && uAlphaTest == 0 && vPartId > -0.5) || (uMatType == 1 && vPartId > -1.5 && vPartId < -0.5))){
+          float mossDir = smoothstep(0.2, 0.75, dot(N, normalize(vec3(0.0, 0.72, -0.69))));
+          float mossMask = mossDir * smoothstep(0.38, 0.72, vnoise(vWorldPos.xz * 0.06)) * (0.55 + 0.45 * vnoise(vWorldPos.xz * 2.2)) * (1.0 - smoothstep(10.0, 12.5, vWorldPos.y));
+          alb = mix(alb, vec3(0.14, 0.24, 0.10), mossMask * 0.62);
+          rough = mix(rough, 0.78, mossMask * 0.4);
+        }
+
+        if(vWorldPos.y > 11.0 && N.y > 0.55 && (((uMatType == 0 || uMatType == 7) && uAlphaTest == 0 && vPartId > -0.5) || (uMatType == 1 && vPartId > -1.5 && vPartId < -0.5))){
           float snowCap = smoothstep(11.0, 14.0, vWorldPos.y) * smoothstep(0.55, 0.78, N.y);
           alb = mix(alb, vec3(0.90, 0.94, 0.98), snowCap);
           rough = mix(rough, 0.58, snowCap);
@@ -555,11 +593,18 @@
         vec3 skyRefl = mix(uSkyHorizon, uSkyZenith, pow(max(R.y, 0.0), 0.55));
         vec3 envRefl = traceSSR(vWorldPos, R, skyRefl);
 
-        // RGB Beer-Lambert depth absorption
+        // RGB Beer-Lambert depth absorption + Shallow-Water Refraction
         float d = max(vDepth, 0.0);
         vec3 absorb = exp(-d * vec3(0.48, 0.18, 0.11));
         vec3 shallow = vec3(0.10, 0.36, 0.36), deep = vec3(0.015, 0.06, 0.12);
         vec3 waterCol = mix(deep, shallow, absorb);
+
+        vec2 scrSize = vec2(textureSize(uReflCol, 0));
+        vec2 scrUv = gl_FragCoord.xy / scrSize;
+        vec2 refrUv = clamp(scrUv + N.xz * clamp(d * 0.55, 0.0, 1.0) * 0.028, 0.002, 0.998);
+        if(texture(uReflDepth, refrUv).r <= gl_FragCoord.z) refrUv = scrUv;
+        vec3 refrCol = texture(uReflCol, refrUv).rgb * mix(vec3(0.55, 0.85, 0.88), vec3(1.0), absorb);
+        vec3 bodyCol = mix(waterCol, refrCol, clamp(absorb.g * 0.88, 0.0, 0.92));
 
         vec3 H = normalize(V + uSunDir);
         vec3 spec = uSunCol * pow(max(dot(N, H), 0.0), 240.0) * 2.8 * evalCloudShadow(vWorldPos, uTime);
@@ -569,10 +614,10 @@
         float waveLine = 0.5 + 0.5 * sin(vDepth * 9.0 - uTime * 3.0 + foamN * 4.5);
         float foam = (1.0 - smoothstep(0.0, 0.62, d)) * smoothstep(0.32, 0.72, foamN * 0.7 + waveLine * 0.45);
 
-        vec3 col = mix(waterCol, envRefl, clamp(F * 0.90 + 0.08, 0.0, 1.0)) + spec;
+        vec3 col = mix(bodyCol, envRefl, clamp(F * 0.90 + 0.08, 0.0, 1.0)) + spec;
         col = mix(col, vec3(0.86, 0.91, 0.95), clamp(foam * 0.72, 0.0, 0.78));
         col = applyAtmosphereFog(col, vWorldPos, 0.95);
-        fragColor = vec4(col, clamp(0.42 + d * 0.48 + F * 0.32, 0.0, 0.97));
+        fragColor = vec4(col, smoothstep(0.0, 0.12, d));
         fragOcc = vec4(0.0, 0.0, 0.0, 1.0);
       }
     `,

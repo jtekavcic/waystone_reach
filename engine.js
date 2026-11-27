@@ -1073,6 +1073,9 @@
     yaw: 0.4,
     pitch: -0.06,
     fov: 62,
+    roll: 0,
+    bobPhase: 0,
+    bobOffset: 0,
     flying: false,
     onGround: true,
   };
@@ -1233,6 +1236,7 @@
   }
 
   function updatePlayer(dt) {
+    const prevYaw = player.yaw;
     if (swoop.active) {
       swoop.t = Math.min(1, swoop.t + dt / swoop.dur);
       const u = smoothstep(0, 1, swoop.t);
@@ -1282,6 +1286,15 @@
         clamp(dt * 1.8, 0, 1),
       );
       player.fov = lerp(player.fov, userFov + 4, clamp(dt * 2, 0, 1));
+      let tDyaw = player.yaw - prevYaw;
+      while (tDyaw > Math.PI) tDyaw -= Math.PI * 2;
+      while (tDyaw < -Math.PI) tDyaw += Math.PI * 2;
+      player.roll = lerp(
+        player.roll,
+        clamp((tDyaw / dt) * 0.14, -0.095, 0.095),
+        clamp(dt * 4.5, 0, 1),
+      );
+      player.bobOffset = lerp(player.bobOffset, 0, clamp(dt * 10, 0, 1));
       updateAudio(dt, spd);
       return;
     }
@@ -1351,6 +1364,29 @@
     }
 
     const totalSpd = Math.hypot(player.vx, player.vy, player.vz);
+    if (player.flying) {
+      let fDyaw = player.yaw - prevYaw;
+      while (fDyaw > Math.PI) fDyaw -= Math.PI * 2;
+      while (fDyaw < -Math.PI) fDyaw += Math.PI * 2;
+      const targetRoll = clamp(
+        (fDyaw / dt) * 0.065 + mx * 0.038,
+        -0.095,
+        0.095,
+      );
+      player.roll = lerp(player.roll, targetRoll, clamp(dt * 5.0, 0, 1));
+      player.bobOffset = lerp(player.bobOffset, 0, clamp(dt * 10, 0, 1));
+    } else {
+      player.roll = lerp(player.roll, 0, clamp(dt * 8.0, 0, 1));
+      const hSpd = Math.hypot(player.vx, player.vz);
+      if (player.onGround && hSpd > 0.3) {
+        player.bobPhase += hSpd * dt * 2.15;
+        const targetBob =
+          Math.sin(player.bobPhase) * 0.03 * clamp(hSpd / 5.4, 0, 1.25);
+        player.bobOffset = lerp(player.bobOffset, targetBob, clamp(dt * 14, 0, 1));
+      } else {
+        player.bobOffset = lerp(player.bobOffset, 0, clamp(dt * 10, 0, 1));
+      }
+    }
     player.fov = lerp(
       player.fov,
       player.flying ? clamp(userFov + totalSpd * 0.32, 30, 92) : userFov,
@@ -1908,11 +1944,11 @@
     drawMinimap(false, now);
     drawCompass();
 
-    const camPos = [player.x, player.y, player.z];
+    const camPos = [player.x, player.y + player.bobOffset, player.z];
     const look = [
-      player.x + Math.sin(player.yaw) * Math.cos(player.pitch),
-      player.y + Math.sin(player.pitch),
-      player.z - Math.cos(player.yaw) * Math.cos(player.pitch),
+      camPos[0] + Math.sin(player.yaw) * Math.cos(player.pitch),
+      camPos[1] + Math.sin(player.pitch),
+      camPos[2] - Math.cos(player.yaw) * Math.cos(player.pitch),
     ];
     const proj = M4.persp(
       (player.fov * Math.PI) / 180,
@@ -1920,7 +1956,12 @@
       0.2,
       560,
     );
-    const view = M4.lookAt(camPos, look, [0, 1, 0]);
+    const camUp = [
+      Math.cos(player.yaw) * Math.sin(player.roll),
+      Math.cos(player.roll),
+      Math.sin(player.yaw) * Math.sin(player.roll),
+    ];
+    const view = M4.lookAt(camPos, look, camUp);
     const vp = M4.mul(proj, view);
     const planes = extractFrustum(vp);
 
@@ -2250,6 +2291,7 @@
       0,
       0,
       0.0,
+      7,
     );
     drawPropType(
       meshes.waystoneRune,
