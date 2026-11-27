@@ -629,9 +629,36 @@
       return [0.5, 0.5, 0.5, 0.06, h];
     }).nr;
 
-    // Depth-shaded canvas foliage cards (darker interior, brighter tips)
+    // Depth-shaded canvas foliage cards (darker interior, brighter tips + soft backing for mipmaps)
     textures.pine = genCanvasTex(gl, 256, (ctx, s) => {
       ctx.clearRect(0, 0, s, s);
+      // Soft irregular dark-green foliage backing behind twigs so distant mipmaps keep volume
+      for (let i = 0; i < 42; i++) {
+        const t = i / 42;
+        const y = s * (0.92 - t * 0.78);
+        const side = i % 2 === 0 ? 1 : -1;
+        const jitter = Math.sin(i * 12.7) * 0.16;
+        const len =
+          (1 - t * 0.68) * s * (0.34 + Math.abs(Math.sin(i * 5.3)) * 0.14);
+        const ang = side * (0.55 + jitter);
+        const ex = s * 0.5 + Math.sin(ang) * len;
+        const ey = y - Math.cos(ang) * len * 0.42;
+        const mx = lerp(s * 0.5, ex, 0.52);
+        const my = lerp(y, ey, 0.52);
+        const shade = 0.65 + t * 0.35;
+        ctx.fillStyle = `rgba(${Math.round(18 * shade)},${Math.round(52 * shade)},${Math.round(22 * shade)},0.78)`;
+        ctx.beginPath();
+        ctx.ellipse(
+          mx,
+          my,
+          len * 0.42 + 4,
+          9 + (1 - t) * 5,
+          ang * 0.35,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      }
       // Central woody stem
       ctx.strokeStyle = "#2d1f14";
       ctx.lineWidth = 4.5;
@@ -669,7 +696,7 @@
           const nLen = (1 - nt * 0.45) * (10 + (n % 4) * 3.5);
           const shade = 0.58 + t * 0.32 + nt * 0.22;
           ctx.strokeStyle = `rgb(${Math.round((20 + (i % 14)) * shade)},${Math.round((60 + (i % 26)) * shade)},${Math.round((26 + (i % 12)) * shade)})`;
-          ctx.lineWidth = 1.6;
+          ctx.lineWidth = 2.8;
           ctx.beginPath();
           ctx.moveTo(nx, ny);
           ctx.lineTo(nx + Math.sin(nAng) * nLen, ny - Math.cos(nAng) * nLen);

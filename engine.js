@@ -2084,10 +2084,12 @@
       0.12,
     );
 
-    // 2d. Soaring Birds
-    useCamProg(progs.birds, vp, camPos, t);
-    gl.bindVertexArray(emptyVAO);
-    gl.drawArrays(gl.TRIANGLES, 0, 144);
+    // 2d. Soaring Birds (daylight and dusk only)
+    if (sd[1] > 0.05) {
+      useCamProg(progs.birds, vp, camPos, t);
+      gl.bindVertexArray(emptyVAO);
+      gl.drawArrays(gl.TRIANGLES, 0, 144);
+    }
 
     // 2e. Transparent Water (with Screen-Space Reflections, skipped if no water visible)
     gl.enable(gl.BLEND);

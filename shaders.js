@@ -278,7 +278,7 @@
         vec3 grassTint = mix(vec3(0.88, 1.0, 0.78), vec3(1.18, 0.86, 0.48), vBiome.x);
         grassTint = mix(grassTint, vec3(1.08, 1.05, 0.68), vBiome.y);
         vec3 alb = soilA * grassTint;
-        alb = mix(alb, vec3(0.46, 0.41, 0.34), vBiome.w * 0.85);
+        alb = mix(alb, soilA * vec3(1.65, 1.48, 1.25), vBiome.w * 0.85);
         alb = mix(alb, vec3(0.68, 0.62, 0.47) * (0.92 + 0.16 * macro), sandM);
         float rockM = smoothstep(0.22, 0.50, slope);
         alb = mix(alb, rockA, rockM);
@@ -397,7 +397,7 @@
         }
 
         vec4 tex = texture(uAlbTex, vUV);
-        if(uAlphaTest == 1 && tex.a < 0.42) discard;
+        if(uAlphaTest == 1 && tex.a < 0.32) discard;
         vec3 alb = tex.rgb;
         float rough = 0.82, nStr = 0.82;
 
@@ -482,7 +482,7 @@
     `,
       `
       uniform sampler2D uAlbTex; uniform int uAlphaTest; in vec2 vUV;
-      void main(){ if(uAlphaTest == 1 && texture(uAlbTex, vUV).a < 0.42) discard; }
+      void main(){ if(uAlphaTest == 1 && texture(uAlbTex, vUV).a < 0.32) discard; }
     `,
       GLSL_INST,
     );
@@ -666,8 +666,9 @@
           vLife = 0.5 + 0.5 * sin(uTime * 3.1 + fid * 1.9);
         }
         gl_Position = uViewProj * vec4(wp, 1.0);
-        float baseSz = (uKind == 0) ? mix(14.0, 58.0, vLife) : (uKind == 1 ? mix(26.0, 6.0, vLife) : 14.0);
-        gl_PointSize = clamp(baseSz * 12.0 / max(gl_Position.w, 1.0), 1.5, 42.0);
+        float baseSz = (uKind == 0) ? mix(14.0, 58.0, vLife) : (uKind == 1 ? mix(26.0, 6.0, vLife) : 4.0);
+        float maxSz = (uKind == 2) ? 10.0 : 42.0;
+        gl_PointSize = clamp(baseSz * 12.0 / max(gl_Position.w, 1.0), 1.5, maxSz);
       }
     `,
       `
@@ -675,7 +676,7 @@
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
       void main(){
         float d = length(gl_PointCoord - 0.5); if(d > 0.5) discard;
-        float soft = exp(-d * d * 10.0);
+        float soft = exp(-d * d * (uKind == 2 ? 26.0 : 10.0));
         if(uKind == 0){
           float a = soft * (1.0 - vLife) * smoothstep(0.0, 0.15, vLife) * 0.24;
           fragColor = vec4(vec3(0.72, 0.75, 0.80), a); fragOcc = vec4(0.0);
