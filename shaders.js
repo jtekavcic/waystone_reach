@@ -233,15 +233,15 @@
     progs.terrain = createProgram(
       gl,
       `
-      layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNorm; layout(location=2) in vec4 aBiome;
+      layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNorm; layout(location=2) in vec4 aBiome; layout(location=3) in vec2 aGroundData;
       uniform mat4 uViewProj;
-      out vec3 vWorldPos, vNorm; out vec4 vBiome;
-      void main(){ vWorldPos=aPos; vNorm=aNorm; vBiome=aBiome; gl_Position=uViewProj*vec4(aPos,1.0); }
+      out vec3 vWorldPos, vNorm; out vec4 vBiome; out float vAO, vForest;
+      void main(){ vWorldPos=aPos; vNorm=aNorm; vBiome=aBiome; vAO=aGroundData.x; vForest=aGroundData.y; gl_Position=uViewProj*vec4(aPos,1.0); }
     `,
       `
       uniform sampler2D uSoilAlb, uSoilNR, uRockAlb, uRockNR;
       uniform float uWetness, uTime;
-      in vec3 vWorldPos, vNorm; in vec4 vBiome;
+      in vec3 vWorldPos, vNorm; in vec4 vBiome; in float vAO, vForest;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
 
       vec3 triplanarCol(sampler2D t, vec3 p, vec3 n, float sc){
@@ -281,6 +281,10 @@
         alb = mix(alb, soilA * vec3(1.65, 1.48, 1.25), vBiome.w * 0.85);
         alb = mix(alb, vec3(0.68, 0.62, 0.47) * (0.92 + 0.16 * macro), sandM);
         float rockM = smoothstep(0.22, 0.50, slope);
+        float litterPatch = clamp(vForest * (0.65 + 0.55 * vnoise(vWorldPos.xz * 0.38)) - 0.16, 0.0, 1.0);
+        float fineLitter = vnoise(vWorldPos.xz * 2.4);
+        vec3 pineLitter = mix(vec3(0.22, 0.13, 0.07), vec3(0.35, 0.20, 0.10), fineLitter) * mix(0.85, 1.15, macro);
+        alb = mix(alb, pineLitter, litterPatch * (1.0 - rockM) * (1.0 - sandM) * (1.0 - vBiome.w * 0.85) * 0.78);
         alb = mix(alb, rockA, rockM);
         alb = mix(alb, vec3(0.88, 0.92, 0.97), snowM);
 
@@ -298,7 +302,7 @@
         float shoreWet = 1.0 - smoothstep(-0.3, 0.65, vWorldPos.y);
         float wet = clamp(max(shoreWet, uWetness * (1.0 - snowM * 0.85)), 0.0, 1.0);
         alb *= mix(1.0, 0.52, wet);
-        float rough = mix(mix(0.86, 0.74, rockM), 0.14, wet);
+        float rough = mix(mix(mix(0.86, 0.93, litterPatch * 0.65), 0.74, rockM), 0.14, wet);
         rough = mix(rough, 0.58, snowM);
 
         // Shallow Underwater Caustics
@@ -316,7 +320,7 @@
           direct += uSunCol * glint * snowM * 1.6 * (1.0 - dist / 38.0);
         }
 
-        vec3 amb = evalAmbientIBL(N, V, alb, rough, 1.0);
+        vec3 amb = evalAmbientIBL(N, V, alb, rough, vAO);
         vec3 pts = evalPointLights(vWorldPos, N, V, alb, rough);
         vec3 col = applyAtmosphereFog(direct + amb + pts, vWorldPos, 1.0);
         fragColor = vec4(col, 1.0);
@@ -505,7 +509,7 @@
       uniform sampler2D uWaterN, uReflCol, uReflDepth; uniform mat4 uViewProj; uniform float uTime, uRain;
       in vec3 vWorldPos; in float vDepth;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
-      float linZ(float d){ return (0.2 * 340.0) / (340.0 - d * (340.0 - 0.2)); }
+      float linZ(float d){ return (0.2 * 560.0) / (560.0 - d * (560.0 - 0.2)); }
       vec3 traceSSR(vec3 wp, vec3 R, vec3 skyRefl){
         if(R.y < -0.15) return skyRefl;
         float stepLen = 0.85; vec3 p = wp + R * 0.45;
@@ -797,15 +801,103 @@
     `,
     );
 
+    progs.ssao = createProgram(
+      gl,
+      fsQuadVS,
+      `
+      uniform sampler2D uDepthTex;
+      uniform mat4 uProj, uInvProj;
+      in vec2 vUv; out vec4 fragColor;
+      vec3 getViewPos(vec2 uv, float d){
+        vec4 clip = vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+        vec4 vp = uInvProj * clip;
+        return vp.xyz / vp.w;
+      }
+      void main(){
+        float d = texture(uDepthTex, vUv).r;
+        if(d >= 0.9999){ fragColor = vec4(1.0); return; }
+        vec3 pC = getViewPos(vUv, d);
+        float distFade = 1.0 - smoothstep(45.0, 95.0, -pC.z);
+        if(distFade <= 0.005){ fragColor = vec4(1.0); return; }
+
+        vec2 ts = 1.0 / vec2(textureSize(uDepthTex, 0));
+        vec3 pL = getViewPos(vUv - vec2(ts.x, 0.0), texture(uDepthTex, vUv - vec2(ts.x, 0.0)).r);
+        vec3 pR = getViewPos(vUv + vec2(ts.x, 0.0), texture(uDepthTex, vUv + vec2(ts.x, 0.0)).r);
+        vec3 pD = getViewPos(vUv - vec2(0.0, ts.y), texture(uDepthTex, vUv - vec2(0.0, ts.y)).r);
+        vec3 pU = getViewPos(vUv + vec2(0.0, ts.y), texture(uDepthTex, vUv + vec2(0.0, ts.y)).r);
+        vec3 dX = (abs(pR.z - pC.z) < abs(pC.z - pL.z)) ? (pR - pC) : (pC - pL);
+        vec3 dY = (abs(pU.z - pC.z) < abs(pC.z - pD.z)) ? (pU - pC) : (pC - pD);
+        vec3 N = normalize(cross(dX, dY));
+
+        vec3 up = abs(N.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+        vec3 T = normalize(cross(up, N));
+        vec3 B = cross(N, T);
+        float ang = hash12(gl_FragCoord.xy) * 6.2831853;
+        float ca = cos(ang), sa = sin(ang);
+        mat2 rot = mat2(ca, -sa, sa, ca);
+
+        float radius = clamp(-pC.z * 0.055, 0.65, 2.2);
+        float occ = 0.0;
+        for(int i = 0; i < 8; i++){
+          float fi = float(i) + 0.5;
+          float r = mix(0.18, 1.0, (fi / 8.0) * (fi / 8.0));
+          float phi = fi * 2.3999632;
+          vec2 disk = rot * vec2(cos(phi), sin(phi));
+          float z = 0.25 + 0.75 * hash12(gl_FragCoord.xy + vec2(fi * 13.7, fi * 7.3));
+          vec3 dir = normalize(T * disk.x + B * disk.y + N * z);
+          vec3 sPos = pC + dir * (r * radius);
+          vec4 sClip = uProj * vec4(sPos, 1.0);
+          vec2 sUv = (sClip.xy / sClip.w) * 0.5 + 0.5;
+          if(sUv.x >= 0.0 && sUv.x <= 1.0 && sUv.y >= 0.0 && sUv.y <= 1.0){
+            float sd = texture(uDepthTex, sUv).r;
+            vec3 gPos = getViewPos(sUv, sd);
+            float dz = gPos.z - sPos.z;
+            float rangeCheck = smoothstep(0.0, 1.0, radius / max(abs(pC.z - gPos.z), 0.001));
+            occ += (dz >= 0.035 ? 1.0 : 0.0) * rangeCheck;
+          }
+        }
+        float ao = mix(1.0, 1.0 - (occ / 8.0) * 0.68, distFade);
+        fragColor = vec4(ao, ao, ao, 1.0);
+      }
+    `,
+      "",
+      GLSL_NOISE,
+    );
+
+    progs.ssaoBlur = createProgram(
+      gl,
+      fsQuadVS,
+      `
+      uniform sampler2D uSsaoTex, uDepthTex;
+      in vec2 vUv; out vec4 fragColor;
+      float linDepth(float d){ return (0.2 * 560.0) / (560.0 - d * (560.0 - 0.2)); }
+      void main(){
+        vec2 ts = 1.0 / vec2(textureSize(uSsaoTex, 0));
+        float cD = linDepth(texture(uDepthTex, vUv).r);
+        float sum = 0.0, wSum = 0.0;
+        for(int y = -1; y <= 1; y++){
+          for(int x = -1; x <= 1; x++){
+            vec2 suv = vUv + vec2(float(x), float(y)) * ts;
+            float sD = linDepth(texture(uDepthTex, suv).r);
+            float w = exp(-abs(sD - cD) * 1.4);
+            sum += texture(uSsaoTex, suv).r * w;
+            wSum += w;
+          }
+        }
+        fragColor = vec4(vec3(sum / max(wSum, 1e-4)), 1.0);
+      }
+    `,
+    );
+
     progs.composite = createProgram(
       gl,
       fsQuadVS,
       `
-      uniform sampler2D uSceneTex, uBloomTex, uRayTex, uDepthTex;
+      uniform sampler2D uSceneTex, uBloomTex, uRayTex, uDepthTex, uSsaoTex;
       uniform float uExposure, uTime, uUnderwater, uDofAmount, uFocusDist, uRayGain;
       in vec2 vUv; out vec4 fragColor;
       vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
-      float linDepth(float d){ return (0.2 * 340.0) / (340.0 - d * (340.0 - 0.2)); }
+      float linDepth(float d){ return (0.2 * 560.0) / (560.0 - d * (560.0 - 0.2)); }
       void main(){
         vec2 uv = vUv;
         if(uUnderwater > 0.01) uv += vec2(sin(uv.y*24.0+uTime*3.2), cos(uv.x*20.0+uTime*2.8)) * 0.004 * uUnderwater;
@@ -828,6 +920,7 @@
             scene = acc / wSum;
           }
         }
+        scene *= texture(uSsaoTex, uv).r;
         vec3 col = scene + texture(uBloomTex, uv).rgb * 0.42 + texture(uRayTex, uv).rgb * uRayGain;
         if(uUnderwater > 0.01) col = mix(col, col * vec3(0.32, 0.72, 0.82) + vec3(0.02, 0.12, 0.16), uUnderwater * 0.65);
         col = aces(col * uExposure);

@@ -11,6 +11,7 @@
     PROP_TYPES,
     discoveredWaystones,
     hash2D,
+    fbm2D,
     getClimate,
     getBiomeName,
     getNearestVillage,
@@ -348,15 +349,24 @@
         fbos[k] = null;
       }
     };
-    ["hdrFBO", "reflFBO", "rayFBO", "rayBlurFBO", "bFBO1", "bFBO2"].forEach(
-      del,
-    );
+    [
+      "hdrFBO",
+      "reflFBO",
+      "ssaoFBO",
+      "ssaoBlurFBO",
+      "rayFBO",
+      "rayBlurFBO",
+      "bFBO1",
+      "bFBO2",
+    ].forEach(del);
     [
       "hdrCol",
       "hdrOcc",
       "hdrDepth",
       "reflCol",
       "reflDepth",
+      "ssaoTex",
+      "ssaoBlurTex",
       "rayTex",
       "rayBlurTex",
       "bTex1",
@@ -442,6 +452,8 @@
       hh = Math.max(1, h >> 1);
     const qw = Math.max(1, w >> 2),
       qh = Math.max(1, h >> 2);
+    mkSimple(hw, hh, "ssaoFBO", "ssaoTex");
+    mkSimple(hw, hh, "ssaoBlurFBO", "ssaoBlurTex");
     mkSimple(hw, hh, "rayFBO", "rayTex");
     mkSimple(hw, hh, "rayBlurFBO", "rayBlurTex");
     mkSimple(qw, qh, "bFBO1", "bTex1");
@@ -491,16 +503,38 @@
           oz + iz * step,
         );
       }
+    const lists = {};
+    for (const k of PROP_TYPES) lists[k] = [];
+    const colliders = [];
+    const pushInst = (k, x, y, z, sc, rot, tint, seed, em = 0) =>
+      lists[k].push(x, y, z, sc, rot, tint, seed, em);
+    W.populateChunkProps(cx, cz, ox, oz, pushInst, colliders);
+
     const vCount = (N + 1) * (N + 1);
     const tPos = new Float32Array(vCount * 3),
       tNorm = new Float32Array(vCount * 3),
-      tBiome = new Float32Array(vCount * 4);
+      tBiome = new Float32Array(vCount * 4),
+      tGround = new Float32Array(vCount * 2);
     const wPos = new Float32Array(vCount * 3),
       wDep = new Float32Array(vCount);
     let minY = 999,
       maxY = -999,
       hasWater = false,
       vi = 0;
+
+    const applyPropAO = (arr, wx, wz, baseR, strength, ao) => {
+      for (let i = 0; i < arr.length; i += 8) {
+        const dx = wx - arr[i],
+          dz = wz - arr[i + 2],
+          r = baseR * arr[i + 3];
+        const d2 = dx * dx + dz * dz;
+        if (d2 < r * r) {
+          const f = 1 - Math.sqrt(d2) / r;
+          ao *= 1 - f * f * strength;
+        }
+      }
+      return ao;
+    };
 
     for (let iz = 0; iz <= N; iz++)
       for (let ix = 0; ix <= N; ix++) {
@@ -512,6 +546,7 @@
           ny = 2 * step,
           nz = hGrid[gi - stride] - hGrid[gi + stride];
         const invN = 1 / Math.hypot(nx, ny, nz);
+        const nyNorm = ny * invN;
         const c = getClimate(wx, wz);
         if (h < minY) minY = h;
         if (h > maxY) maxY = h;
@@ -530,18 +565,45 @@
           0,
           1,
         );
-        const i3 = vi * 3,
+        const forestMask = smoothstep(
+          0.32,
+          0.68,
+          fbm2D(wx * 0.018, wz * 0.018, 2, 809),
+        );
+        const canopyZone =
+          smoothstep(WATER_LEVEL + 0.85, WATER_LEVEL + 2.5, h) *
+          (1.0 - smoothstep(13.5, 16.5, h)) *
+          smoothstep(0.72, 0.88, nyNorm) *
+          (v && v.dist < v.radius + 4.5
+            ? smoothstep(v.radius + 1.5, v.radius + 4.5, v.dist)
+            : 1.0);
+        let vertAO =
+          1.0 -
+          clamp(forestMask * (0.55 + c.moisture * 0.45), 0, 1) *
+            canopyZone *
+            0.28;
+        vertAO = applyPropAO(lists.cottages, wx, wz, 4.2, 0.38, vertAO);
+        vertAO = applyPropAO(lists.lighthouses, wx, wz, 5.5, 0.35, vertAO);
+        vertAO = applyPropAO(lists.waystones, wx, wz, 2.8, 0.28, vertAO);
+        vertAO = applyPropAO(lists.conifers, wx, wz, 2.4, 0.24, vertAO);
+        vertAO = applyPropAO(lists.decids, wx, wz, 2.4, 0.24, vertAO);
+        vertAO = applyPropAO(lists.boulders, wx, wz, 1.8, 0.24, vertAO);
+
+        const i2 = vi * 2,
+          i3 = vi * 3,
           i4 = vi * 4;
         tPos[i3] = wx;
         tPos[i3 + 1] = h;
         tPos[i3 + 2] = wz;
         tNorm[i3] = nx * invN;
-        tNorm[i3 + 1] = ny * invN;
+        tNorm[i3 + 1] = nyNorm;
         tNorm[i3 + 2] = nz * invN;
         tBiome[i4] = autumn;
         tBiome[i4 + 1] = meadow;
         tBiome[i4 + 2] = snow;
         tBiome[i4 + 3] = vPath;
+        tGround[i2] = clamp(vertAO, 0.38, 1.0);
+        tGround[i2 + 1] = forestMask * canopyZone;
         const dep = WATER_LEVEL - h;
         if (dep > -0.35) hasWater = true;
         wPos[i3] = wx;
@@ -565,6 +627,7 @@
     addB(0, tPos, 3);
     addB(1, tNorm, 3);
     addB(2, tBiome, 4);
+    addB(3, tGround, 2);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gridIBO);
 
     let wVAO = null;
@@ -577,13 +640,6 @@
     }
     gl.bindVertexArray(null);
 
-    const lists = {};
-    for (const k of PROP_TYPES) lists[k] = [];
-    const colliders = [];
-    const pushInst = (k, x, y, z, sc, rot, tint, seed, em = 0) =>
-      lists[k].push(x, y, z, sc, rot, tint, seed, em);
-
-    W.populateChunkProps(cx, cz, ox, oz, pushInst, colliders);
     const instBufs = {};
     for (const k of PROP_TYPES) {
       if (!lists[k].length) continue;
@@ -662,6 +718,193 @@
       chunks.set(key, createChunk(cx, cz));
       if (i > 0 && performance.now() - t0 >= timeBudgetMs) break;
     }
+  }
+
+  let distantSkirt = null;
+  function updateDistantSkirt(pcx, pcz, R) {
+    if (
+      distantSkirt &&
+      distantSkirt.pcx === pcx &&
+      distantSkirt.pcz === pcz &&
+      distantSkirt.R === R
+    )
+      return;
+    if (distantSkirt) {
+      gl.deleteVertexArray(distantSkirt.tVAO);
+      if (distantSkirt.wVAO) gl.deleteVertexArray(distantSkirt.wVAO);
+      for (const b of distantSkirt.bufs) gl.deleteBuffer(b);
+    }
+
+    const step = 16;
+    const outerR = 464;
+    const ox = pcx * CHUNK_SIZE - outerR;
+    const oz = pcz * CHUNK_SIZE - outerR;
+    const M = Math.round((outerR * 2) / step);
+    const vCount = (M + 1) * (M + 1);
+    const inMinX = (pcx - R) * CHUNK_SIZE,
+      inMaxX = (pcx + R + 1) * CHUNK_SIZE;
+    const inMinZ = (pcz - R) * CHUNK_SIZE,
+      inMaxZ = (pcz + R + 1) * CHUNK_SIZE;
+
+    const hGrid = new Float32Array((M + 3) * (M + 3));
+    const gStride = M + 3;
+    for (let iz = -1; iz <= M + 1; iz++)
+      for (let ix = -1; ix <= M + 1; ix++) {
+        hGrid[(iz + 1) * gStride + (ix + 1)] = getTerrainHeight(
+          ox + ix * step,
+          oz + iz * step,
+        );
+      }
+
+    const tPos = new Float32Array(vCount * 3),
+      tNorm = new Float32Array(vCount * 3),
+      tBiome = new Float32Array(vCount * 4),
+      tGround = new Float32Array(vCount * 2);
+    const wPos = new Float32Array(vCount * 3),
+      wDep = new Float32Array(vCount);
+    let vi = 0;
+
+    for (let iz = 0; iz <= M; iz++)
+      for (let ix = 0; ix <= M; ix++) {
+        const wx = ox + ix * step,
+          wz = oz + iz * step;
+        const gi = (iz + 1) * gStride + (ix + 1);
+        const hRaw = hGrid[gi];
+        const insideInner =
+          wx > inMinX + 1 &&
+          wx < inMaxX - 1 &&
+          wz > inMinZ + 1 &&
+          wz < inMaxZ - 1;
+        const h = insideInner ? hRaw - 0.35 : hRaw;
+        const nx = hGrid[gi - 1] - hGrid[gi + 1],
+          ny = 2 * step,
+          nz = hGrid[gi - gStride] - hGrid[gi + gStride];
+        const invN = 1 / Math.hypot(nx, ny, nz);
+        const nyNorm = ny * invN;
+        const c = getClimate(wx, wz);
+        const autumn =
+          smoothstep(0.56, 0.36, c.temp) * smoothstep(0.62, 0.35, c.moisture);
+        const meadow =
+          smoothstep(0.55, 0.72, c.temp) * smoothstep(0.55, 0.32, c.moisture);
+        const snow = clamp(
+          smoothstep(11.5, 16.5, hRaw) +
+            smoothstep(0.36, 0.24, c.temp) * smoothstep(2.0, 6.0, hRaw),
+          0,
+          1,
+        );
+        const forestMask = smoothstep(
+          0.32,
+          0.68,
+          fbm2D(wx * 0.018, wz * 0.018, 2, 809),
+        );
+        const canopyZone =
+          smoothstep(WATER_LEVEL + 0.85, WATER_LEVEL + 2.5, hRaw) *
+          (1.0 - smoothstep(13.5, 16.5, hRaw)) *
+          smoothstep(0.72, 0.88, nyNorm);
+
+        const i2 = vi * 2,
+          i3 = vi * 3,
+          i4 = vi * 4;
+        tPos[i3] = wx;
+        tPos[i3 + 1] = h;
+        tPos[i3 + 2] = wz;
+        tNorm[i3] = nx * invN;
+        tNorm[i3 + 1] = nyNorm;
+        tNorm[i3 + 2] = nz * invN;
+        tBiome[i4] = autumn;
+        tBiome[i4 + 1] = meadow;
+        tBiome[i4 + 2] = snow;
+        tBiome[i4 + 3] = 0;
+        tGround[i2] = 1.0 - forestMask * canopyZone * 0.25;
+        tGround[i2 + 1] = forestMask * canopyZone;
+
+        const dep = WATER_LEVEL - hRaw;
+        wPos[i3] = wx;
+        wPos[i3 + 1] = WATER_LEVEL;
+        wPos[i3 + 2] = wz;
+        wDep[vi] = dep > 0 ? dep : 0;
+        vi++;
+      }
+
+    const tIdx = [],
+      wIdx = [];
+    for (let iz = 0; iz < M; iz++)
+      for (let ix = 0; ix < M; ix++) {
+        const cxCell = ox + (ix + 0.5) * step,
+          czCell = oz + (iz + 0.5) * step;
+        if (
+          cxCell > inMinX + step &&
+          cxCell < inMaxX - step &&
+          czCell > inMinZ + step &&
+          czCell < inMaxZ - step
+        )
+          continue;
+        const a = iz * (M + 1) + ix,
+          b = a + 1,
+          c = a + M + 1,
+          d = c + 1;
+        tIdx.push(a, c, b, b, c, d);
+        if (
+          wDep[a] > 0 ||
+          wDep[b] > 0 ||
+          wDep[c] > 0 ||
+          wDep[d] > 0
+        )
+          wIdx.push(a, c, b, b, c, d);
+      }
+
+    const bufs = [];
+    const addB = (loc, arr, sz) => {
+      const b = gl.createBuffer();
+      bufs.push(b);
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, 0, 0);
+    };
+
+    const tVAO = gl.createVertexArray();
+    gl.bindVertexArray(tVAO);
+    addB(0, tPos, 3);
+    addB(1, tNorm, 3);
+    addB(2, tBiome, 4);
+    addB(3, tGround, 2);
+    const tIBO = gl.createBuffer();
+    bufs.push(tIBO);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, tIBO);
+    gl.bufferData(
+      gl.ELEMENT_ARRAY_BUFFER,
+      new Uint16Array(tIdx),
+      gl.STATIC_DRAW,
+    );
+
+    let wVAO = null;
+    if (wIdx.length) {
+      wVAO = gl.createVertexArray();
+      gl.bindVertexArray(wVAO);
+      addB(0, wPos, 3);
+      addB(1, wDep, 1);
+      const wIBO = gl.createBuffer();
+      bufs.push(wIBO);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, wIBO);
+      gl.bufferData(
+        gl.ELEMENT_ARRAY_BUFFER,
+        new Uint16Array(wIdx),
+        gl.STATIC_DRAW,
+      );
+    }
+    gl.bindVertexArray(null);
+
+    distantSkirt = {
+      pcx,
+      pcz,
+      R,
+      tVAO,
+      tCount: tIdx.length,
+      wVAO,
+      wCount: wIdx.length,
+      bufs,
+    };
   }
 
   // ─── Web Audio Procedural Soundscape (Wind, Water, Fire, Thunder, Chimes) ──
@@ -1645,6 +1888,8 @@
 
   let lastTime = performance.now();
   const visChunks = [],
+    nearChunks = [],
+    outerChunks = [],
     shChunks = [];
   function render(now) {
     const dt = clamp((now - lastTime) * 0.001, 0.001, 0.05);
@@ -1654,6 +1899,11 @@
     blendAtmosphere(timeFrozen ? 0 : dt);
     updatePlayer(dt);
     updateChunks(2, 4.5);
+    updateDistantSkirt(
+      Math.floor(player.x / CHUNK_SIZE),
+      Math.floor(player.z / CHUNK_SIZE),
+      qCfg.viewRadius,
+    );
     updateAdaptiveQuality(dt);
     drawMinimap(false, now);
     drawCompass();
@@ -1668,7 +1918,7 @@
       (player.fov * Math.PI) / 180,
       canvas.width / canvas.height,
       0.2,
-      340,
+      560,
     );
     const view = M4.lookAt(camPos, look, [0, 1, 0]);
     const vp = M4.mul(proj, view);
@@ -1710,9 +1960,13 @@
     );
 
     visChunks.length = 0;
+    nearChunks.length = 0;
+    outerChunks.length = 0;
     shChunks.length = 0;
+    const pcxNow = Math.floor(player.x / CHUNK_SIZE),
+      pczNow = Math.floor(player.z / CHUNK_SIZE);
     const shMaxD2 = (sR + CHUNK_SIZE) * (sR + CHUNK_SIZE);
-    let hasVisibleWater = false;
+    let hasVisibleWater = !!(distantSkirt && distantSkirt.wVAO);
     for (const ch of chunks.values()) {
       const cx = ch.ox + CHUNK_SIZE * 0.5,
         cz = ch.oz + CHUNK_SIZE * 0.5,
@@ -1720,6 +1974,12 @@
       const rad = Math.hypot(CHUNK_SIZE * 0.75, (ch.maxY - ch.minY) * 0.5 + 14);
       if (sphereInFrustum(planes, cx, cy, cz, rad)) {
         visChunks.push(ch);
+        if (
+          Math.max(Math.abs(ch.cx - pcxNow), Math.abs(ch.cz - pczNow)) >=
+          qCfg.viewRadius
+        )
+          outerChunks.push(ch);
+        else nearChunks.push(ch);
         if (ch.wVAO) hasVisibleWater = true;
       }
       const ddx = cx - player.x,
@@ -1819,6 +2079,7 @@
 
     const effFog =
       currentAtmo.fogDensity *
+      0.68 *
       fogMultiplier *
       (1 + weatherState.rain * 0.42 + weatherState.snow * 0.35) *
       clamp(1 - Math.max(0, player.y - 16) * 0.0085, 0.42, 1);
@@ -1877,6 +2138,10 @@
       gl.bindVertexArray(ch.tVAO);
       gl.drawElements(gl.TRIANGLES, gridIdxCount, gl.UNSIGNED_SHORT, 0);
     }
+    if (distantSkirt) {
+      gl.bindVertexArray(distantSkirt.tVAO);
+      gl.drawElements(gl.TRIANGLES, distantSkirt.tCount, gl.UNSIGNED_SHORT, 0);
+    }
 
     // 2c. Instanced Props
     useCamProg(progs.prop, vp, camPos, t);
@@ -1896,7 +2161,7 @@
     drawPropType(
       meshes.coniferTrunk,
       "conifers",
-      visChunks,
+      nearChunks,
       textures.bark.alb,
       textures.bark.nr,
       0,
@@ -1906,7 +2171,7 @@
     drawPropType(
       meshes.decidTrunk,
       "decids",
-      visChunks,
+      nearChunks,
       textures.bark.alb,
       textures.bark.nr,
       0,
@@ -2046,7 +2311,7 @@
     drawPropType(
       meshes.coniferFoliage,
       "conifers",
-      visChunks,
+      nearChunks,
       textures.pine,
       null,
       1,
@@ -2056,8 +2321,28 @@
     drawPropType(
       meshes.decidFoliage,
       "decids",
-      visChunks,
+      nearChunks,
       textures.leaf,
+      null,
+      1,
+      0,
+      0.08,
+    );
+    drawPropType(
+      meshes.coniferImpostor,
+      "conifers",
+      outerChunks,
+      textures.coniferImp,
+      null,
+      1,
+      0,
+      0.08,
+    );
+    drawPropType(
+      meshes.decidImpostor,
+      "decids",
+      outerChunks,
+      textures.decidImp,
       null,
       1,
       0,
@@ -2082,6 +2367,16 @@
       1,
       46,
       0.12,
+    );
+    drawPropType(
+      meshes.wildflower,
+      "wildflowers",
+      visChunks,
+      textures.wildflower,
+      null,
+      1,
+      46,
+      0.14,
     );
 
     // 2d. Soaring Birds (daylight and dusk only)
@@ -2123,6 +2418,15 @@
         if (!ch.wVAO) continue;
         gl.bindVertexArray(ch.wVAO);
         gl.drawElements(gl.TRIANGLES, gridIdxCount, gl.UNSIGNED_SHORT, 0);
+      }
+      if (distantSkirt && distantSkirt.wVAO) {
+        gl.bindVertexArray(distantSkirt.wVAO);
+        gl.drawElements(
+          gl.TRIANGLES,
+          distantSkirt.wCount,
+          gl.UNSIGNED_SHORT,
+          0,
+        );
       }
     }
     if (weatherState.rain > 0.02 || weatherState.snow > 0.02) {
@@ -2218,6 +2522,23 @@
     const runRays = rayStrength > 0.005;
 
     gl.bindVertexArray(emptyVAO);
+
+    // Half-Res 8-Sample SSAO + Depth-Aware Blur
+    const invProj = invertM4(proj);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.ssaoFBO);
+    gl.viewport(0, 0, hw, hh);
+    gl.useProgram(progs.ssao);
+    bindTex(progs.ssao, 0, "uDepthTex", fbos.hdrDepth);
+    gl.uniformMatrix4fv(uLoc(progs.ssao, "uProj"), false, proj);
+    gl.uniformMatrix4fv(uLoc(progs.ssao, "uInvProj"), false, invProj);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.ssaoBlurFBO);
+    gl.useProgram(progs.ssaoBlur);
+    bindTex(progs.ssaoBlur, 0, "uSsaoTex", fbos.ssaoTex);
+    bindTex(progs.ssaoBlur, 1, "uDepthTex", fbos.hdrDepth);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
     if (runRays) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.rayFBO);
       gl.viewport(0, 0, hw, hh);
@@ -2262,6 +2583,7 @@
     bindTex(progs.composite, 1, "uBloomTex", fbos.bTex2);
     bindTex(progs.composite, 2, "uRayTex", fbos.rayBlurTex);
     bindTex(progs.composite, 3, "uDepthTex", fbos.hdrDepth);
+    bindTex(progs.composite, 4, "uSsaoTex", fbos.ssaoBlurTex);
     gl.uniform1f(uLoc(progs.composite, "uExposure"), currentAtmo.exp);
     gl.uniform1f(uLoc(progs.composite, "uTime"), t);
     gl.uniform1f(

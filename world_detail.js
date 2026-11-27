@@ -20,6 +20,7 @@
     "boulders",
     "ferns",
     "grasses",
+    "wildflowers",
     "cottages",
     "lamps",
     "campfires",
@@ -771,6 +772,88 @@
         ctx.stroke();
       }
     });
+
+    textures.wildflower = genCanvasTex(gl, 256, (ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      // Slender meadow stems
+      for (let i = 0; i < 14; i++) {
+        const x = s * (0.14 + (i / 14) * 0.72),
+          lean = (i % 2 ? 1 : -1) * (10 + (i % 4) * 8),
+          h = s * (0.58 + (i % 3) * 0.12);
+        ctx.strokeStyle = `rgb(${48 + (i % 14)},${92 + (i % 22)},${34 + (i % 12)})`;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(x, s);
+        ctx.quadraticCurveTo(x + lean * 0.45, s - h * 0.5, x + lean, s - h);
+        ctx.stroke();
+        // High-contrast wildflower blossoms at stem tips
+        const bx = x + lean,
+          by = s - h;
+        const palette = [
+          ["#ffd83d", "#b87408"], // Buttercup gold
+          ["#f8f4e8", "#e5a922"], // Meadow daisy
+          ["#b68cff", "#5c369c"], // Highland heather
+          ["#78b4ff", "#2e5cb8"], // Cornflower blue
+        ];
+        const [petal, center] = palette[i % palette.length];
+        ctx.fillStyle = petal;
+        for (let p = 0; p < 5; p++) {
+          const a = (p / 5) * Math.PI * 2 + i * 0.4;
+          ctx.beginPath();
+          ctx.ellipse(
+            bx + Math.cos(a) * 6.2,
+            by + Math.sin(a) * 6.2,
+            5.2,
+            3.4,
+            a,
+            0,
+            Math.PI * 2,
+          );
+          ctx.fill();
+        }
+        ctx.fillStyle = center;
+        ctx.beginPath();
+        ctx.arc(bx, by, 3.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+
+    textures.coniferImp = genCanvasTex(gl, 128, (ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      ctx.fillStyle = "#3b2618";
+      ctx.fillRect(s * 0.46, s * 0.28, s * 0.08, s * 0.72);
+      for (let tier = 0; tier < 6; tier++) {
+        const y = s * (0.14 + tier * 0.12),
+          w = s * (0.14 + tier * 0.065),
+          h = s * 0.17;
+        ctx.fillStyle = `rgb(${26 + tier * 3},${54 + tier * 5},${28 + tier * 2})`;
+        ctx.beginPath();
+        ctx.moveTo(s * 0.5, y - h * 0.75);
+        ctx.lineTo(s * 0.5 + w, y + h * 0.45);
+        ctx.lineTo(s * 0.5 - w, y + h * 0.45);
+        ctx.closePath();
+        ctx.fill();
+      }
+    });
+
+    textures.decidImp = genCanvasTex(gl, 128, (ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      ctx.fillStyle = "#442c1c";
+      ctx.fillRect(s * 0.45, s * 0.44, s * 0.1, s * 0.56);
+      const blobs = [
+        [0.5, 0.34, 0.26, "#3b682c"],
+        [0.32, 0.42, 0.2, "#325824"],
+        [0.68, 0.42, 0.2, "#467634"],
+        [0.42, 0.24, 0.19, "#4c7e38"],
+        [0.58, 0.26, 0.18, "#3e6c2e"],
+      ];
+      for (const [bx, by, br, col] of blobs) {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(s * bx, s * by, s * br, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
   }
 
   // ─── Procedural Geometry Builders ───────────────────────────────────────────
@@ -1296,6 +1379,44 @@
       );
     meshes.grass = b.build();
 
+    b = makeBuilder(gl);
+    for (let i = 0; i < 2; i++)
+      b.curvedCard(
+        0,
+        0,
+        0,
+        0.95,
+        0.92,
+        (i * Math.PI) / 2 + 0.35,
+        0.42,
+        0.16,
+        0.0,
+        0.9,
+        0.82,
+      );
+    meshes.wildflower = b.build();
+
+    const buildImpostor = (w, h) => {
+      const ib = makeBuilder(gl);
+      for (let i = 0; i < 2; i++)
+        ib.curvedCard(
+          0,
+          0,
+          0,
+          w,
+          h,
+          i * Math.PI * 0.5 + 0.3,
+          0.0,
+          0.0,
+          0.0,
+          0.95,
+          0.35,
+        );
+      return ib.build();
+    };
+    meshes.coniferImpostor = buildImpostor(5.0, 11.6);
+    meshes.decidImpostor = buildImpostor(6.4, 9.8);
+
     // Cottage Body (Stone Plinth, Walls, Corner Timbers, Overhanging Roof, Chimney Cap, Door Frame)
     b = makeBuilder(gl);
     b.box(0, 0.22, 0, 4.95, 0.56, 3.95, 0.5, 0.72, -2); // Stone plinth
@@ -1572,7 +1693,7 @@
       colliders.push({ x, z, r: 0.88 * sc });
     }
 
-    // Ground Cover (Dense Grass & Ferns)
+    // Ground Cover (Dense Grass, Ferns & Open-Meadow Wildflowers)
     for (let i = 0; i < 80; i++) {
       const x = ox + hash2D(cx * 23 + i, cz, 953) * CHUNK_SIZE,
         z = oz + hash2D(cx, cz * 29 + i, 967) * CHUNK_SIZE;
@@ -1581,9 +1702,23 @@
       if (h < WATER_LEVEL + 0.7 || h > 13.0 || n[1] < 0.82) continue;
       const v = getNearestVillage(x, z);
       if (v && v.dist < v.radius * 0.85) continue;
+      const c = getClimate(x, z);
+      const forestMask = smoothstep(
+        0.32,
+        0.68,
+        fbm2D(x * 0.018, z * 0.018, 2, 809),
+      );
+      const isMeadowClearing =
+        c.temp > 0.55 && c.moisture < 0.52 && forestMask < 0.38;
       const sc = 0.68 + hash2D(cx + i, cz, 977) * 0.75;
+      const kind =
+        i < 12
+          ? "ferns"
+          : isMeadowClearing && i < 32
+            ? "wildflowers"
+            : "grasses";
       pushInst(
-        i < 12 ? "ferns" : "grasses",
+        kind,
         x,
         h,
         z,
