@@ -1,0 +1,1544 @@
+(() => {
+  "use strict";
+  const W = (window.WorldApp = window.WorldApp || {});
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smoothstep = (e0, e1, x) => {
+    const t = clamp((x - e0) / (e1 - e0), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+
+  const WATER_LEVEL = 0.0;
+  const CHUNK_SIZE = 32;
+  const VILLAGE_CELL = 300;
+  const WAYSTONE_CELL = 230;
+  const LIGHTHOUSE_CELL = 360;
+  const DOCK_CELL = 260;
+  const PROP_TYPES = [
+    "conifers",
+    "decids",
+    "boulders",
+    "ferns",
+    "grasses",
+    "cottages",
+    "lamps",
+    "campfires",
+    "waystones",
+    "lighthouses",
+    "docks",
+    "boats",
+  ];
+
+  W.seed = 4217;
+  const discoveredWaystones = new Map();
+  const villageCache = new Map(),
+    waystoneCache = new Map(),
+    lighthouseCache = new Map(),
+    dockCache = new Map();
+  W.clearCaches = () => {
+    villageCache.clear();
+    waystoneCache.clear();
+    lighthouseCache.clear();
+    dockCache.clear();
+  };
+
+  // ─── Noise & Terrain Geology ────────────────────────────────────────────────
+  function hash2D(ix, iz, salt = 0) {
+    let n =
+      Math.imul(ix, 374761393) +
+      Math.imul(iz, 668265263) +
+      Math.imul(W.seed + salt, 1442695041);
+    n = (n ^ (n >>> 13)) >>> 0;
+    n = Math.imul(n, 1274126177) >>> 0;
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+  }
+
+  // 2D Gradient Noise (eliminates axis-aligned grid artifacts, normalized to [0, 1])
+  function gradDot(ix, iz, fx, fz, salt) {
+    const a = hash2D(ix, iz, salt) * Math.PI * 2;
+    return Math.cos(a) * fx + Math.sin(a) * fz;
+  }
+  function vnoise2D(x, z, salt = 0) {
+    const ix = Math.floor(x),
+      iz = Math.floor(z);
+    const fx = x - ix,
+      fz = z - iz;
+    const ux = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+    const uz = fz * fz * fz * (fz * (fz * 6 - 15) + 10);
+    const a = gradDot(ix, iz, fx, fz, salt);
+    const b = gradDot(ix + 1, iz, fx - 1, fz, salt);
+    const c = gradDot(ix, iz + 1, fx, fz - 1, salt);
+    const d = gradDot(ix + 1, iz + 1, fx - 1, fz - 1, salt);
+    return clamp(lerp(lerp(a, b, ux), lerp(c, d, ux), uz) * 0.72 + 0.5, 0, 1);
+  }
+
+  function fbm2D(x, z, oct = 4, salt = 0) {
+    let v = 0,
+      amp = 0.5,
+      freq = 1,
+      norm = 0;
+    for (let i = 0; i < oct; i++) {
+      v += vnoise2D(x * freq, z * freq, salt + i * 31) * amp;
+      norm += amp;
+      amp *= 0.5;
+      freq *= 2.02;
+    }
+    return v / norm;
+  }
+
+  function getClimate(x, z) {
+    const cont = fbm2D(x * 0.0024, z * 0.0024, 3, 17);
+    const temp = fbm2D(x * 0.0031 + 19.2, z * 0.0031 - 11.4, 3, 53);
+    const moisture = fbm2D(x * 0.0035 - 7.8, z * 0.0035 + 23.1, 3, 89);
+    return { cont, temp, moisture };
+  }
+
+  function getBiomeName(x, z, h) {
+    if (h < WATER_LEVEL + 0.55) return "Coastal Bay";
+    const c = getClimate(x, z);
+    if (h > 13.5 || c.temp < 0.34) return "Alpine Peaks";
+    if (c.temp > 0.62 && c.moisture < 0.48) return "Highland Meadow";
+    if (c.temp < 0.52 && c.moisture < 0.56) return "Autumn Grove";
+    return "Woodland";
+  }
+
+  function getRawHeight(x, z) {
+    // Low-frequency domain warp for natural curving valleys and peninsulas
+    const warpX =
+      (fbm2D(x * 0.0042 + 4.1, z * 0.0042 - 2.7, 2, 131) - 0.5) * 42.0;
+    const warpZ =
+      (fbm2D(x * 0.0042 - 8.3, z * 0.0042 + 6.9, 2, 149) - 0.5) * 42.0;
+    const wx = x + warpX,
+      wz = z + warpZ;
+
+    const c = getClimate(wx, wz);
+    const continental = (c.cont - 0.41) * 26.0;
+
+    // Altitude-weighted erosion: smoother valleys, craggier highlands
+    const highlandMask = smoothstep(0.36, 0.72, c.cont);
+    const hills =
+      (fbm2D(wx * 0.011, wz * 0.011, 4, 101) - 0.45) *
+      (10.5 + highlandMask * 6.5);
+
+    const ridge1 =
+      1.0 - Math.abs(fbm2D(wx * 0.0085, wz * 0.0085, 3, 211) * 2.0 - 1.0);
+    const ridge2 =
+      1.0 - Math.abs(vnoise2D(wx * 0.022, wz * 0.022, 227) * 2.0 - 1.0);
+    const peaks =
+      (Math.pow(ridge1, 2.2) * 0.8 + Math.pow(ridge2, 2.6) * 0.2) *
+      smoothstep(0.45, 0.78, c.cont) *
+      21.5;
+
+    const detailAmp = 0.45 + highlandMask * 0.95;
+    const detail = (vnoise2D(x * 0.065, z * 0.065, 307) - 0.5) * detailAmp;
+
+    let h = continental + hills + peaks + detail;
+
+    // Coastal shaping: gentle sandy beaches in sheltered areas, steeper headlands where cliffMask is high
+    if (h > -2.5 && h < 2.2) {
+      const cliffMask = smoothstep(
+        0.48,
+        0.72,
+        vnoise2D(x * 0.009, z * 0.009, 353),
+      );
+      const beachFactor = (1.0 - cliffMask) * (1.0 - Math.abs(h - 0.15) / 2.65);
+      h = lerp(h, h * 0.62, clamp(beachFactor, 0, 0.65));
+    }
+    return h;
+  }
+
+  // ─── Grid POIs & Caching ────────────────────────────────────────────────────
+  function getVillageAtCell(cx, cz) {
+    const key = `${cx},${cz}`;
+    if (villageCache.has(key)) return villageCache.get(key);
+    let res = null;
+    if (hash2D(cx, cz, 503) >= 0.36) {
+      const pad = 48;
+      const vx =
+        cx * VILLAGE_CELL +
+        pad +
+        hash2D(cx, cz, 509) * (VILLAGE_CELL - pad * 2);
+      const vz =
+        cz * VILLAGE_CELL +
+        pad +
+        hash2D(cx, cz, 521) * (VILLAGE_CELL - pad * 2);
+      const h = getRawHeight(vx, vz);
+      if (h >= 1.8 && h <= 11.5)
+        res = {
+          cx,
+          cz,
+          x: vx,
+          z: vz,
+          y: h,
+          radius: 22 + hash2D(cx, cz, 541) * 8,
+        };
+    }
+    villageCache.set(key, res);
+    return res;
+  }
+
+  function findNearestInGrid(x, z, cellSize, range, getCell, filter) {
+    const cx = Math.floor(x / cellSize),
+      cz = Math.floor(z / cellSize);
+    let best = null,
+      bestD2 = 1e12;
+    for (let dx = -range; dx <= range; dx++)
+      for (let dz = -range; dz <= range; dz++) {
+        const item = getCell(cx + dx, cz + dz);
+        if (!item || (filter && !filter(item))) continue;
+        const d2 = (x - item.x) ** 2 + (z - item.z) ** 2;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          best = item;
+        }
+      }
+    return best ? { ...best, dist: Math.sqrt(bestD2) } : null;
+  }
+
+  const getNearestVillage = (x, z) =>
+    findNearestInGrid(x, z, VILLAGE_CELL, 1, getVillageAtCell);
+  const getNearestWaystone = (x, z, onlyUndiscovered = false) =>
+    findNearestInGrid(
+      x,
+      z,
+      WAYSTONE_CELL,
+      2,
+      getWaystoneAtCell,
+      (w) => !onlyUndiscovered || !discoveredWaystones.has(w.id),
+    );
+  const getNearestLighthouse = (x, z) =>
+    findNearestInGrid(x, z, LIGHTHOUSE_CELL, 2, getLighthouseAtCell);
+
+  function getWaystoneAtCell(cx, cz) {
+    const key = `${cx},${cz}`;
+    if (waystoneCache.has(key)) return waystoneCache.get(key);
+    let res = null;
+    if (hash2D(cx, cz, 701) >= 0.25) {
+      const pad = 34;
+      const wx =
+        cx * WAYSTONE_CELL +
+        pad +
+        hash2D(cx, cz, 709) * (WAYSTONE_CELL - pad * 2);
+      const wz =
+        cz * WAYSTONE_CELL +
+        pad +
+        hash2D(cx, cz, 719) * (WAYSTONE_CELL - pad * 2);
+      const h = getRawHeight(wx, wz);
+      if (h >= 1.2 && h <= 19.0) {
+        const v = getNearestVillage(wx, wz);
+        if (!v || v.dist >= v.radius + 16)
+          res = {
+            id: key,
+            cx,
+            cz,
+            x: wx,
+            z: wz,
+            y: h,
+            rot: hash2D(cx, cz, 733) * Math.PI * 2,
+          };
+      }
+    }
+    waystoneCache.set(key, res);
+    return res;
+  }
+
+  function getLighthouseAtCell(cx, cz) {
+    const key = `${cx},${cz}`;
+    if (lighthouseCache.has(key)) return lighthouseCache.get(key);
+    let res = null;
+    if (hash2D(cx, cz, 1103) >= 0.28) {
+      const pad = 40;
+      const bx =
+        cx * LIGHTHOUSE_CELL +
+        pad +
+        hash2D(cx, cz, 1109) * (LIGHTHOUSE_CELL - pad * 2);
+      const bz =
+        cz * LIGHTHOUSE_CELL +
+        pad +
+        hash2D(cx, cz, 1117) * (LIGHTHOUSE_CELL - pad * 2);
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2 + hash2D(cx, cz, 1123) * 6.28;
+        const r = (i % 3) * 32;
+        const lx = bx + Math.cos(ang) * r,
+          lz = bz + Math.sin(ang) * r;
+        const h = getRawHeight(lx, lz);
+        if (h < 0.9 || h > 5.8) continue;
+        const v = getNearestVillage(lx, lz);
+        if (v && v.dist < v.radius + 24) continue;
+        let oceanHits = 0;
+        for (let d = 0; d < 6; d++) {
+          const a = d * 1.0472;
+          if (
+            getRawHeight(lx + Math.cos(a) * 26, lz + Math.sin(a) * 26) <
+            WATER_LEVEL - 0.55
+          )
+            oceanHits++;
+        }
+        if (oceanHits >= 2) {
+          res = {
+            cx,
+            cz,
+            x: lx,
+            z: lz,
+            y: h,
+            rot: hash2D(cx, cz, 1129) * Math.PI * 2,
+          };
+          break;
+        }
+      }
+    }
+    lighthouseCache.set(key, res);
+    return res;
+  }
+
+  function getDockAtCell(cx, cz) {
+    const key = `${cx},${cz}`;
+    if (dockCache.has(key)) return dockCache.get(key);
+    let res = null;
+    if (hash2D(cx, cz, 1409) >= 0.32) {
+      const pad = 34;
+      const bx =
+        cx * DOCK_CELL + pad + hash2D(cx, cz, 1423) * (DOCK_CELL - pad * 2);
+      const bz =
+        cz * DOCK_CELL + pad + hash2D(cx, cz, 1433) * (DOCK_CELL - pad * 2);
+      for (let i = 0; i < 14; i++) {
+        const ang = (i / 14) * Math.PI * 2 + hash2D(cx, cz, 1447) * 6.28;
+        const r = (i % 4) * 22;
+        const dx = bx + Math.cos(ang) * r,
+          dz = bz + Math.sin(ang) * r;
+        const h = getRawHeight(dx, dz);
+        if (h < 0.12 || h > 0.72) continue;
+        let bestA = -1,
+          deepest = 0;
+        for (let d = 0; d < 8; d++) {
+          const a = d * Math.PI * 0.25;
+          const wh = getRawHeight(dx + Math.cos(a) * 14, dz + Math.sin(a) * 14);
+          if (wh < deepest) {
+            deepest = wh;
+            bestA = a;
+          }
+        }
+        if (bestA >= 0 && deepest < -0.75) {
+          res = {
+            cx,
+            cz,
+            x: dx,
+            z: dz,
+            rot: bestA - Math.PI * 0.5,
+            seaAng: bestA,
+          };
+          break;
+        }
+      }
+    }
+    dockCache.set(key, res);
+    return res;
+  }
+
+  const LORE_PREFIX = [
+    "Whispering",
+    "Ashen",
+    "Verdant",
+    "Tidebound",
+    "Starlit",
+    "Elder",
+    "Mistborn",
+    "Amber",
+    "Frost",
+    "Hollow",
+  ];
+  const LORE_NOUN = [
+    "Spire",
+    "Cairn",
+    "Monolith",
+    "Watch",
+    "Sanctum",
+    "Pillar",
+    "Reach",
+    "Vigil",
+    "Altar",
+    "Beacon",
+  ];
+  const LORE_LINES = [
+    "Where the canopy parts, the old mariners counted their seasons.",
+    "Carved when the shoreline lay a league further west.",
+    "A quiet resonance hums beneath the moss, warm to the touch.",
+    "The valley wind still carries the names of those who lit this stone.",
+    "Set upon the ridge to guide wanderers home through the blue hour.",
+    "Its runes remember storms that shaped these granite cliffs.",
+  ];
+  function getWaystoneLore(w) {
+    const p = Math.floor(hash2D(w.cx, w.cz, 1201) * LORE_PREFIX.length);
+    const n = Math.floor(hash2D(w.cx, w.cz, 1213) * LORE_NOUN.length);
+    const l = Math.floor(hash2D(w.cx, w.cz, 1223) * LORE_LINES.length);
+    return {
+      title: `${LORE_PREFIX[p]} ${LORE_NOUN[n]}`,
+      text: `"${LORE_LINES[l]}"`,
+    };
+  }
+
+  function getTerrainHeight(x, z) {
+    let h = getRawHeight(x, z);
+    const v = getNearestVillage(x, z);
+    if (v && v.dist < v.radius + 14) {
+      const blend = 1.0 - smoothstep(v.radius * 0.58, v.radius + 14, v.dist);
+      h = lerp(h, v.y, blend);
+    }
+    return h;
+  }
+
+  function getTerrainNormal(x, z) {
+    const e = 0.45;
+    const hL = getTerrainHeight(x - e, z),
+      hR = getTerrainHeight(x + e, z);
+    const hD = getTerrainHeight(x, z - e),
+      hU = getTerrainHeight(x, z + e);
+    const nx = hL - hR,
+      ny = 2 * e,
+      nz = hD - hU;
+    const inv = 1 / Math.hypot(nx, ny, nz);
+    return [nx * inv, ny * inv, nz * inv];
+  }
+
+  // ─── Procedural PBR Textures (512x512 + Cellular Noise) ─────────────────────
+  const textures = {};
+  function uploadTex(gl, data, size, srgb = false) {
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      srgb ? gl.SRGB8_ALPHA8 : gl.RGBA,
+      size,
+      size,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      data,
+    );
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_MIN_FILTER,
+      gl.LINEAR_MIPMAP_LINEAR,
+    );
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    return tex;
+  }
+
+  function tileNoise(u, v, freq, salt) {
+    const x = u * freq,
+      y = v * freq;
+    const ix = Math.floor(x),
+      iy = Math.floor(y);
+    const fx = x - ix,
+      fy = y - iy;
+    const ux = fx * fx * (3 - 2 * fx),
+      uy = fy * fy * (3 - 2 * fy);
+    const m = (a, b) => ((a % b) + b) % b;
+    const h = (px, py) => hash2D(m(px, freq), m(py, freq), salt);
+    return lerp(
+      lerp(h(ix, iy), h(ix + 1, iy), ux),
+      lerp(h(ix, iy + 1), h(ix + 1, iy + 1), ux),
+      uy,
+    );
+  }
+
+  // Tileable 2D Worley/Cellular noise for rock fractures and bark plates
+  function tileWorley(u, v, freq, salt) {
+    const x = u * freq,
+      y = v * freq;
+    const ix = Math.floor(x),
+      iy = Math.floor(y);
+    const m = (a, b) => ((a % b) + b) % b;
+    let d1 = 9.0,
+      d2 = 9.0;
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const cx = m(ix + dx, freq),
+          cy = m(iy + dy, freq);
+        const px = ix + dx + hash2D(cx, cy, salt);
+        const py = iy + dy + hash2D(cx, cy, salt + 19);
+        const d = Math.hypot(px - x, py - y);
+        if (d < d1) {
+          d2 = d1;
+          d1 = d;
+        } else if (d < d2) {
+          d2 = d;
+        }
+      }
+    return { d1: clamp(d1, 0, 1), edge: clamp(d2 - d1, 0, 1) };
+  }
+
+  function genPBRTex(gl, size, normalStrength, fn) {
+    const alb = new Uint8Array(size * size * 4),
+      nr = new Uint8Array(size * size * 4);
+    const H = new Float32Array(size * size);
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const r = fn(x / size, y / size);
+        const idx = (y * size + x) * 4;
+        alb[idx] = clamp(r[0] * 255, 0, 255);
+        alb[idx + 1] = clamp(r[1] * 255, 0, 255);
+        alb[idx + 2] = clamp(r[2] * 255, 0, 255);
+        alb[idx + 3] = 255;
+        nr[idx + 3] = clamp(r[3] * 255, 0, 255);
+        H[y * size + x] = r[4];
+      }
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const l = H[y * size + ((x - 1 + size) % size)],
+          r = H[y * size + ((x + 1) % size)];
+        const d = H[((y - 1 + size) % size) * size + x],
+          u = H[((y + 1) % size) * size + x];
+        const nx = (l - r) * normalStrength,
+          ny = (d - u) * normalStrength,
+          nz = 1.0;
+        const inv = 1 / Math.hypot(nx, ny, nz);
+        const idx = (y * size + x) * 4;
+        nr[idx] = (nx * inv * 0.5 + 0.5) * 255;
+        nr[idx + 1] = (ny * inv * 0.5 + 0.5) * 255;
+        nr[idx + 2] = (nz * inv * 0.5 + 0.5) * 255;
+      }
+    return {
+      alb: uploadTex(gl, alb, size, true),
+      nr: uploadTex(gl, nr, size, false),
+    };
+  }
+
+  function genCanvasTex(gl, size, drawFn) {
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    const ctx = c.getContext("2d");
+    drawFn(ctx, size);
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.SRGB8_ALPHA8,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      c,
+    );
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_MIN_FILTER,
+      gl.LINEAR_MIPMAP_LINEAR,
+    );
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return tex;
+  }
+
+  function generateTextures(gl) {
+    // 512x512 PBR textures with per-material normal strengths
+    textures.soil = genPBRTex(gl, 512, 2.6, (u, v) => {
+      const n =
+        tileNoise(u, v, 8, 11) * 0.45 +
+        tileNoise(u, v, 24, 13) * 0.3 +
+        tileNoise(u, v, 64, 17) * 0.25;
+      const pebble = smoothstep(0.08, 0.24, tileWorley(u, v, 18, 19).edge);
+      const h = n * 0.8 + pebble * 0.2;
+      return [
+        0.2 + h * 0.15,
+        0.23 + h * 0.18,
+        0.12 + h * 0.09,
+        0.9 - h * 0.14,
+        h,
+      ];
+    });
+
+    textures.rock = genPBRTex(gl, 512, 5.2, (u, v) => {
+      const strata =
+        Math.sin(v * Math.PI * 10 + tileNoise(u, v, 6, 23) * 3.0) * 0.5 + 0.5;
+      const crack = smoothstep(0.03, 0.18, tileWorley(u, v, 7, 27).edge);
+      const micro =
+        tileNoise(u, v, 16, 29) * 0.5 + tileNoise(u, v, 64, 31) * 0.5;
+      const h = (micro * 0.45 + strata * 0.25 + 0.3) * (0.45 + 0.55 * crack);
+      return [
+        0.24 + h * 0.22,
+        0.25 + h * 0.21,
+        0.26 + h * 0.21,
+        0.86 - h * 0.18,
+        h,
+      ];
+    });
+
+    textures.bark = genPBRTex(gl, 512, 5.8, (u, v) => {
+      const plate = tileWorley(u * 2.5, v * 0.65, 10, 37).edge;
+      const furrow =
+        tileNoise(u * 4.0, v * 0.8, 16, 41) * 0.6 +
+        tileNoise(u * 8.0, v * 2.0, 32, 43) * 0.4;
+      const h = furrow * 0.6 + smoothstep(0.04, 0.28, plate) * 0.4;
+      return [
+        0.15 + h * 0.16,
+        0.11 + h * 0.12,
+        0.08 + h * 0.08,
+        0.92 - h * 0.12,
+        h,
+      ];
+    });
+
+    textures.cottage = genPBRTex(gl, 512, 3.0, (u, v) => {
+      const beam =
+        Math.abs(((u * 4) % 1) - 0.5) > 0.44 ||
+        Math.abs(((v * 2) % 1) - 0.5) > 0.45
+          ? 0
+          : 1;
+      const n = tileNoise(u, v, 16, 59) * 0.55 + tileNoise(u, v, 48, 61) * 0.45;
+      if (!beam) {
+        const grain = tileNoise(u * 12, v * 2, 16, 67);
+        return [
+          0.18 + grain * 0.07,
+          0.12 + grain * 0.05,
+          0.08 + grain * 0.04,
+          0.86,
+          0.22 + grain * 0.18,
+        ];
+      }
+      return [
+        0.66 + n * 0.13,
+        0.61 + n * 0.12,
+        0.53 + n * 0.1,
+        0.8,
+        0.64 + n * 0.22,
+      ];
+    });
+
+    textures.waterN = genPBRTex(gl, 512, 3.2, (u, v) => {
+      const w =
+        Math.sin(u * Math.PI * 12 + tileNoise(u, v, 6, 71) * 3) * 0.5 +
+        Math.cos(v * Math.PI * 14 - tileNoise(u, v, 8, 73) * 3) * 0.5;
+      const h =
+        w * 0.35 +
+        tileNoise(u, v, 24, 79) * 0.4 +
+        tileNoise(u, v, 64, 83) * 0.25;
+      return [0.5, 0.5, 0.5, 0.06, h];
+    }).nr;
+
+    // Depth-shaded canvas foliage cards (darker interior, brighter tips)
+    textures.pine = genCanvasTex(gl, 256, (ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      ctx.strokeStyle = "#332418";
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(s * 0.5, s * 0.96);
+      ctx.lineTo(s * 0.5, s * 0.1);
+      ctx.stroke();
+      for (let i = 0; i < 180; i++) {
+        const t = i / 180,
+          y = s * (0.93 - t * 0.84),
+          spread = (1 - t * 0.72) * s * 0.45;
+        const side = i % 2 === 0 ? 1 : -1,
+          ang = side * (0.42 + (i % 7) * 0.12);
+        const shade = 0.65 + t * 0.45;
+        ctx.strokeStyle = `rgb(${Math.round((22 + (i % 16)) * shade)},${Math.round((62 + (i % 30)) * shade)},${Math.round((28 + (i % 14)) * shade)})`;
+        ctx.lineWidth = 3.0;
+        ctx.beginPath();
+        ctx.moveTo(s * 0.5, y);
+        ctx.lineTo(
+          s * 0.5 + Math.sin(ang) * spread,
+          y - Math.cos(ang) * spread * 0.4,
+        );
+        ctx.stroke();
+      }
+    });
+
+    textures.leaf = genCanvasTex(gl, 256, (ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      for (let i = 0; i < 72; i++) {
+        const a = i * 2.39996,
+          radNorm = Math.sqrt(i / 72),
+          r = radNorm * s * 0.42;
+        const x = s * 0.5 + Math.cos(a) * r,
+          y = s * 0.5 + Math.sin(a) * r;
+        const shade = 0.62 + radNorm * 0.48;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(a);
+        ctx.fillStyle = `rgb(${Math.round((52 + (i % 26)) * shade)},${Math.round((94 + (i % 32)) * shade)},${Math.round((38 + (i % 18)) * shade)})`;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 21, 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    });
+
+    textures.fern = genCanvasTex(gl, 256, (ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      ctx.strokeStyle = "#325926";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(s * 0.5, s * 0.96);
+      ctx.lineTo(s * 0.5, s * 0.08);
+      ctx.stroke();
+      for (let i = 0; i < 28; i++) {
+        const t = i / 28,
+          y = s * (0.91 - t * 0.8),
+          w = Math.sin(t * Math.PI) * s * 0.43 + 7;
+        const shade = 0.65 + t * 0.42;
+        ctx.fillStyle = `rgb(${Math.round((46 + (i % 16)) * shade)},${Math.round((98 + (i % 26)) * shade)},${Math.round((36 + (i % 14)) * shade)})`;
+        ctx.beginPath();
+        ctx.ellipse(s * 0.5 - w * 0.5, y, w * 0.54, 6.5, -0.22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(s * 0.5 + w * 0.5, y, w * 0.54, 6.5, 0.22, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+
+    textures.grass = genCanvasTex(gl, 256, (ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      for (let i = 0; i < 30; i++) {
+        const x = s * (0.1 + (i / 30) * 0.8),
+          lean = (i % 2 ? 1 : -1) * (14 + (i % 5) * 9),
+          h = s * (0.55 + (i % 4) * 0.11);
+        const grad = ctx.createLinearGradient(x, s, x + lean, s - h);
+        grad.addColorStop(
+          0,
+          `rgb(${40 + (i % 16)},${66 + (i % 20)},${26 + (i % 12)})`,
+        );
+        grad.addColorStop(
+          1,
+          `rgb(${78 + (i % 24)},${118 + (i % 28)},${48 + (i % 18)})`,
+        );
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 5.5;
+        ctx.beginPath();
+        ctx.moveTo(x, s);
+        ctx.quadraticCurveTo(x + lean * 0.4, s - h * 0.5, x + lean, s - h);
+        ctx.stroke();
+      }
+    });
+  }
+
+  // ─── Procedural Geometry Builders ───────────────────────────────────────────
+  const meshes = {};
+  function makeBuilder(gl) {
+    const pos = [],
+      norm = [],
+      uv = [],
+      ao = [],
+      sway = [],
+      idx = [];
+    const addV = (x, y, z, nx, ny, nz, u, v, a, sw) => {
+      const id = pos.length / 3;
+      pos.push(x, y, z);
+      norm.push(nx, ny, nz);
+      uv.push(u, v);
+      ao.push(a);
+      sway.push(sw);
+      return id;
+    };
+    return {
+      tube(seg, rings, r0, r1, h, bendX, bendZ, yOff, swMul, flare = 1.0) {
+        const base = pos.length / 3;
+        for (let j = 0; j <= rings; j++) {
+          const t = j / rings;
+          const rootBoost = t < 0.2 ? lerp(flare, 1.0, t / 0.2) : 1.0;
+          const r = lerp(r0, r1, t) * rootBoost;
+          const cx = bendX * t * t,
+            cz = bendZ * t * t,
+            y = yOff + t * h;
+          for (let i = 0; i <= seg; i++) {
+            const a = (i / seg) * Math.PI * 2,
+              ca = Math.cos(a),
+              sa = Math.sin(a);
+            addV(
+              cx + ca * r,
+              y,
+              cz + sa * r,
+              ca,
+              0.12,
+              sa,
+              i / seg,
+              t * 3.0,
+              0.52 + 0.48 * t,
+              swMul * t * t,
+            );
+          }
+        }
+        for (let j = 0; j < rings; j++)
+          for (let i = 0; i < seg; i++) {
+            const a = base + j * (seg + 1) + i,
+              b = a + seg + 1;
+            idx.push(a, b, a + 1, a + 1, b, b + 1);
+          }
+      },
+      // 2x2 arched & cupped foliage card (eliminates flat-plane silhouette)
+      curvedCard(cx, cy, cz, w, h, rotY, tilt, bend, cup, aoVal, swVal) {
+        const c = Math.cos(rotY),
+          s = Math.sin(rotY),
+          ct = Math.cos(tilt),
+          st = Math.sin(tilt);
+        const base = pos.length / 3;
+        for (let j = 0; j <= 2; j++) {
+          const vt = j / 2; // 0 = base, 1 = tip
+          for (let i = 0; i <= 2; i++) {
+            const ut = i / 2; // 0..1 across width
+            const lx = (ut - 0.5) * w;
+            const ly = vt * h * ct - bend * vt * vt * h;
+            const lz = vt * h * st - cup * Math.pow(ut - 0.5, 2) * w;
+            const rx = lx * c - lz * s,
+              rz = lx * s + lz * c;
+            const nx = -s * 0.25 + (ut - 0.5) * 0.4 * c;
+            const ny = 0.85 - vt * 0.25;
+            const nz = c * 0.25 + (ut - 0.5) * 0.4 * s;
+            const inv = 1 / Math.hypot(nx, ny, nz);
+            addV(
+              cx + rx,
+              cy + ly,
+              cz + rz,
+              nx * inv,
+              ny * inv,
+              nz * inv,
+              ut,
+              1 - vt,
+              aoVal * (0.78 + 0.22 * vt),
+              swVal * vt,
+            );
+          }
+        }
+        for (let j = 0; j < 2; j++)
+          for (let i = 0; i < 2; i++) {
+            const a = base + j * 3 + i,
+              b = a + 3;
+            idx.push(a, a + 1, b, a + 1, b + 1, b);
+          }
+      },
+      box(cx, cy, cz, sx, sy, sz, ao0, ao1, partId = 0) {
+        const hx = sx * 0.5,
+          hy = sy * 0.5,
+          hz = sz * 0.5;
+        const faces = [
+          [
+            [0, 0, 1],
+            [-hx, -hy, hz],
+            [hx, -hy, hz],
+            [hx, hy, hz],
+            [-hx, hy, hz],
+          ],
+          [
+            [0, 0, -1],
+            [hx, -hy, -hz],
+            [-hx, -hy, -hz],
+            [-hx, hy, -hz],
+            [hx, hy, -hz],
+          ],
+          [
+            [1, 0, 0],
+            [hx, -hy, hz],
+            [hx, -hy, -hz],
+            [hx, hy, -hz],
+            [hx, hy, hz],
+          ],
+          [
+            [-1, 0, 0],
+            [-hx, -hy, -hz],
+            [-hx, -hy, hz],
+            [-hx, hy, hz],
+            [-hx, hy, -hz],
+          ],
+          [
+            [0, 1, 0],
+            [-hx, hy, hz],
+            [hx, hy, hz],
+            [hx, hy, -hz],
+            [-hx, hy, -hz],
+          ],
+        ];
+        const uvs = [
+          [0, 1],
+          [1, 1],
+          [1, 0],
+          [0, 0],
+        ];
+        for (const f of faces) {
+          const base = pos.length / 3,
+            n = f[0];
+          for (let i = 0; i < 4; i++) {
+            const p = f[i + 1];
+            addV(
+              cx + p[0],
+              cy + p[1],
+              cz + p[2],
+              n[0],
+              n[1],
+              n[2],
+              uvs[i][0],
+              uvs[i][1],
+              i < 2 ? ao0 : ao1,
+              partId,
+            );
+          }
+          idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+        }
+      },
+      taperedBox(cx, cy, cz, sx0, sz0, sx1, sz1, sy, ao0, ao1, partId = 0) {
+        const hx0 = sx0 * 0.5,
+          hz0 = sz0 * 0.5,
+          hx1 = sx1 * 0.5,
+          hz1 = sz1 * 0.5,
+          hy = sy * 0.5;
+        const faces = [
+          [
+            [0, 0.1, 1],
+            [-hx0, -hy, hz0],
+            [hx0, -hy, hz0],
+            [hx1, hy, hz1],
+            [-hx1, hy, hz1],
+          ],
+          [
+            [0, 0.1, -1],
+            [hx0, -hy, -hz0],
+            [-hx0, -hy, -hz0],
+            [-hx1, hy, -hz1],
+            [hx1, hy, -hz1],
+          ],
+          [
+            [1, 0.1, 0],
+            [hx0, -hy, hz0],
+            [hx0, -hy, -hz0],
+            [hx1, hy, -hz1],
+            [hx1, hy, hz1],
+          ],
+          [
+            [-1, 0.1, 0],
+            [-hx0, -hy, -hz0],
+            [-hx0, -hy, hz0],
+            [-hx1, hy, hz1],
+            [-hx1, hy, -hz1],
+          ],
+          [
+            [0, 1, 0],
+            [-hx1, hy, hz1],
+            [hx1, hy, hz1],
+            [hx1, hy, -hz1],
+            [-hx1, hy, -hz1],
+          ],
+        ];
+        const uvs = [
+          [0, 1],
+          [1, 1],
+          [1, 0],
+          [0, 0],
+        ];
+        for (const f of faces) {
+          const base = pos.length / 3,
+            n = f[0],
+            inv = 1 / Math.hypot(n[0], n[1], n[2]);
+          for (let i = 0; i < 4; i++) {
+            const p = f[i + 1];
+            addV(
+              cx + p[0],
+              cy + p[1],
+              cz + p[2],
+              n[0] * inv,
+              n[1] * inv,
+              n[2] * inv,
+              uvs[i][0],
+              uvs[i][1],
+              i < 2 ? ao0 : ao1,
+              partId,
+            );
+          }
+          idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+        }
+      },
+      roof(cx, cy, cz, w, h, d, partId = -1) {
+        const hw = w * 0.5,
+          hd = d * 0.5;
+        const addTri = (a, b, c, nx, ny, nz) => {
+          const base = pos.length / 3;
+          addV(cx + a[0], cy + a[1], cz + a[2], nx, ny, nz, 0, 1, 0.8, partId);
+          addV(cx + b[0], cy + b[1], cz + b[2], nx, ny, nz, 1, 1, 0.8, partId);
+          addV(
+            cx + c[0],
+            cy + c[1],
+            cz + c[2],
+            nx,
+            ny,
+            nz,
+            0.5,
+            0,
+            1.0,
+            partId,
+          );
+          idx.push(base, base + 1, base + 2);
+        };
+        const addQ = (a, b, c, d2, nx, ny, nz) => {
+          const base = pos.length / 3;
+          addV(cx + a[0], cy + a[1], cz + a[2], nx, ny, nz, 0, 1, 0.82, partId);
+          addV(cx + b[0], cy + b[1], cz + b[2], nx, ny, nz, 1, 1, 0.82, partId);
+          addV(cx + c[0], cy + c[1], cz + c[2], nx, ny, nz, 1, 0, 1.0, partId);
+          addV(
+            cx + d2[0],
+            cy + d2[1],
+            cz + d2[2],
+            nx,
+            ny,
+            nz,
+            0,
+            0,
+            1.0,
+            partId,
+          );
+          idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+        };
+        addQ([-hw, 0, hd], [hw, 0, hd], [hw, h, 0], [-hw, h, 0], 0, 0.72, 0.69);
+        addQ(
+          [hw, 0, -hd],
+          [-hw, 0, -hd],
+          [-hw, h, 0],
+          [hw, h, 0],
+          0,
+          0.72,
+          -0.69,
+        );
+        addTri([-hw, 0, -hd], [-hw, 0, hd], [-hw, h, 0], -1, 0, 0);
+        addTri([hw, 0, hd], [hw, 0, -hd], [hw, h, 0], 1, 0, 0);
+      },
+      // Faceted granite boulder with ridged deformation and sharp face normals
+      facetedRock(r) {
+        const seg = 9,
+          rings = 6;
+        const grid = [];
+        for (let j = 0; j <= rings; j++) {
+          const row = [],
+            v = j / rings,
+            phi = v * Math.PI;
+          for (let i = 0; i <= seg; i++) {
+            const u = i / seg,
+              th = u * Math.PI * 2;
+            const nx = Math.sin(phi) * Math.cos(th),
+              ny = Math.cos(phi),
+              nz = Math.sin(phi) * Math.sin(th);
+            const ridge1 =
+              1.0 -
+              Math.abs(Math.sin(nx * 3.1 + nz * 2.7) * Math.cos(ny * 2.9));
+            const ridge2 =
+              1.0 - Math.abs(Math.cos(nx * 5.3 - ny * 4.1 + nz * 3.8));
+            const rad = r * (0.72 + ridge1 * 0.24 + ridge2 * 0.12);
+            row.push([
+              nx * rad,
+              ny * rad * 0.68 + r * 0.28,
+              nz * rad,
+              u * 2,
+              v * 2,
+              0.5 + 0.5 * Math.max(0, ny),
+            ]);
+          }
+          grid.push(row);
+        }
+        const addFace = (p0, p1, p2) => {
+          const ux = p1[0] - p0[0],
+            uy = p1[1] - p0[1],
+            uz = p1[2] - p0[2];
+          const vx = p2[0] - p0[0],
+            vy = p2[1] - p0[1],
+            vz = p2[2] - p0[2];
+          let nx = uy * vz - uz * vy,
+            ny = uz * vx - ux * vz,
+            nz = ux * vy - uy * vx;
+          const inv = 1 / (Math.hypot(nx, ny, nz) || 1);
+          nx *= inv;
+          ny *= inv;
+          nz *= inv;
+          const base = pos.length / 3;
+          addV(p0[0], p0[1], p0[2], nx, ny, nz, p0[3], p0[4], p0[5], 0);
+          addV(p1[0], p1[1], p1[2], nx, ny, nz, p1[3], p1[4], p1[5], 0);
+          addV(p2[0], p2[1], p2[2], nx, ny, nz, p2[3], p2[4], p2[5], 0);
+          idx.push(base, base + 1, base + 2);
+        };
+        for (let j = 0; j < rings; j++)
+          for (let i = 0; i < seg; i++) {
+            const p00 = grid[j][i],
+              p10 = grid[j + 1][i],
+              p01 = grid[j][i + 1],
+              p11 = grid[j + 1][i + 1];
+            addFace(p00, p10, p01);
+            addFace(p01, p10, p11);
+          }
+      },
+      build() {
+        const vao = gl.createVertexArray();
+        gl.bindVertexArray(vao);
+        const bindAttr = (loc, arr, sz) => {
+          const b = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, b);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+          gl.enableVertexAttribArray(loc);
+          gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, 0, 0);
+        };
+        bindAttr(0, pos, 3);
+        bindAttr(1, norm, 3);
+        bindAttr(2, uv, 2);
+        bindAttr(3, ao, 1);
+        bindAttr(4, sway, 1);
+        const ibo = gl.createBuffer();
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+        gl.bufferData(
+          gl.ELEMENT_ARRAY_BUFFER,
+          new Uint16Array(idx),
+          gl.STATIC_DRAW,
+        );
+        gl.bindVertexArray(null);
+        return { vao, count: idx.length };
+      },
+    };
+  }
+
+  function buildMeshes(gl) {
+    // Conifer Trunk (with root flare) & Arched Foliage Boughs
+    let b = makeBuilder(gl);
+    b.tube(8, 7, 0.42, 0.07, 9.4, 0.2, -0.14, -0.35, 0.35, 1.55);
+    meshes.coniferTrunk = b.build();
+
+    b = makeBuilder(gl);
+    for (let tier = 0; tier < 6; tier++) {
+      const y = 1.9 + tier * 1.38,
+        rad = 2.65 - tier * 0.36,
+        n = 6 - Math.floor(tier * 0.45);
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + tier * 0.92;
+        b.curvedCard(
+          Math.cos(a) * 0.25,
+          y,
+          Math.sin(a) * 0.25,
+          rad * 1.38,
+          rad * 1.25,
+          a,
+          0.78 + tier * 0.04,
+          0.24,
+          0.18,
+          0.55 + tier * 0.08,
+          0.42 + tier * 0.13,
+        );
+      }
+    }
+    meshes.coniferFoliage = b.build();
+
+    // Deciduous Trunk (root flare + 4 primary branches) & Cupped Leaf Clusters
+    b = makeBuilder(gl);
+    b.tube(8, 6, 0.44, 0.16, 5.2, 0.24, 0.16, -0.35, 0.22, 1.6);
+    b.tube(6, 3, 0.16, 0.05, 2.9, 1.4, 0.45, 3.6, 0.42, 1.15);
+    b.tube(6, 3, 0.15, 0.05, 2.7, -1.2, -0.8, 3.9, 0.45, 1.15);
+    b.tube(6, 3, 0.13, 0.04, 2.5, -0.65, 1.25, 4.1, 0.48, 1.1);
+    b.tube(6, 3, 0.13, 0.04, 2.4, 0.75, -1.15, 4.3, 0.48, 1.1);
+    meshes.decidTrunk = b.build();
+
+    b = makeBuilder(gl);
+    for (let i = 0; i < 16; i++) {
+      const a = i * 2.39996,
+        r = 0.55 + (i % 4) * 0.65,
+        y = 4.4 + (i % 3) * 1.18;
+      b.curvedCard(
+        Math.cos(a) * r,
+        y,
+        Math.sin(a) * r,
+        3.2,
+        2.9,
+        a,
+        0.38,
+        0.18,
+        0.26,
+        0.64 + (i % 3) * 0.12,
+        0.65,
+      );
+    }
+    meshes.decidFoliage = b.build();
+
+    // Faceted Granite Boulder & Campfire Ring
+    b = makeBuilder(gl);
+    b.facetedRock(1.18);
+    meshes.boulder = b.build();
+    b = makeBuilder(gl);
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2;
+      b.box(
+        Math.cos(a) * 0.82,
+        0.16,
+        Math.sin(a) * 0.82,
+        0.42,
+        0.32,
+        0.34,
+        0.55,
+        0.88,
+      );
+    }
+    meshes.campfire = b.build();
+
+    // Arched Fern & Curved Grass Tuft
+    b = makeBuilder(gl);
+    for (let i = 0; i < 6; i++)
+      b.curvedCard(
+        0,
+        0,
+        0,
+        1.05,
+        0.98,
+        (i * Math.PI) / 3,
+        0.62,
+        0.32,
+        0.12,
+        0.85,
+        0.65,
+      );
+    meshes.fern = b.build();
+    b = makeBuilder(gl);
+    for (let i = 0; i < 3; i++)
+      b.curvedCard(
+        0,
+        0,
+        0,
+        0.9,
+        0.72,
+        (i * Math.PI) / 3 + 0.25,
+        0.16,
+        0.2,
+        0.08,
+        0.82,
+        0.78,
+      );
+    meshes.grass = b.build();
+
+    // Cottage Body (Stone Plinth, Walls, Corner Timbers, Overhanging Roof, Chimney Cap, Door Frame)
+    b = makeBuilder(gl);
+    b.box(0, 0.22, 0, 4.95, 0.56, 3.95, 0.5, 0.72, -2); // Stone plinth
+    b.box(0, 1.75, 0, 4.6, 2.65, 3.6, 0.65, 0.95, 0); // Plaster walls
+    // Corner timber posts
+    for (const sx of [-2.28, 2.28])
+      for (const sz of [-1.78, 1.78]) {
+        b.box(sx, 1.75, sz, 0.22, 2.68, 0.22, 0.55, 0.82, -3);
+      }
+    b.roof(0, 3.02, 0, 5.55, 2.28, 4.55, -1); // Overhanging eaves
+    b.box(1.35, 4.2, 0.65, 0.76, 2.1, 0.76, 0.7, 0.95, -2); // Chimney
+    b.box(1.35, 5.28, 0.65, 0.92, 0.14, 0.92, 0.75, 1.0, -2); // Chimney cap
+    b.box(0, 1.18, 1.83, 1.12, 1.88, 0.1, 0.52, 0.76, -3); // Door frame
+    b.box(0, 1.14, 1.86, 0.9, 1.72, 0.1, 0.6, 0.82, -3); // Oak door
+    meshes.cottageBody = b.build();
+
+    b = makeBuilder(gl);
+    b.box(-1.35, 1.85, 1.83, 0.78, 0.78, 0.08, 1, 1);
+    b.box(1.35, 1.85, 1.83, 0.78, 0.78, 0.08, 1, 1);
+    b.box(-1.35, 1.85, -1.83, 0.78, 0.78, 0.08, 1, 1);
+    b.box(1.35, 1.85, -1.83, 0.78, 0.78, 0.08, 1, 1);
+    meshes.cottageWin = b.build();
+
+    // Lamppost
+    b = makeBuilder(gl);
+    b.box(0, 1.6, 0, 0.22, 3.3, 0.22, 0.6, 0.9);
+    b.box(0, 3.45, 0, 0.52, 0.12, 0.52, 0.8, 1);
+    meshes.lampPost = b.build();
+    b = makeBuilder(gl);
+    b.box(0, 3.22, 0, 0.32, 0.38, 0.32, 1, 1);
+    meshes.lampGlow = b.build();
+
+    // Waystone Stepped Base & Tapered Obelisk
+    b = makeBuilder(gl);
+    b.box(0, 0.18, 0, 2.05, 0.38, 1.85, 0.5, 0.76);
+    b.box(0, 0.5, 0, 1.48, 0.32, 1.32, 0.58, 0.84);
+    b.taperedBox(0, 2.55, 0, 1.05, 0.82, 0.62, 0.48, 3.85, 0.65, 0.98);
+    meshes.waystoneBody = b.build();
+    b = makeBuilder(gl);
+    b.box(0, 2.35, 0, 0.92, 0.24, 0.72, 1, 1);
+    b.box(0, 4.65, 0, 0.34, 0.56, 0.34, 1, 1);
+    meshes.waystoneRune = b.build();
+
+    // Coastal Lighthouse Tower & Beacon
+    b = makeBuilder(gl);
+    b.tube(12, 8, 2.45, 1.42, 16.5, 0, 0, -0.4, 0.0, 1.12);
+    b.box(0, 16.3, 0, 3.65, 0.35, 3.65, 0.72, 0.95, -2);
+    b.box(0, 19.35, 0, 2.55, 0.45, 2.55, 0.78, 1.0, -2);
+    b.tube(10, 3, 1.45, 0.1, 2.1, 0, 0, 19.55, 0.0);
+    meshes.lighthouseBody = b.build();
+    b = makeBuilder(gl);
+    b.tube(10, 2, 1.12, 1.12, 2.4, 0, 0, 16.6, 0.0);
+    meshes.lighthouseLamp = b.build();
+
+    // Coastal Wooden Pier (extends along +Z)
+    b = makeBuilder(gl);
+    b.box(0, 0.95, 5.5, 2.4, 0.22, 12.2, 0.75, 0.95, -3);
+    for (let z = 0.5; z <= 11.2; z += 2.65) {
+      b.box(-1.05, 0.15, z, 0.26, 2.6, 0.26, 0.5, 0.85, -3);
+      b.box(1.05, 0.15, z, 0.26, 2.6, 0.26, 0.5, 0.85, -3);
+    }
+    meshes.dock = b.build();
+
+    // Coastal Sailboat (Tapered Hull + Mast + Billowed Canvas Sail)
+    b = makeBuilder(gl);
+    b.taperedBox(0, 0.22, 0, 1.15, 3.1, 1.72, 3.9, 0.58, 0.62, 0.92, -3); // Main hull
+    b.taperedBox(0, 0.42, 2.15, 0.35, 0.65, 1.05, 0.95, 0.42, 0.7, 0.95, -3); // Tapered bow
+    b.tube(6, 2, 0.07, 0.05, 4.5, 0, 0, 0.45, 0.0); // Mast
+    b.curvedCard(
+      0.06,
+      1.05,
+      0.15,
+      2.3,
+      3.3,
+      Math.PI * 0.5,
+      0.04,
+      0.05,
+      -0.35,
+      0.95,
+      0.0,
+    ); // Billowed sail
+    meshes.boat = b.build();
+  }
+
+  // ─── Ecological Chunk Population ────────────────────────────────────────────
+  function populateChunkProps(cx, cz, ox, oz, pushInst, colliders) {
+    const inChunk = (x, z) =>
+      x >= ox && x < ox + CHUNK_SIZE && z >= oz && z < oz + CHUNK_SIZE;
+    const forEachInChunk = (cellSize, getCell, fn, checkBounds = true) => {
+      const ccx = Math.floor((ox + CHUNK_SIZE * 0.5) / cellSize),
+        ccz = Math.floor((oz + CHUNK_SIZE * 0.5) / cellSize);
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dz = -1; dz <= 1; dz++) {
+          const item = getCell(ccx + dx, ccz + dz);
+          if (item && (!checkBounds || inChunk(item.x, item.z))) fn(item);
+        }
+    };
+
+    // Villages (Organic Ring Layout with Jitter & Slope Check)
+    forEachInChunk(
+      VILLAGE_CELL,
+      getVillageAtCell,
+      (v) => {
+        if (inChunk(v.x, v.z)) {
+          pushInst(
+            "campfires",
+            v.x,
+            getTerrainHeight(v.x, v.z),
+            v.z,
+            1.0,
+            0,
+            0,
+            0.5,
+          );
+          colliders.push({ x: v.x, z: v.z, r: 1.05 });
+        }
+        for (let i = 0; i < 6; i++) {
+          const a =
+            (i / 6) * Math.PI * 2 + (hash2D(v.cx, v.cz, 601 + i) - 0.5) * 0.52;
+          const rad = 10.8 + hash2D(v.cx, v.cz, 619 + i) * (v.radius - 11.5);
+          const hx = v.x + Math.cos(a) * rad,
+            hz = v.z + Math.sin(a) * rad;
+          if (inChunk(hx, hz)) {
+            const hy = getTerrainHeight(hx, hz),
+              hn = getTerrainNormal(hx, hz);
+            if (hy > WATER_LEVEL + 0.8 && hn[1] >= 0.82) {
+              const sc = 0.88 + hash2D(v.cx, v.cz, 641 + i) * 0.3;
+              const rotJitter = (hash2D(v.cx, v.cz, 647 + i) - 0.5) * 0.28;
+              pushInst(
+                "cottages",
+                hx,
+                hy,
+                hz,
+                sc,
+                a + Math.PI * 0.5 + rotJitter,
+                0,
+                hash2D(v.cx, v.cz, 653 + i),
+              );
+              colliders.push({ x: hx, z: hz, r: 2.8 * sc });
+            }
+          }
+          const lx = v.x + Math.cos(a + 0.32) * 7.8,
+            lz = v.z + Math.sin(a + 0.32) * 7.8;
+          if (inChunk(lx, lz)) {
+            pushInst("lamps", lx, getTerrainHeight(lx, lz), lz, 1.0, a, 0, 0.5);
+            colliders.push({ x: lx, z: lz, r: 0.35 });
+          }
+        }
+      },
+      false,
+    );
+
+    // Ancient Waystones, Coastal Lighthouses, Wooden Docks & Sailboats
+    forEachInChunk(WAYSTONE_CELL, getWaystoneAtCell, (w) => {
+      pushInst(
+        "waystones",
+        w.x,
+        getTerrainHeight(w.x, w.z),
+        w.z,
+        1.0,
+        w.rot,
+        0,
+        0.5,
+        discoveredWaystones.has(w.id) ? 1.0 : 0.0,
+      );
+      colliders.push({ x: w.x, z: w.z, r: 1.25 });
+    });
+    forEachInChunk(LIGHTHOUSE_CELL, getLighthouseAtCell, (lh) => {
+      pushInst(
+        "lighthouses",
+        lh.x,
+        getTerrainHeight(lh.x, lh.z),
+        lh.z,
+        1.0,
+        lh.rot,
+        0,
+        0.5,
+      );
+      colliders.push({ x: lh.x, z: lh.z, r: 2.55 });
+    });
+    forEachInChunk(DOCK_CELL, getDockAtCell, (dk) => {
+      pushInst("docks", dk.x, WATER_LEVEL, dk.z, 1.0, dk.rot, 0, 0.5);
+      const bx =
+        dk.x + Math.cos(dk.seaAng) * 14.2 + Math.cos(dk.seaAng + 1.57) * 3.4;
+      const bz =
+        dk.z + Math.sin(dk.seaAng) * 14.2 + Math.sin(dk.seaAng + 1.57) * 3.4;
+      pushInst("boats", bx, WATER_LEVEL, bz, 1.05, dk.rot + 0.45, 0, 0.7);
+    });
+
+    // Organic Flora: Grove Clustering + Tree-Base Micro-Clustering
+    for (let i = 0; i < 28; i++) {
+      const rx = hash2D(cx * 31 + i, cz * 17, 811),
+        rz = hash2D(cx * 19, cz * 29 + i, 823);
+      const x = ox + rx * CHUNK_SIZE,
+        z = oz + rz * CHUNK_SIZE;
+      const h = getTerrainHeight(x, z),
+        n = getTerrainNormal(x, z);
+      if (h < WATER_LEVEL + 0.85 || n[1] < 0.76) continue;
+      const v = getNearestVillage(x, z);
+      if (v && v.dist < v.radius + 3.5) continue;
+      const w = getNearestWaystone(x, z);
+      if (w && w.dist < 5.2) continue;
+      const lh = getNearestLighthouse(x, z);
+      if (lh && lh.dist < 7.5) continue;
+
+      const c = getClimate(x, z);
+      const forestMask = smoothstep(
+        0.32,
+        0.68,
+        fbm2D(x * 0.018, z * 0.018, 2, 809),
+      );
+      const dens =
+        c.moisture * 0.75 + forestMask * 0.65 - (h > 14.0 ? 0.62 : 0);
+      if (hash2D(cx * 7 + i, cz * 13 + i, 839) > dens) continue;
+
+      const sc = 0.72 + hash2D(cx + i, cz - i, 853) * 0.72;
+      const rot = hash2D(cx - i, cz + i, 863) * Math.PI * 2;
+      const seed = hash2D(cx + i * 3, cz + i * 5, 877);
+      const isConifer = h > 8.5 || c.temp < 0.45 || seed > 0.46;
+      const tint =
+        h > 11.5 || c.temp < 0.34
+          ? 0.12
+          : c.temp < 0.52 && c.moisture < 0.58
+            ? 0.88
+            : 0.45;
+      pushInst(isConifer ? "conifers" : "decids", x, h, z, sc, rot, tint, seed);
+      colliders.push({ x, z, r: 0.44 * sc });
+
+      // Micro-cluster ferns around tree bases
+      if (h < 12.5 && hash2D(cx + i, cz + i, 881) < 0.55) {
+        const fa = hash2D(cx * 5 + i, cz, 883) * Math.PI * 2;
+        const fr = 1.1 + hash2D(cx, cz * 5 + i, 887) * 1.4;
+        const fx = x + Math.cos(fa) * fr,
+          fz = z + Math.sin(fa) * fr;
+        if (inChunk(fx, fz)) {
+          pushInst(
+            "ferns",
+            fx,
+            getTerrainHeight(fx, fz),
+            fz,
+            0.75 + seed * 0.45,
+            fa,
+            0.46,
+            seed,
+          );
+        }
+      }
+    }
+
+    // Slope & Shoreline Biased Boulders
+    for (let i = 0; i < 12; i++) {
+      const x = ox + hash2D(cx * 11 + i, cz, 907) * CHUNK_SIZE,
+        z = oz + hash2D(cx, cz * 13 + i, 919) * CHUNK_SIZE;
+      const h = getTerrainHeight(x, z),
+        n = getTerrainNormal(x, z);
+      if (h < WATER_LEVEL + 0.12) continue;
+      const v = getNearestVillage(x, z);
+      if (v && v.dist < v.radius) continue;
+      const isCoastal = h < WATER_LEVEL + 1.8;
+      const isSteep = n[1] < 0.88;
+      if (!isCoastal && !isSteep && hash2D(cx * 3 + i, cz * 7, 923) > 0.35)
+        continue;
+      const sc = 0.5 + hash2D(cx + i, cz + i, 929) * 1.25;
+      pushInst(
+        "boulders",
+        x,
+        h - 0.18,
+        z,
+        sc,
+        hash2D(cx - i, cz, 937) * 6.28,
+        0.5,
+        hash2D(cx, cz - i, 941),
+      );
+      colliders.push({ x, z, r: 0.88 * sc });
+    }
+
+    // Ground Cover (Grass & Ferns)
+    for (let i = 0; i < 36; i++) {
+      const x = ox + hash2D(cx * 23 + i, cz, 953) * CHUNK_SIZE,
+        z = oz + hash2D(cx, cz * 29 + i, 967) * CHUNK_SIZE;
+      const h = getTerrainHeight(x, z),
+        n = getTerrainNormal(x, z);
+      if (h < WATER_LEVEL + 0.7 || h > 13.0 || n[1] < 0.82) continue;
+      const v = getNearestVillage(x, z);
+      if (v && v.dist < v.radius * 0.85) continue;
+      const sc = 0.7 + hash2D(cx + i, cz, 977) * 0.68;
+      pushInst(
+        i < 10 ? "ferns" : "grasses",
+        x,
+        h,
+        z,
+        sc,
+        hash2D(cx, cz + i, 983) * 6.28,
+        0.48,
+        hash2D(cx + i, cz - i, 991),
+      );
+    }
+  }
+
+  Object.assign(W, {
+    clamp,
+    lerp,
+    smoothstep,
+    WATER_LEVEL,
+    CHUNK_SIZE,
+    VILLAGE_CELL,
+    WAYSTONE_CELL,
+    LIGHTHOUSE_CELL,
+    DOCK_CELL,
+    PROP_TYPES,
+    discoveredWaystones,
+    hash2D,
+    vnoise2D,
+    fbm2D,
+    getClimate,
+    getBiomeName,
+    getRawHeight,
+    getVillageAtCell,
+    findNearestInGrid,
+    getNearestVillage,
+    getWaystoneAtCell,
+    getNearestWaystone,
+    getLighthouseAtCell,
+    getNearestLighthouse,
+    getDockAtCell,
+    getWaystoneLore,
+    getTerrainHeight,
+    getTerrainNormal,
+    textures,
+    meshes,
+    generateTextures,
+    buildMeshes,
+    populateChunkProps,
+  });
+})();

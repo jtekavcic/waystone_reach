@@ -1,0 +1,2739 @@
+(() => {
+  "use strict";
+  const W = window.WorldApp;
+  const $ = (id) => document.getElementById(id);
+  const {
+    clamp,
+    lerp,
+    smoothstep,
+    WATER_LEVEL,
+    CHUNK_SIZE,
+    PROP_TYPES,
+    discoveredWaystones,
+    hash2D,
+    getClimate,
+    getBiomeName,
+    getNearestVillage,
+    getNearestWaystone,
+    getNearestLighthouse,
+    getWaystoneLore,
+    getTerrainHeight,
+    textures,
+    meshes,
+  } = W;
+
+  // ─── Matrix & Frustum Math ──────────────────────────────────────────────
+  const M4 = {
+    persp(fov, asp, n, f) {
+      const t = 1 / Math.tan(fov * 0.5),
+        nf = 1 / (n - f);
+      return new Float32Array([
+        t / asp,
+        0,
+        0,
+        0,
+        0,
+        t,
+        0,
+        0,
+        0,
+        0,
+        (f + n) * nf,
+        -1,
+        0,
+        0,
+        2 * f * n * nf,
+        0,
+      ]);
+    },
+    ortho(l, r, b, t, n, f) {
+      return new Float32Array([
+        2 / (r - l),
+        0,
+        0,
+        0,
+        0,
+        2 / (t - b),
+        0,
+        0,
+        0,
+        0,
+        -2 / (f - n),
+        0,
+        -(r + l) / (r - l),
+        -(t + b) / (t - b),
+        -(f + n) / (f - n),
+        1,
+      ]);
+    },
+    lookAt(e, c, u) {
+      let zx = e[0] - c[0],
+        zy = e[1] - c[1],
+        zz = e[2] - c[2];
+      let rl = 1 / Math.hypot(zx, zy, zz);
+      zx *= rl;
+      zy *= rl;
+      zz *= rl;
+      let xx = u[1] * zz - u[2] * zy,
+        xy = u[2] * zx - u[0] * zz,
+        xz = u[0] * zy - u[1] * zx;
+      rl = 1 / (Math.hypot(xx, xy, xz) || 1);
+      xx *= rl;
+      xy *= rl;
+      xz *= rl;
+      const yx = zy * xz - zz * xy,
+        yy = zz * xx - zx * xz,
+        yz = zx * xy - zy * xx;
+      return new Float32Array([
+        xx,
+        yx,
+        zx,
+        0,
+        xy,
+        yy,
+        zy,
+        0,
+        xz,
+        yz,
+        zz,
+        0,
+        -(xx * e[0] + xy * e[1] + xz * e[2]),
+        -(yx * e[0] + yy * e[1] + yz * e[2]),
+        -(zx * e[0] + zy * e[1] + zz * e[2]),
+        1,
+      ]);
+    },
+    mul(a, b) {
+      const o = new Float32Array(16);
+      for (let i = 0; i < 4; i++)
+        for (let j = 0; j < 4; j++)
+          o[j * 4 + i] =
+            a[i] * b[j * 4] +
+            a[4 + i] * b[j * 4 + 1] +
+            a[8 + i] * b[j * 4 + 2] +
+            a[12 + i] * b[j * 4 + 3];
+      return o;
+    },
+  };
+  function extractFrustum(m) {
+    const p = [
+      [m[3] + m[0], m[7] + m[4], m[11] + m[8], m[15] + m[12]],
+      [m[3] - m[0], m[7] - m[4], m[11] - m[8], m[15] - m[12]],
+      [m[3] + m[1], m[7] + m[5], m[11] + m[9], m[15] + m[13]],
+      [m[3] - m[1], m[7] - m[5], m[11] - m[9], m[15] - m[13]],
+      [m[3] + m[2], m[7] + m[6], m[11] + m[10], m[15] + m[14]],
+      [m[3] - m[2], m[7] - m[6], m[11] - m[10], m[15] - m[14]],
+    ];
+    for (const pl of p) {
+      const inv = 1 / Math.hypot(pl[0], pl[1], pl[2]);
+      pl[0] *= inv;
+      pl[1] *= inv;
+      pl[2] *= inv;
+      pl[3] *= inv;
+    }
+    return p;
+  }
+  function sphereInFrustum(planes, x, y, z, r) {
+    for (let i = 0; i < 6; i++) {
+      const pl = planes[i];
+      if (pl[0] * x + pl[1] * y + pl[2] * z + pl[3] < -r) return false;
+    }
+    return true;
+  }
+
+  // ─── WebGL2 Init & Uniform Cache ────────────────────────────────────────
+  const canvas = $("gl");
+  const gl = canvas.getContext("webgl2", {
+    antialias: false,
+    powerPreference: "high-performance",
+    preserveDrawingBuffer: false,
+  });
+  if (!gl) {
+    alert("WebGL2 is required to run this procedural world.");
+    return;
+  }
+  const hasFloatRT = !!gl.getExtension("EXT_color_buffer_float");
+  gl.getExtension("OES_texture_float_linear");
+
+  const uLoc =
+    W.uLoc ||
+    (() => {
+      const cache = new WeakMap();
+      return (prog, name) => {
+        let m = cache.get(prog);
+        if (!m) {
+          m = new Map();
+          cache.set(prog, m);
+        }
+        if (!m.has(name)) m.set(name, gl.getUniformLocation(prog, name));
+        return m.get(name);
+      };
+    })();
+
+  // ─── Presets & State ────────────────────────────────────────────────────
+  const ATMOS = {
+    golden: {
+      sunElev: 0.21,
+      sunAz: 0.85,
+      sunCol: [2.85, 1.72, 0.88],
+      zenith: [0.17, 0.31, 0.56],
+      horizon: [0.96, 0.63, 0.38],
+      fog: [0.76, 0.58, 0.44],
+      fogDensity: 0.0085,
+      exp: 1.05,
+    },
+    morning: {
+      sunElev: 0.36,
+      sunAz: 1.35,
+      sunCol: [2.55, 2.28, 1.95],
+      zenith: [0.22, 0.44, 0.78],
+      horizon: [0.74, 0.85, 0.96],
+      fog: [0.66, 0.76, 0.84],
+      fogDensity: 0.0072,
+      exp: 1.02,
+    },
+    noon: {
+      sunElev: 1.05,
+      sunAz: 0.65,
+      sunCol: [2.65, 2.55, 2.38],
+      zenith: [0.16, 0.41, 0.82],
+      horizon: [0.66, 0.82, 0.96],
+      fog: [0.62, 0.74, 0.86],
+      fogDensity: 0.0046,
+      exp: 0.96,
+    },
+    overcast: {
+      sunElev: 0.58,
+      sunAz: 1.15,
+      sunCol: [1.25, 1.32, 1.4],
+      zenith: [0.34, 0.39, 0.45],
+      horizon: [0.58, 0.62, 0.66],
+      fog: [0.5, 0.54, 0.58],
+      fogDensity: 0.0115,
+      exp: 1.04,
+    },
+    blue: {
+      sunElev: 0.03,
+      sunAz: 0.55,
+      sunCol: [0.62, 0.76, 1.25],
+      zenith: [0.03, 0.06, 0.14],
+      horizon: [0.13, 0.22, 0.38],
+      fog: [0.09, 0.15, 0.25],
+      fogDensity: 0.0102,
+      exp: 1.18,
+    },
+  };
+  const QUALITY = {
+    balanced: {
+      viewRadius: 3,
+      shadowSize: 1024,
+      shadowRadius: 42,
+      maxDpr: 1.0,
+      gridN: 16,
+    },
+    high: {
+      viewRadius: 4,
+      shadowSize: 2048,
+      shadowRadius: 54,
+      maxDpr: 1.35,
+      gridN: 20,
+    },
+    ultra: {
+      viewRadius: 5,
+      shadowSize: 2048,
+      shadowRadius: 64,
+      maxDpr: 1.65,
+      gridN: 24,
+    },
+  };
+
+  let targetAtmo = { ...ATMOS.golden };
+  let currentAtmo = JSON.parse(JSON.stringify(ATMOS.golden));
+  let dayCycleOn = false,
+    dayCycleAngle = 0.22,
+    manualSunElev = null;
+  let weatherMode = "auto";
+  const weatherState = {
+    rain: 0,
+    snow: 0,
+    wetness: 0,
+    storm: 0,
+    lightning: 0,
+    nextBolt: 6,
+  };
+  let qKey = "high",
+    qCfg = QUALITY.high,
+    adaptiveDpr = Math.min(window.devicePixelRatio || 1, qCfg.maxDpr);
+  let fogMultiplier = 1.0,
+    windStrength = 1.0;
+  let dofAmount = 0.0,
+    focusDist = 18.0,
+    autoDofActive = false;
+  let lanternOn = false,
+    capturePhotoNextFrame = false,
+    timeFrozen = false,
+    simTime = 0,
+    userFov = 62;
+  let tourMode = false,
+    tourTime = 0;
+  const swoop = {
+    active: false,
+    t: 0,
+    dur: 2.5,
+    sx: 0,
+    sy: 0,
+    sz: 0,
+    ex: 0,
+    ey: 0,
+    ez: 0,
+    eyaw: 0,
+  };
+
+  // ─── Framebuffers ───────────────────────────────────────────────────────
+  const fbos = { shadowSize: 2048 };
+  function createRTex(w, h, internalFmt, fmt, type, nearest = false) {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFmt, w, h, 0, fmt, type, null);
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_MIN_FILTER,
+      nearest ? gl.NEAREST : gl.LINEAR,
+    );
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_MAG_FILTER,
+      nearest ? gl.NEAREST : gl.LINEAR,
+    );
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return t;
+  }
+  function rebuildShadowFBO(sz) {
+    if (fbos.shFBO) {
+      gl.deleteFramebuffer(fbos.shFBO);
+      gl.deleteTexture(fbos.shTex);
+    }
+    fbos.shadowSize = sz;
+    fbos.shTex = createRTex(
+      sz,
+      sz,
+      gl.DEPTH_COMPONENT24,
+      gl.DEPTH_COMPONENT,
+      gl.UNSIGNED_INT,
+      true,
+    );
+    fbos.shFBO = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.shFBO);
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.DEPTH_ATTACHMENT,
+      gl.TEXTURE_2D,
+      fbos.shTex,
+      0,
+    );
+    gl.drawBuffers([gl.NONE]);
+    gl.readBuffer(gl.NONE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  function rebuildScreenFBOs(w, h) {
+    const del = (k) => {
+      if (fbos[k]) {
+        gl.deleteFramebuffer(fbos[k]);
+        fbos[k] = null;
+      }
+    };
+    const delT = (k) => {
+      if (fbos[k]) {
+        gl.deleteTexture(fbos[k]);
+        fbos[k] = null;
+      }
+    };
+    ["hdrFBO", "reflFBO", "rayFBO", "rayBlurFBO", "bFBO1", "bFBO2"].forEach(
+      del,
+    );
+    [
+      "hdrCol",
+      "hdrOcc",
+      "hdrDepth",
+      "reflCol",
+      "reflDepth",
+      "rayTex",
+      "rayBlurTex",
+      "bTex1",
+      "bTex2",
+    ].forEach(delT);
+
+    const iFmt = hasFloatRT ? gl.RGBA16F : gl.RGBA8;
+    const tType = hasFloatRT ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
+    fbos.hdrCol = createRTex(w, h, iFmt, gl.RGBA, tType);
+    fbos.hdrOcc = createRTex(w, h, iFmt, gl.RGBA, tType);
+    fbos.hdrDepth = createRTex(
+      w,
+      h,
+      gl.DEPTH_COMPONENT24,
+      gl.DEPTH_COMPONENT,
+      gl.UNSIGNED_INT,
+      true,
+    );
+    fbos.hdrFBO = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.hdrFBO);
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      fbos.hdrCol,
+      0,
+    );
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT1,
+      gl.TEXTURE_2D,
+      fbos.hdrOcc,
+      0,
+    );
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.DEPTH_ATTACHMENT,
+      gl.TEXTURE_2D,
+      fbos.hdrDepth,
+      0,
+    );
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+
+    fbos.reflCol = createRTex(w, h, iFmt, gl.RGBA, tType);
+    fbos.reflDepth = createRTex(
+      w,
+      h,
+      gl.DEPTH_COMPONENT24,
+      gl.DEPTH_COMPONENT,
+      gl.UNSIGNED_INT,
+      true,
+    );
+    fbos.reflFBO = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.reflFBO);
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      fbos.reflCol,
+      0,
+    );
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.DEPTH_ATTACHMENT,
+      gl.TEXTURE_2D,
+      fbos.reflDepth,
+      0,
+    );
+
+    const mkSimple = (rw, rh, fk, tk) => {
+      fbos[tk] = createRTex(rw, rh, iFmt, gl.RGBA, tType);
+      fbos[fk] = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbos[fk]);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        fbos[tk],
+        0,
+      );
+    };
+    const hw = Math.max(1, w >> 1),
+      hh = Math.max(1, h >> 1);
+    const qw = Math.max(1, w >> 2),
+      qh = Math.max(1, h >> 2);
+    mkSimple(hw, hh, "rayFBO", "rayTex");
+    mkSimple(hw, hh, "rayBlurFBO", "rayBlurTex");
+    mkSimple(qw, qh, "bFBO1", "bTex1");
+    mkSimple(qw, qh, "bFBO2", "bTex2");
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  // ─── Chunk Generation & Per-Chunk Instancing ────────────────────────────
+  const chunks = new Map();
+  let gridIBO = null,
+    gridIdxCount = 0,
+    builtGridN = 0;
+
+  function ensureGridIBO(N) {
+    if (builtGridN === N && gridIBO) return;
+    if (gridIBO) gl.deleteBuffer(gridIBO);
+    const idx = [];
+    for (let z = 0; z < N; z++)
+      for (let x = 0; x < N; x++) {
+        const a = z * (N + 1) + x,
+          b = a + N + 1;
+        idx.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    gridIBO = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gridIBO);
+    gl.bufferData(
+      gl.ELEMENT_ARRAY_BUFFER,
+      new Uint16Array(idx),
+      gl.STATIC_DRAW,
+    );
+    gridIdxCount = idx.length;
+    builtGridN = N;
+  }
+
+  function createChunk(cx, cz) {
+    const N = qCfg.gridN;
+    ensureGridIBO(N);
+    const ox = cx * CHUNK_SIZE,
+      oz = cz * CHUNK_SIZE,
+      step = CHUNK_SIZE / N;
+    const stride = N + 3;
+    const hGrid = new Float32Array(stride * stride);
+    for (let iz = -1; iz <= N + 1; iz++)
+      for (let ix = -1; ix <= N + 1; ix++) {
+        hGrid[(iz + 1) * stride + (ix + 1)] = getTerrainHeight(
+          ox + ix * step,
+          oz + iz * step,
+        );
+      }
+    const vCount = (N + 1) * (N + 1);
+    const tPos = new Float32Array(vCount * 3),
+      tNorm = new Float32Array(vCount * 3),
+      tBiome = new Float32Array(vCount * 4);
+    const wPos = new Float32Array(vCount * 3),
+      wDep = new Float32Array(vCount);
+    let minY = 999,
+      maxY = -999,
+      hasWater = false,
+      vi = 0;
+
+    for (let iz = 0; iz <= N; iz++)
+      for (let ix = 0; ix <= N; ix++) {
+        const wx = ox + ix * step,
+          wz = oz + iz * step;
+        const gi = (iz + 1) * stride + (ix + 1);
+        const h = hGrid[gi];
+        const nx = hGrid[gi - 1] - hGrid[gi + 1],
+          ny = 2 * step,
+          nz = hGrid[gi - stride] - hGrid[gi + stride];
+        const invN = 1 / Math.hypot(nx, ny, nz);
+        const c = getClimate(wx, wz);
+        if (h < minY) minY = h;
+        if (h > maxY) maxY = h;
+        const v = getNearestVillage(wx, wz);
+        const vPath =
+          v && v.dist < v.radius * 0.92
+            ? 1.0 - smoothstep(v.radius * 0.45, v.radius * 0.92, v.dist)
+            : 0;
+        const autumn =
+          smoothstep(0.56, 0.36, c.temp) * smoothstep(0.62, 0.35, c.moisture);
+        const meadow =
+          smoothstep(0.55, 0.72, c.temp) * smoothstep(0.55, 0.32, c.moisture);
+        const snow = clamp(
+          smoothstep(11.5, 16.5, h) +
+            smoothstep(0.36, 0.24, c.temp) * smoothstep(2.0, 6.0, h),
+          0,
+          1,
+        );
+        const i3 = vi * 3,
+          i4 = vi * 4;
+        tPos[i3] = wx;
+        tPos[i3 + 1] = h;
+        tPos[i3 + 2] = wz;
+        tNorm[i3] = nx * invN;
+        tNorm[i3 + 1] = ny * invN;
+        tNorm[i3 + 2] = nz * invN;
+        tBiome[i4] = autumn;
+        tBiome[i4 + 1] = meadow;
+        tBiome[i4 + 2] = snow;
+        tBiome[i4 + 3] = vPath;
+        const dep = WATER_LEVEL - h;
+        if (dep > -0.35) hasWater = true;
+        wPos[i3] = wx;
+        wPos[i3 + 1] = WATER_LEVEL;
+        wPos[i3 + 2] = wz;
+        wDep[vi] = dep > 0 ? dep : 0;
+        vi++;
+      }
+
+    const tVAO = gl.createVertexArray();
+    gl.bindVertexArray(tVAO);
+    const bufs = [];
+    const addB = (loc, arr, sz) => {
+      const b = gl.createBuffer();
+      bufs.push(b);
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, 0, 0);
+    };
+    addB(0, tPos, 3);
+    addB(1, tNorm, 3);
+    addB(2, tBiome, 4);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gridIBO);
+
+    let wVAO = null;
+    if (hasWater) {
+      wVAO = gl.createVertexArray();
+      gl.bindVertexArray(wVAO);
+      addB(0, wPos, 3);
+      addB(1, wDep, 1);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gridIBO);
+    }
+    gl.bindVertexArray(null);
+
+    const lists = {};
+    for (const k of PROP_TYPES) lists[k] = [];
+    const colliders = [];
+    const pushInst = (k, x, y, z, sc, rot, tint, seed, em = 0) =>
+      lists[k].push(x, y, z, sc, rot, tint, seed, em);
+
+    W.populateChunkProps(cx, cz, ox, oz, pushInst, colliders);
+    const instBufs = {};
+    for (const k of PROP_TYPES) {
+      if (!lists[k].length) continue;
+      const b = gl.createBuffer();
+      bufs.push(b);
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        new Float32Array(lists[k]),
+        gl.STATIC_DRAW,
+      );
+      instBufs[k] = { buf: b, count: lists[k].length / 8 };
+    }
+    return {
+      cx,
+      cz,
+      ox,
+      oz,
+      minY,
+      maxY,
+      tVAO,
+      wVAO,
+      bufs,
+      lists,
+      instBufs,
+      colliders,
+    };
+  }
+
+  function destroyChunk(ch) {
+    gl.deleteVertexArray(ch.tVAO);
+    if (ch.wVAO) gl.deleteVertexArray(ch.wVAO);
+    for (const b of ch.bufs) gl.deleteBuffer(b);
+  }
+  function refreshWaystoneVisual(w) {
+    const key = `${Math.floor(w.x / CHUNK_SIZE)},${Math.floor(w.z / CHUNK_SIZE)}`;
+    const ch = chunks.get(key);
+    if (!ch || !ch.lists.waystones.length) return;
+    for (let j = 0; j < ch.lists.waystones.length; j += 8) {
+      if (
+        Math.hypot(
+          ch.lists.waystones[j] - w.x,
+          ch.lists.waystones[j + 2] - w.z,
+        ) < 1.0
+      )
+        ch.lists.waystones[j + 7] = 1.0;
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, ch.instBufs.waystones.buf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(ch.lists.waystones));
+  }
+
+  function updateChunks(maxChunks = 2, timeBudgetMs = 4.5) {
+    const pcx = Math.floor(player.x / CHUNK_SIZE),
+      pcz = Math.floor(player.z / CHUNK_SIZE);
+    const R = qCfg.viewRadius;
+    for (const [k, ch] of chunks) {
+      if (Math.abs(ch.cx - pcx) > R + 1 || Math.abs(ch.cz - pcz) > R + 1) {
+        destroyChunk(ch);
+        chunks.delete(k);
+      }
+    }
+    const missing = [];
+    for (let dz = -R; dz <= R; dz++)
+      for (let dx = -R; dx <= R; dx++) {
+        const cx = pcx + dx,
+          cz = pcz + dz,
+          key = `${cx},${cz}`;
+        if (!chunks.has(key)) missing.push([dx * dx + dz * dz, cx, cz, key]);
+      }
+    if (!missing.length) return;
+    missing.sort((a, b) => a[0] - b[0]);
+    const t0 = performance.now();
+    const limit = Math.min(maxChunks, missing.length);
+    for (let i = 0; i < limit; i++) {
+      const [, cx, cz, key] = missing[i];
+      chunks.set(key, createChunk(cx, cz));
+      if (i > 0 && performance.now() - t0 >= timeBudgetMs) break;
+    }
+  }
+
+  // ─── Web Audio Procedural Soundscape (Wind, Water, Fire, Thunder, Chimes) ──
+  let audioCtx = null,
+    audioOn = false,
+    windGain = null,
+    windFilter = null,
+    waterGain = null,
+    fireGain = null;
+  let stepDist = 0,
+    nearestFireDist = 999,
+    nextBirdTime = 3.5;
+
+  function initAudio() {
+    if (audioCtx) return;
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const len = audioCtx.sampleRate * 3,
+      buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const data = buf.getChannelData(0);
+    let b0 = 0,
+      b1 = 0,
+      b2 = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + w * 0.029;
+      b1 = 0.985 * b1 + w * 0.032;
+      b2 = 0.95 * b2 + w * 0.048;
+      data[i] = (b0 + b1 + b2 + w * 0.018) * 1.4;
+    }
+    const mkBed = (type, freq, q) => {
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const flt = audioCtx.createBiquadFilter();
+      flt.type = type;
+      flt.frequency.value = freq;
+      flt.Q.value = q;
+      const g = audioCtx.createGain();
+      g.gain.value = 0;
+      src.connect(flt);
+      flt.connect(g);
+      g.connect(audioCtx.destination);
+      src.start();
+      return { flt, g };
+    };
+    const wind = mkBed("bandpass", 340, 1.4);
+    windFilter = wind.flt;
+    windGain = wind.g;
+    const lfo = audioCtx.createOscillator(),
+      lfoG = audioCtx.createGain();
+    lfo.frequency.value = 0.14;
+    lfoG.gain.value = 110;
+    lfo.connect(lfoG);
+    lfoG.connect(windFilter.frequency);
+    lfo.start();
+    waterGain = mkBed("lowpass", 420, 0.8).g;
+    fireGain = mkBed("highpass", 1450, 0.9).g;
+  }
+  function playTone(freq, dur, vol, type = "sine") {
+    if (!audioOn || !audioCtx) return;
+    const t = audioCtx.currentTime,
+      osc = audioCtx.createOscillator(),
+      g = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(g);
+    g.connect(audioCtx.destination);
+    osc.start(t);
+    osc.stop(t + dur);
+  }
+  function playDiscoveryChime() {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
+      setTimeout(() => playTone(f, 0.85, 0.06, "triangle"), i * 95),
+    );
+  }
+  function playThunderRumble() {
+    if (!audioOn || !audioCtx) return;
+    const dur = 3.2,
+      buf = audioCtx.createBuffer(
+        1,
+        audioCtx.sampleRate * dur,
+        audioCtx.sampleRate,
+      );
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++)
+      d[i] =
+        (Math.random() * 2 - 1) * Math.exp(-i / (audioCtx.sampleRate * 1.15));
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    const flt = audioCtx.createBiquadFilter();
+    flt.type = "lowpass";
+    flt.frequency.value = 115;
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.001, audioCtx.currentTime);
+    g.gain.linearRampToValueAtTime(0.28, audioCtx.currentTime + 0.18);
+    g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + dur);
+    src.connect(flt);
+    flt.connect(g);
+    g.connect(audioCtx.destination);
+    src.start();
+  }
+  function updateAudio(dt, speed) {
+    if (!audioOn || !audioCtx) return;
+    const now = audioCtx.currentTime;
+    const altBoost = clamp(player.y * 12, 0, 520);
+    windFilter.frequency.setTargetAtTime(
+      260 + altBoost + speed * 22 + weatherState.storm * 280,
+      now,
+      0.15,
+    );
+    windGain.gain.setTargetAtTime(
+      clamp(
+        (0.045 + speed * 0.0045 + weatherState.rain * 0.055) * windStrength,
+        0,
+        0.24,
+      ),
+      now,
+      0.15,
+    );
+    const waterProx =
+      1.0 - smoothstep(0.0, 12.0, Math.abs(player.y - WATER_LEVEL));
+    waterGain.gain.setTargetAtTime(waterProx * 0.085, now, 0.2);
+    const fireProx = 1.0 - smoothstep(1.5, 16.0, nearestFireDist);
+    fireGain.gain.setTargetAtTime(
+      fireProx * (0.045 + Math.random() * 0.02),
+      now,
+      0.1,
+    );
+
+    if (!player.flying && speed > 0.5) {
+      stepDist += speed * dt;
+      if (stepDist > 2.3) {
+        stepDist = 0;
+        const inWater = player.y < WATER_LEVEL + 1.85;
+        playTone(
+          inWater ? 320 + Math.random() * 160 : 95 + Math.random() * 35,
+          inWater ? 0.09 : 0.06,
+          0.035,
+          inWater ? "sine" : "triangle",
+        );
+      }
+    }
+    nextBirdTime -= dt;
+    if (
+      nextBirdTime <= 0 &&
+      weatherState.rain < 0.3 &&
+      currentAtmo.sunElev > 0.1
+    ) {
+      nextBirdTime = 4.5 + Math.random() * 6.5;
+      const base = 1800 + Math.random() * 900;
+      playTone(base, 0.11, 0.018, "sine");
+      setTimeout(() => playTone(base * 1.24, 0.14, 0.016, "sine"), 120);
+    }
+  }
+
+  // ─── Player, Collisions, Tour, Swoop & Journal ──────────────────────────
+  const player = {
+    x: 0,
+    y: 5,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    yaw: 0.4,
+    pitch: -0.06,
+    fov: 62,
+    flying: false,
+    onGround: true,
+  };
+  const keys = {},
+    touchMove = { x: 0, y: 0 };
+  let dragging = false,
+    lastMX = 0,
+    lastMY = 0,
+    activeWaystone = null,
+    loreTimer = null,
+    toastTimer = null;
+
+  function showToast(msg) {
+    $("toast").textContent = msg;
+    $("toast").classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => $("toast").classList.remove("show"), 2200);
+  }
+  function showLoreBanner(title, text) {
+    $("lore-title").textContent = title;
+    $("lore-text").textContent = text;
+    $("lore-banner").classList.add("show");
+    clearTimeout(loreTimer);
+    loreTimer = setTimeout(
+      () => $("lore-banner").classList.remove("show"),
+      5600,
+    );
+  }
+  function findDrySpawn() {
+    for (let r = 0; r < 240; r += 8)
+      for (let a = 0; a < 8; a++) {
+        const x = Math.cos(a * 0.785) * r,
+          z = Math.sin(a * 0.785) * r;
+        const h = getTerrainHeight(x, z);
+        if (h > 2.2 && h < 10.5) {
+          player.x = x;
+          player.z = z;
+          player.y = h + 1.75;
+          return;
+        }
+      }
+    player.x = 0;
+    player.z = 0;
+    player.y = Math.max(getTerrainHeight(0, 0), 1) + 1.75;
+  }
+
+  function swoopTo(name, tx, ty, tz) {
+    tourMode = false;
+    $("tour-btn").classList.remove("cyan-active");
+    const ang = Math.atan2(player.x - tx, player.z - tz);
+    swoop.active = true;
+    swoop.t = 0;
+    swoop.dur = clamp(
+      1.8 + Math.hypot(tx - player.x, tz - player.z) / 95,
+      1.8,
+      3.6,
+    );
+    swoop.sx = player.x;
+    swoop.sy = player.y;
+    swoop.sz = player.z;
+    swoop.ex = tx + Math.sin(ang) * 14;
+    swoop.ez = tz + Math.cos(ang) * 14;
+    swoop.ey = Math.max(getTerrainHeight(swoop.ex, swoop.ez) + 4.5, ty);
+    swoop.eyaw = Math.atan2(tx - swoop.ex, -(tz - swoop.ez));
+    if (!player.flying) toggleFlight();
+    showToast(`Swooping to ${name}...`);
+  }
+  function startSwoopToLandmark() {
+    const cand = [];
+    const nw = getNearestWaystone(player.x, player.z, true);
+    if (nw)
+      cand.push({
+        name: "Ancient Waystone",
+        x: nw.x,
+        z: nw.z,
+        y: getTerrainHeight(nw.x, nw.z) + 5.5,
+        d: nw.dist * 0.85,
+      });
+    const nv = getNearestVillage(player.x, player.z);
+    if (nv)
+      cand.push({
+        name: "Village",
+        x: nv.x,
+        z: nv.z,
+        y: getTerrainHeight(nv.x, nv.z) + 8.5,
+        d: nv.dist,
+      });
+    const nl = getNearestLighthouse(player.x, player.z);
+    if (nl)
+      cand.push({
+        name: "Coastal Lighthouse",
+        x: nl.x,
+        z: nl.z,
+        y: getTerrainHeight(nl.x, nl.z) + 18.0,
+        d: nl.dist * 0.9,
+      });
+    if (!cand.length) {
+      showToast("No nearby landmarks in range");
+      return;
+    }
+    cand.sort((a, b) => a.d - b.d);
+    swoopTo(cand[0].name, cand[0].x, cand[0].y, cand[0].z);
+  }
+
+  function renderJournal() {
+    const list = $("journal-list");
+    if (!discoveredWaystones.size) {
+      list.innerHTML = `<div class="journal-empty">No Ancient Waystones attuned yet.<br>Follow the glowing cyan sky beacons and press <b>E</b> nearby to record their inscriptions.</div>`;
+      return;
+    }
+    list.innerHTML = "";
+    for (const w of discoveredWaystones.values()) {
+      const el = document.createElement("div");
+      el.className = "journal-entry";
+      el.innerHTML = `<div><h3>${w.title} · <span style="color:var(--muted);font-weight:400">${w.biome}</span></h3><p>${w.text}</p></div>`;
+      const btn = document.createElement("button");
+      btn.className = "btn";
+      btn.textContent = "Swoop";
+      btn.onclick = () => {
+        $("journal-modal").classList.remove("open");
+        swoopTo(w.title, w.x, getTerrainHeight(w.x, w.z) + 5.5, w.z);
+      };
+      el.appendChild(btn);
+      list.appendChild(el);
+    }
+  }
+  function toggleJournal() {
+    const m = $("journal-modal");
+    const open = !m.classList.contains("open");
+    if (open) {
+      if (document.pointerLockElement) document.exitPointerLock();
+      for (const k in keys) keys[k] = false;
+      renderJournal();
+    }
+    m.classList.toggle("open", open);
+  }
+
+  function resolveCollisions() {
+    const pcx = Math.floor(player.x / CHUNK_SIZE),
+      pcz = Math.floor(player.z / CHUNK_SIZE);
+    for (let dz = -1; dz <= 1; dz++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const ch = chunks.get(`${pcx + dx},${pcz + dz}`);
+        if (!ch) continue;
+        for (const col of ch.colliders) {
+          const ddx = player.x - col.x,
+            ddz = player.z - col.z;
+          const minR = col.r + 0.42,
+            d2 = ddx * ddx + ddz * ddz;
+          if (d2 < minR * minR && d2 > 1e-6) {
+            const d = Math.sqrt(d2),
+              push = minR - d;
+            player.x += (ddx / d) * push;
+            player.z += (ddz / d) * push;
+          }
+        }
+      }
+  }
+
+  function updatePlayer(dt) {
+    if (swoop.active) {
+      swoop.t = Math.min(1, swoop.t + dt / swoop.dur);
+      const u = smoothstep(0, 1, swoop.t);
+      player.x = lerp(swoop.sx, swoop.ex, u);
+      player.z = lerp(swoop.sz, swoop.ez, u);
+      player.y = lerp(swoop.sy, swoop.ey, u) + Math.sin(u * Math.PI) * 26.0;
+      let dyaw = swoop.eyaw - player.yaw;
+      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      player.yaw += dyaw * clamp(dt * 4.5, 0, 1);
+      player.pitch = lerp(player.pitch, -0.18, clamp(dt * 3.0, 0, 1));
+      player.fov = lerp(
+        player.fov,
+        userFov + Math.sin(u * Math.PI) * 14,
+        clamp(dt * 5, 0, 1),
+      );
+      if (swoop.t >= 1) swoop.active = false;
+      updateAudio(dt, 24);
+      return;
+    }
+
+    if (tourMode) {
+      tourTime += dt;
+      const steer =
+        Math.sin(tourTime * 0.14) * 0.28 + Math.cos(tourTime * 0.07) * 0.18;
+      player.yaw += steer * dt;
+      const spd = 11.5;
+      player.x += Math.sin(player.yaw) * spd * dt;
+      player.z -= Math.cos(player.yaw) * spd * dt;
+      const gH = Math.max(getTerrainHeight(player.x, player.z), WATER_LEVEL);
+      const aheadH = Math.max(
+        getTerrainHeight(
+          player.x + Math.sin(player.yaw) * 22,
+          player.z - Math.cos(player.yaw) * 22,
+        ),
+        WATER_LEVEL,
+      );
+      const targetY =
+        Math.max(gH, aheadH) + 12.0 + Math.sin(tourTime * 0.25) * 4.5;
+      player.y = lerp(player.y, targetY, clamp(dt * 1.4, 0, 1));
+      player.pitch = lerp(
+        player.pitch,
+        -0.14 + Math.sin(tourTime * 0.21) * 0.06,
+        clamp(dt * 1.8, 0, 1),
+      );
+      player.fov = lerp(player.fov, userFov + 4, clamp(dt * 2, 0, 1));
+      updateAudio(dt, spd);
+      return;
+    }
+
+    if (keys["KeyQ"] || keys["ArrowLeft"]) player.yaw -= 1.85 * dt;
+    if (keys["ArrowRight"]) player.yaw += 1.85 * dt;
+    const fwd = [Math.sin(player.yaw), 0, -Math.cos(player.yaw)];
+    const right = [Math.cos(player.yaw), 0, Math.sin(player.yaw)];
+    let mx = touchMove.x,
+      mz = -touchMove.y,
+      my = 0;
+    if (keys["KeyW"] || keys["ArrowUp"]) mz += 1;
+    if (keys["KeyS"] || keys["ArrowDown"]) mz -= 1;
+    if (keys["KeyD"]) mx += 1;
+    if (keys["KeyA"]) mx -= 1;
+
+    if (player.flying) {
+      if (keys["Space"]) my += 1;
+      if (keys["KeyC"] || keys["ControlLeft"]) my -= 1;
+      const spd = keys["ShiftLeft"] || keys["ShiftRight"] ? 36 : 16;
+      const cp = Math.cos(player.pitch),
+        sp = Math.sin(player.pitch);
+      const tx = (fwd[0] * cp * mz + right[0] * mx) * spd;
+      const ty = (sp * mz + my) * spd;
+      const tz = (fwd[2] * cp * mz + right[2] * mx) * spd;
+      player.vx = lerp(player.vx, tx, clamp(dt * 4.5, 0, 1));
+      player.vy = lerp(player.vy, ty, clamp(dt * 4.5, 0, 1));
+      player.vz = lerp(player.vz, tz, clamp(dt * 4.5, 0, 1));
+      player.x += player.vx * dt;
+      player.y += player.vy * dt;
+      player.z += player.vz * dt;
+      const minH = getTerrainHeight(player.x, player.z) + 1.5;
+      if (player.y < minH) {
+        player.y = minH;
+        player.vy = Math.max(0, player.vy);
+      }
+    } else {
+      const spd = keys["ShiftLeft"] || keys["ShiftRight"] ? 10.5 : 5.4;
+      const len = Math.max(1, Math.hypot(mx, mz));
+      player.vx = lerp(
+        player.vx,
+        ((fwd[0] * mz + right[0] * mx) / len) * (mx || mz ? spd : 0),
+        clamp(dt * 10, 0, 1),
+      );
+      player.vz = lerp(
+        player.vz,
+        ((fwd[2] * mz + right[2] * mx) / len) * (mx || mz ? spd : 0),
+        clamp(dt * 10, 0, 1),
+      );
+      if (keys["Space"] && player.onGround) {
+        player.vy = 6.8;
+        player.onGround = false;
+      }
+      player.vy -= 18.0 * dt;
+      player.x += player.vx * dt;
+      player.y += player.vy * dt;
+      player.z += player.vz * dt;
+      resolveCollisions();
+      const gH =
+        Math.max(getTerrainHeight(player.x, player.z), WATER_LEVEL - 0.85) +
+        1.72;
+      if (player.y <= gH) {
+        player.y = gH;
+        player.vy = 0;
+        player.onGround = true;
+      }
+    }
+
+    const totalSpd = Math.hypot(player.vx, player.vy, player.vz);
+    player.fov = lerp(
+      player.fov,
+      player.flying ? clamp(userFov + totalSpd * 0.32, 30, 92) : userFov,
+      clamp(dt * 4.5, 0, 1),
+    );
+    updateAudio(dt, totalSpd);
+
+    const nearW = getNearestWaystone(player.x, player.z, true);
+    activeWaystone =
+      nearW && nearW.dist < 5.2 && Math.abs(player.y - (nearW.y + 1.8)) < 6.0
+        ? nearW
+        : null;
+    $("interact-prompt").classList.toggle("show", !!activeWaystone);
+  }
+
+  function attuneWaystone() {
+    if (!activeWaystone) return;
+    const lore = getWaystoneLore(activeWaystone);
+    const biome = getBiomeName(
+      activeWaystone.x,
+      activeWaystone.z,
+      activeWaystone.y,
+    );
+    discoveredWaystones.set(activeWaystone.id, {
+      ...activeWaystone,
+      ...lore,
+      biome,
+    });
+    refreshWaystoneVisual(activeWaystone);
+    $("relic-val").textContent = discoveredWaystones.size;
+    playDiscoveryChime();
+    showLoreBanner(
+      `${lore.title} (${discoveredWaystones.size} Attuned)`,
+      lore.text,
+    );
+    activeWaystone = null;
+    $("interact-prompt").classList.remove("show");
+  }
+
+  // ─── Minimap (40x40 Throttled) & Compass ────────────────────────────────
+  const mmCanvas = $("minimap"),
+    mmCtx = mmCanvas.getContext("2d");
+  const mmBuf = document.createElement("canvas");
+  mmBuf.width = mmBuf.height = 124;
+  const mmBufCtx = mmBuf.getContext("2d");
+  const MM_N = 40;
+  const mmTmp = document.createElement("canvas");
+  mmTmp.width = mmTmp.height = MM_N;
+  const mmTmpCtx = mmTmp.getContext("2d"),
+    mmImg = mmTmpCtx.createImageData(MM_N, MM_N);
+  let lastMmX = 1e9,
+    lastMmZ = 1e9,
+    lastMmTime = 0;
+
+  function drawMinimap(force = false, now = performance.now()) {
+    const range = player.flying ? 185 : 105;
+    if (
+      force ||
+      (now - lastMmTime >= 250 &&
+        Math.hypot(player.x - lastMmX, player.z - lastMmZ) > 6.0)
+    ) {
+      lastMmX = player.x;
+      lastMmZ = player.z;
+      lastMmTime = now;
+      const d = mmImg.data;
+      const inv = 1 / (MM_N - 1);
+      for (let py = 0; py < MM_N; py++)
+        for (let px = 0; px < MM_N; px++) {
+          const wx = player.x + (px * inv * 2 - 1) * range;
+          const wz = player.z + (py * inv * 2 - 1) * range;
+          const h = getTerrainHeight(wx, wz);
+          let r, g, b;
+          if (h < WATER_LEVEL) {
+            r = 20;
+            g = 58;
+            b = 82;
+          } else if (h < 1.1) {
+            r = 158;
+            g = 144;
+            b = 108;
+          } else if (h > 13.5) {
+            r = 208;
+            g = 216;
+            b = 226;
+          } else {
+            const k = clamp((h - 1) / 13, 0, 1);
+            r = 36 + k * 46;
+            g = 74 + k * 48;
+            b = 42 + k * 24;
+          }
+          const idx = (py * MM_N + px) * 4;
+          d[idx] = r;
+          d[idx + 1] = g;
+          d[idx + 2] = b;
+          d[idx + 3] = 255;
+        }
+      mmTmpCtx.putImageData(mmImg, 0, 0);
+      mmBufCtx.drawImage(mmTmp, 0, 0, 124, 124);
+    }
+    mmCtx.drawImage(mmBuf, 0, 0);
+    const plot = (wx, wz, col, rad) => {
+      const mx = 62 + ((wx - player.x) / range) * 62,
+        my = 62 + ((wz - player.z) / range) * 62;
+      if (mx < 4 || mx > 120 || my < 4 || my > 120) return;
+      mmCtx.fillStyle = col;
+      mmCtx.beginPath();
+      mmCtx.arc(mx, my, rad, 0, Math.PI * 2);
+      mmCtx.fill();
+    };
+    const nv = getNearestVillage(player.x, player.z);
+    if (nv) plot(nv.x, nv.z, "#f5b851", 4);
+    const nw = getNearestWaystone(player.x, player.z, true);
+    if (nw) plot(nw.x, nw.z, "#5eead4", 3.5);
+    const nl = getNearestLighthouse(player.x, player.z);
+    if (nl) plot(nl.x, nl.z, "#ff7b72", 4.2);
+    mmCtx.save();
+    mmCtx.translate(62, 62);
+    mmCtx.rotate(player.yaw);
+    mmCtx.fillStyle = "#fff";
+    mmCtx.beginPath();
+    mmCtx.moveTo(0, -7);
+    mmCtx.lineTo(4.5, 5);
+    mmCtx.lineTo(0, 2.5);
+    mmCtx.lineTo(-4.5, 5);
+    mmCtx.closePath();
+    mmCtx.fill();
+    mmCtx.restore();
+  }
+
+  const compCtx = $("compass-canvas").getContext("2d");
+  function drawCompass() {
+    compCtx.clearRect(0, 0, 300, 34);
+    const drawMark = (ang, label, color, isIcon = false) => {
+      let diff = ang - player.yaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      if (Math.abs(diff) > 1.35) return;
+      const x = 150 + (diff / 1.35) * 145;
+      compCtx.fillStyle = color;
+      if (isIcon) {
+        compCtx.beginPath();
+        compCtx.arc(x, 17, 4.2, 0, Math.PI * 2);
+        compCtx.fill();
+      } else {
+        compCtx.font = "600 10px Inter, sans-serif";
+        compCtx.textAlign = "center";
+        compCtx.fillText(label, x, 21);
+      }
+    };
+    drawMark(0, "N", "#f2b866");
+    drawMark(Math.PI * 0.5, "E", "#9aa7b8");
+    drawMark(Math.PI, "S", "#9aa7b8");
+    drawMark(-Math.PI * 0.5, "W", "#9aa7b8");
+    const nv = getNearestVillage(player.x, player.z);
+    if (nv)
+      drawMark(
+        Math.atan2(nv.x - player.x, -(nv.z - player.z)),
+        "",
+        "#f5b851",
+        true,
+      );
+    const nw = getNearestWaystone(player.x, player.z, true);
+    if (nw)
+      drawMark(
+        Math.atan2(nw.x - player.x, -(nw.z - player.z)),
+        "",
+        "#5eead4",
+        true,
+      );
+    const nl = getNearestLighthouse(player.x, player.z);
+    if (nl)
+      drawMark(
+        Math.atan2(nl.x - player.x, -(nl.z - player.z)),
+        "",
+        "#ff7b72",
+        true,
+      );
+  }
+
+  // ─── Atmosphere, Weather, Lightning & Adaptive Quality ──────────────────
+  function blendAtmosphere(dt) {
+    if (dayCycleOn && dt > 0) {
+      dayCycleAngle += dt * 0.045;
+      const elev = Math.sin(dayCycleAngle);
+      const p =
+        elev > 0.45 ? ATMOS.noon : elev > 0.14 ? ATMOS.golden : ATMOS.blue;
+      targetAtmo = {
+        ...p,
+        sunElev: clamp(elev, -0.08, 1.15),
+        sunAz: 0.7 + dayCycleAngle * 0.35,
+      };
+    }
+    const k = clamp(dt * 2.2, 0, 1);
+    const mixV = (a, b) => {
+      for (let i = 0; i < 3; i++) a[i] = lerp(a[i], b[i], k);
+    };
+    currentAtmo.sunElev = lerp(
+      currentAtmo.sunElev,
+      manualSunElev !== null ? manualSunElev : targetAtmo.sunElev,
+      k,
+    );
+    currentAtmo.sunAz = lerp(currentAtmo.sunAz, targetAtmo.sunAz, k);
+    currentAtmo.fogDensity = lerp(
+      currentAtmo.fogDensity,
+      targetAtmo.fogDensity,
+      k,
+    );
+    currentAtmo.exp = lerp(currentAtmo.exp, targetAtmo.exp, k);
+    mixV(currentAtmo.sunCol, targetAtmo.sunCol);
+    mixV(currentAtmo.zenith, targetAtmo.zenith);
+    mixV(currentAtmo.horizon, targetAtmo.horizon);
+    mixV(currentAtmo.fog, targetAtmo.fog);
+
+    const c = getClimate(player.x, player.z),
+      h = getTerrainHeight(player.x, player.z);
+    let tRain = 0,
+      tSnow = 0,
+      tStorm = 0;
+    if (weatherMode === "rain") tRain = 0.85;
+    else if (weatherMode === "storm") {
+      tRain = 1.0;
+      tStorm = 1.0;
+    } else if (weatherMode === "snow") tSnow = 0.9;
+    else if (weatherMode === "auto") {
+      if (h > 13.0 || c.temp < 0.32)
+        tSnow = smoothstep(0.45, 0.72, c.moisture) * 0.85;
+      else if (c.moisture > 0.64) {
+        tRain = smoothstep(0.64, 0.85, c.moisture) * 0.8;
+        if (c.moisture > 0.78) tStorm = 0.7;
+      }
+    }
+    weatherState.rain = lerp(weatherState.rain, tRain, clamp(dt * 0.9, 0, 1));
+    weatherState.snow = lerp(weatherState.snow, tSnow, clamp(dt * 0.9, 0, 1));
+    weatherState.storm = lerp(
+      weatherState.storm,
+      tStorm,
+      clamp(dt * 0.9, 0, 1),
+    );
+    weatherState.wetness = lerp(
+      weatherState.wetness,
+      weatherState.rain > 0.08 ? 0.92 : 0.0,
+      clamp(dt * 0.25, 0, 1),
+    );
+
+    if (weatherState.storm > 0.2 && dt > 0) {
+      weatherState.nextBolt -= dt;
+      if (weatherState.nextBolt <= 0) {
+        weatherState.lightning = 1.0;
+        weatherState.nextBolt = 5.5 + Math.random() * 8.5;
+        setTimeout(playThunderRumble, 350 + Math.random() * 900);
+      }
+    }
+    weatherState.lightning = Math.max(0, weatherState.lightning - dt * 3.8);
+  }
+
+  let fpsFrames = 0,
+    fpsAccum = 0,
+    smoothFps = 60,
+    uiTimer = 0;
+  function updateAdaptiveQuality(dt) {
+    fpsFrames++;
+    fpsAccum += dt;
+    if (fpsAccum >= 0.5) {
+      const fps = fpsFrames / fpsAccum;
+      smoothFps = lerp(smoothFps, fps, 0.35);
+      $("fps-val").textContent = Math.round(smoothFps);
+      if (smoothFps < 43 && adaptiveDpr > 0.75) {
+        adaptiveDpr = Math.max(0.75, adaptiveDpr - 0.12);
+        if (fbos.shadowSize > 1024) rebuildShadowFBO(1024);
+        resizeCanvas();
+      } else if (
+        smoothFps > 56 &&
+        adaptiveDpr < Math.min(window.devicePixelRatio || 1, qCfg.maxDpr)
+      ) {
+        adaptiveDpr = Math.min(
+          Math.min(window.devicePixelRatio || 1, qCfg.maxDpr),
+          adaptiveDpr + 0.08,
+        );
+        if (fbos.shadowSize < qCfg.shadowSize)
+          rebuildShadowFBO(qCfg.shadowSize);
+        resizeCanvas();
+      }
+      fpsFrames = 0;
+      fpsAccum = 0;
+    }
+    uiTimer += dt;
+    if (uiTimer > 0.3) {
+      uiTimer = 0;
+      $("biome-val").textContent = getBiomeName(player.x, player.z, player.y);
+      $("alt-val").textContent = `${Math.round(player.y)}m`;
+    }
+  }
+
+  // ─── Render Loop ────────────────────────────────────────────────────────
+  const emptyVAO = gl.createVertexArray();
+  const pointLightBuf = new Float32Array(32),
+    chimneyBuf = new Float32Array(64),
+    fireBuf = new Float32Array(32),
+    beaconBuf = new Float32Array(32),
+    lhBuf = new Float32Array(16);
+
+  function gatherDynamicSources(visChunks, camPos, t, glowInt) {
+    const lights = [],
+      chimneys = [],
+      fires = [],
+      beacons = [],
+      lighthouses = [];
+    nearestFireDist = 999;
+    if (lanternOn) {
+      const fx = Math.sin(player.yaw) * 0.9 + Math.cos(player.yaw) * 0.35;
+      const fz = -Math.cos(player.yaw) * 0.9 + Math.sin(player.yaw) * 0.35;
+      lights.push([
+        0,
+        camPos[0] + fx,
+        camPos[1] - 0.25,
+        camPos[2] + fz,
+        3.2 + Math.sin(t * 11.3) * 0.22,
+      ]);
+    }
+    for (const ch of visChunks) {
+      for (let j = 0; j < ch.lists.campfires.length; j += 8) {
+        const x = ch.lists.campfires[j],
+          y = ch.lists.campfires[j + 1] + 0.65,
+          z = ch.lists.campfires[j + 2];
+        const d2 = (x - camPos[0]) ** 2 + (z - camPos[2]) ** 2;
+        const d = Math.sqrt(d2);
+        if (d < nearestFireDist) nearestFireDist = d;
+        if (d2 < 10000) {
+          lights.push([d2 * 0.5, x, y, z, 4.6 + Math.sin(t * 9.2 + x) * 0.55]);
+          fires.push([d2, x, ch.lists.campfires[j + 1], z]);
+        }
+      }
+      for (let j = 0; j < ch.lists.waystones.length; j += 8) {
+        const x = ch.lists.waystones[j],
+          y = ch.lists.waystones[j + 1] + 2.8,
+          z = ch.lists.waystones[j + 2];
+        const d2 = (x - camPos[0]) ** 2 + (z - camPos[2]) ** 2;
+        if (d2 < 10000)
+          lights.push([
+            d2 * 0.6,
+            x,
+            y,
+            z,
+            ch.lists.waystones[j + 7] > 0.5 ? 3.8 : -3.8,
+          ]);
+        if (ch.lists.waystones[j + 7] < 0.5 && d2 < 48400)
+          beacons.push([d2, x, ch.lists.waystones[j + 1], z]);
+      }
+      for (let j = 0; j < ch.lists.lighthouses.length; j += 8) {
+        const x = ch.lists.lighthouses[j],
+          y = ch.lists.lighthouses[j + 1] + 17.8,
+          z = ch.lists.lighthouses[j + 2];
+        const d2 = (x - camPos[0]) ** 2 + (z - camPos[2]) ** 2;
+        if (d2 < 65000) {
+          lighthouses.push([d2, x, y, z, ch.lists.lighthouses[j + 4]]);
+          lights.push([d2 * 0.7, x, y, z, 6.2 * glowInt]);
+        }
+      }
+      for (let j = 0; j < ch.lists.lamps.length; j += 8) {
+        const x = ch.lists.lamps[j],
+          y = ch.lists.lamps[j + 1] + 3.25,
+          z = ch.lists.lamps[j + 2];
+        const d2 = (x - camPos[0]) ** 2 + (z - camPos[2]) ** 2;
+        if (d2 < 9000) lights.push([d2, x, y, z, 2.8 * glowInt]);
+      }
+      for (let j = 0; j < ch.lists.cottages.length; j += 8) {
+        const s = ch.lists.cottages[j + 3],
+          rot = ch.lists.cottages[j + 4],
+          cR = Math.cos(rot),
+          sR = Math.sin(rot);
+        const x = ch.lists.cottages[j] + s * (1.35 * cR - 0.65 * sR);
+        const y = ch.lists.cottages[j + 1] + 5.15 * s;
+        const z = ch.lists.cottages[j + 2] + s * (1.35 * sR + 0.65 * cR);
+        const d2 = (x - camPos[0]) ** 2 + (z - camPos[2]) ** 2;
+        if (d2 < 14400) chimneys.push([d2, x, y, z, s]);
+      }
+    }
+    lights.sort((a, b) => a[0] - b[0]);
+    chimneys.sort((a, b) => a[0] - b[0]);
+    fires.sort((a, b) => a[0] - b[0]);
+    beacons.sort((a, b) => a[0] - b[0]);
+    lighthouses.sort((a, b) => a[0] - b[0]);
+    const lC = Math.min(8, lights.length),
+      cC = Math.min(16, chimneys.length),
+      fC = Math.min(8, fires.length),
+      bC = Math.min(8, beacons.length),
+      lhC = Math.min(4, lighthouses.length);
+    for (let i = 0; i < lC; i++) {
+      pointLightBuf[i * 4] = lights[i][1];
+      pointLightBuf[i * 4 + 1] = lights[i][2];
+      pointLightBuf[i * 4 + 2] = lights[i][3];
+      pointLightBuf[i * 4 + 3] = lights[i][4];
+    }
+    for (let i = 0; i < cC; i++) {
+      chimneyBuf[i * 4] = chimneys[i][1];
+      chimneyBuf[i * 4 + 1] = chimneys[i][2];
+      chimneyBuf[i * 4 + 2] = chimneys[i][3];
+      chimneyBuf[i * 4 + 3] = chimneys[i][4];
+    }
+    for (let i = 0; i < fC; i++) {
+      fireBuf[i * 4] = fires[i][1];
+      fireBuf[i * 4 + 1] = fires[i][2];
+      fireBuf[i * 4 + 2] = fires[i][3];
+      fireBuf[i * 4 + 3] = 1.0;
+    }
+    for (let i = 0; i < bC; i++) {
+      beaconBuf[i * 4] = beacons[i][1];
+      beaconBuf[i * 4 + 1] = beacons[i][2];
+      beaconBuf[i * 4 + 2] = beacons[i][3];
+      beaconBuf[i * 4 + 3] = 1.0;
+    }
+    for (let i = 0; i < lhC; i++) {
+      lhBuf[i * 4] = lighthouses[i][1];
+      lhBuf[i * 4 + 1] = lighthouses[i][2];
+      lhBuf[i * 4 + 2] = lighthouses[i][3];
+      lhBuf[i * 4 + 3] = lighthouses[i][4];
+    }
+    return { lC, cC, fC, bC, lhC };
+  }
+
+  function bindTex(prog, unit, name, tex) {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(uLoc(prog, name), unit);
+  }
+  function useCamProg(prog, vp, camPos, t) {
+    gl.useProgram(prog);
+    gl.uniformMatrix4fv(uLoc(prog, "uViewProj"), false, vp);
+    gl.uniform3fv(uLoc(prog, "uCamPos"), camPos);
+    gl.uniform1f(uLoc(prog, "uTime"), t);
+  }
+  function bindInstAttribs(buf) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.enableVertexAttribArray(5);
+    gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 32, 0);
+    gl.vertexAttribDivisor(5, 1);
+    gl.enableVertexAttribArray(6);
+    gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 32, 16);
+    gl.vertexAttribDivisor(6, 1);
+  }
+  function drawPropType(
+    mesh,
+    type,
+    visChunks,
+    albTex,
+    nrTex,
+    alphaTest,
+    fadeDist,
+    leanAmt,
+    matType = 0,
+  ) {
+    const maxD2 = fadeDist > 1 ? (fadeDist + CHUNK_SIZE * 0.78) ** 2 : 0;
+    let bound = false;
+    for (let i = 0; i < visChunks.length; i++) {
+      const ch = visChunks[i];
+      const ib = ch.instBufs[type];
+      if (!ib) continue;
+      if (maxD2 > 0) {
+        const dx = ch.ox + CHUNK_SIZE * 0.5 - player.x,
+          dz = ch.oz + CHUNK_SIZE * 0.5 - player.z;
+        if (dx * dx + dz * dz > maxD2) continue;
+      }
+      if (!bound) {
+        bound = true;
+        gl.bindVertexArray(mesh.vao);
+        bindTex(progs.prop, 0, "uAlbTex", albTex);
+        if (nrTex) bindTex(progs.prop, 1, "uNRTex", nrTex);
+        gl.uniform1i(uLoc(progs.prop, "uHasNR"), nrTex ? 1 : 0);
+        gl.uniform1i(uLoc(progs.prop, "uAlphaTest"), alphaTest);
+        gl.uniform1f(uLoc(progs.prop, "uFadeDist"), fadeDist);
+        gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), leanAmt);
+        gl.uniform1i(uLoc(progs.prop, "uMatType"), matType);
+      }
+      bindInstAttribs(ib.buf);
+      gl.drawElementsInstanced(
+        gl.TRIANGLES,
+        mesh.count,
+        gl.UNSIGNED_SHORT,
+        0,
+        ib.count,
+      );
+    }
+  }
+  function drawShadowType(mesh, type, shChunks, albTex, alphaTest, leanAmt) {
+    let bound = false;
+    for (let i = 0; i < shChunks.length; i++) {
+      const ib = shChunks[i].instBufs[type];
+      if (!ib) continue;
+      if (!bound) {
+        bound = true;
+        gl.bindVertexArray(mesh.vao);
+        bindTex(progs.shadow, 0, "uAlbTex", albTex);
+        gl.uniform1i(uLoc(progs.shadow, "uAlphaTest"), alphaTest);
+        gl.uniform1f(uLoc(progs.shadow, "uLeanAmt"), leanAmt);
+        gl.uniform1i(uLoc(progs.shadow, "uIsInst"), 1);
+      }
+      bindInstAttribs(ib.buf);
+      gl.drawElementsInstanced(
+        gl.TRIANGLES,
+        mesh.count,
+        gl.UNSIGNED_SHORT,
+        0,
+        ib.count,
+      );
+    }
+  }
+
+  function resizeCanvas() {
+    const w = Math.max(1, Math.floor(window.innerWidth * adaptiveDpr));
+    const h = Math.max(1, Math.floor(window.innerHeight * adaptiveDpr));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+      rebuildScreenFBOs(w, h);
+    }
+  }
+  function setAtmoUniforms(prog, camPos, sd, effFog, lC, cloudCover) {
+    gl.uniform3fv(uLoc(prog, "uCamPos"), camPos);
+    gl.uniform3fv(uLoc(prog, "uSunDir"), sd);
+    gl.uniform3fv(uLoc(prog, "uSunCol"), currentAtmo.sunCol);
+    gl.uniform3fv(uLoc(prog, "uSkyZenith"), currentAtmo.zenith);
+    gl.uniform3fv(uLoc(prog, "uSkyHorizon"), currentAtmo.horizon);
+    gl.uniform3fv(uLoc(prog, "uFogCol"), currentAtmo.fog);
+    gl.uniform1f(uLoc(prog, "uFogDensity"), effFog);
+    gl.uniform1f(uLoc(prog, "uLightning"), weatherState.lightning);
+    gl.uniform1f(uLoc(prog, "uCloudCover"), cloudCover);
+    gl.uniform4fv(uLoc(prog, "uPointLights[0]"), pointLightBuf);
+    gl.uniform1i(uLoc(prog, "uPointLightCount"), lC);
+  }
+
+  let lastTime = performance.now();
+  const visChunks = [],
+    shChunks = [];
+  function render(now) {
+    const dt = clamp((now - lastTime) * 0.001, 0.001, 0.05);
+    lastTime = now;
+    if (!timeFrozen) simTime += dt;
+    const t = simTime;
+    blendAtmosphere(timeFrozen ? 0 : dt);
+    updatePlayer(dt);
+    updateChunks(2, 4.5);
+    updateAdaptiveQuality(dt);
+    drawMinimap(false, now);
+    drawCompass();
+
+    const camPos = [player.x, player.y, player.z];
+    const look = [
+      player.x + Math.sin(player.yaw) * Math.cos(player.pitch),
+      player.y + Math.sin(player.pitch),
+      player.z - Math.cos(player.yaw) * Math.cos(player.pitch),
+    ];
+    const proj = M4.persp(
+      (player.fov * Math.PI) / 180,
+      canvas.width / canvas.height,
+      0.2,
+      340,
+    );
+    const view = M4.lookAt(camPos, look, [0, 1, 0]);
+    const vp = M4.mul(proj, view);
+    const planes = extractFrustum(vp);
+
+    // Light-space texel-snapped directional shadow frustum
+    const sd = [
+      Math.cos(currentAtmo.sunElev) * Math.cos(currentAtmo.sunAz),
+      Math.sin(currentAtmo.sunElev),
+      Math.cos(currentAtmo.sunElev) * Math.sin(currentAtmo.sunAz),
+    ];
+    const sR = qCfg.shadowRadius;
+    const lightView = M4.lookAt(
+      [sd[0] * 75, Math.max(sd[1], 0.14) * 75, sd[2] * 75],
+      [0, 0, 0],
+      [0, 1, 0],
+    );
+    const lx =
+      lightView[0] * player.x +
+      lightView[4] * player.y +
+      lightView[8] * player.z +
+      lightView[12];
+    const ly =
+      lightView[1] * player.x +
+      lightView[5] * player.y +
+      lightView[9] * player.z +
+      lightView[13];
+    const lz =
+      lightView[2] * player.x +
+      lightView[6] * player.y +
+      lightView[10] * player.z +
+      lightView[14];
+    const texel = (sR * 2) / fbos.shadowSize;
+    const slx = Math.round(lx / texel) * texel;
+    const sly = Math.round(ly / texel) * texel;
+    const lightVP = M4.mul(
+      M4.ortho(slx - sR, slx + sR, sly - sR, sly + sR, -lz - 95, -lz + 95),
+      lightView,
+    );
+
+    visChunks.length = 0;
+    shChunks.length = 0;
+    const shMaxD2 = (sR + CHUNK_SIZE) * (sR + CHUNK_SIZE);
+    let hasVisibleWater = false;
+    for (const ch of chunks.values()) {
+      const cx = ch.ox + CHUNK_SIZE * 0.5,
+        cz = ch.oz + CHUNK_SIZE * 0.5,
+        cy = (ch.minY + ch.maxY) * 0.5;
+      const rad = Math.hypot(CHUNK_SIZE * 0.75, (ch.maxY - ch.minY) * 0.5 + 14);
+      if (sphereInFrustum(planes, cx, cy, cz, rad)) {
+        visChunks.push(ch);
+        if (ch.wVAO) hasVisibleWater = true;
+      }
+      const ddx = cx - player.x,
+        ddz = cz - player.z;
+      if (ddx * ddx + ddz * ddz < shMaxD2) shChunks.push(ch);
+    }
+
+    // 1. Shadow Pass
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.shFBO);
+    gl.viewport(0, 0, fbos.shadowSize, fbos.shadowSize);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+    gl.enable(gl.CULL_FACE);
+    gl.useProgram(progs.shadow);
+    gl.uniformMatrix4fv(uLoc(progs.shadow, "uLightVP"), false, lightVP);
+    gl.uniform1f(uLoc(progs.shadow, "uTime"), t);
+    gl.uniform1f(uLoc(progs.shadow, "uWind"), windStrength);
+    gl.uniform1i(uLoc(progs.shadow, "uIsInst"), 0);
+    gl.uniform1i(uLoc(progs.shadow, "uAlphaTest"), 0);
+    for (const ch of shChunks) {
+      gl.bindVertexArray(ch.tVAO);
+      gl.drawElements(gl.TRIANGLES, gridIdxCount, gl.UNSIGNED_SHORT, 0);
+    }
+    drawShadowType(
+      meshes.coniferTrunk,
+      "conifers",
+      shChunks,
+      textures.bark.alb,
+      0,
+      0.08,
+    );
+    drawShadowType(
+      meshes.decidTrunk,
+      "decids",
+      shChunks,
+      textures.bark.alb,
+      0,
+      0.08,
+    );
+    drawShadowType(
+      meshes.boulder,
+      "boulders",
+      shChunks,
+      textures.rock.alb,
+      0,
+      0.15,
+    );
+    drawShadowType(
+      meshes.cottageBody,
+      "cottages",
+      shChunks,
+      textures.cottage.alb,
+      0,
+      0.0,
+    );
+    drawShadowType(
+      meshes.waystoneBody,
+      "waystones",
+      shChunks,
+      textures.rock.alb,
+      0,
+      0.0,
+    );
+    drawShadowType(
+      meshes.lighthouseBody,
+      "lighthouses",
+      shChunks,
+      textures.rock.alb,
+      0,
+      0.0,
+    );
+    drawShadowType(meshes.dock, "docks", shChunks, textures.bark.alb, 0, 0.0);
+    gl.disable(gl.CULL_FACE);
+    drawShadowType(
+      meshes.coniferFoliage,
+      "conifers",
+      shChunks,
+      textures.pine,
+      1,
+      0.08,
+    );
+    drawShadowType(
+      meshes.decidFoliage,
+      "decids",
+      shChunks,
+      textures.leaf,
+      1,
+      0.08,
+    );
+
+    // 2. Main HDR MRT Pass
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.hdrFBO);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    const effFog =
+      currentAtmo.fogDensity *
+      fogMultiplier *
+      (1 + weatherState.rain * 0.42 + weatherState.snow * 0.35) *
+      clamp(1 - Math.max(0, player.y - 16) * 0.0085, 0.42, 1);
+    const glowInt = clamp(1.65 - sd[1] * 1.15, 0.55, 1.9);
+    const { lC, cC, fC, bC, lhC } = gatherDynamicSources(
+      visChunks,
+      camPos,
+      t,
+      glowInt,
+    );
+    const fireflyInt =
+      smoothstep(0.3, 0.14, sd[1]) *
+      (1 - weatherState.rain * 0.85) *
+      (1 - weatherState.snow * 0.85);
+    const climNow = getClimate(player.x, player.z);
+    const auroraStr =
+      clamp(1.15 - climNow.temp * 0.9, 0.25, 1.0) *
+      (1 - weatherState.storm * 0.8);
+    const cloudCover = clamp(
+      0.45 + weatherState.rain * 0.45 + weatherState.storm * 0.25,
+      0,
+      1,
+    );
+
+    // 2a. Sky Dome
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.useProgram(progs.sky);
+    const invVP = invertM4(vp);
+    gl.uniformMatrix4fv(uLoc(progs.sky, "uInvVP"), false, invVP);
+    gl.uniform3fv(uLoc(progs.sky, "uSunDir"), sd);
+    gl.uniform3fv(uLoc(progs.sky, "uSunCol"), currentAtmo.sunCol);
+    gl.uniform3fv(uLoc(progs.sky, "uSkyZenith"), currentAtmo.zenith);
+    gl.uniform3fv(uLoc(progs.sky, "uSkyHorizon"), currentAtmo.horizon);
+    gl.uniform1f(uLoc(progs.sky, "uTime"), t);
+    gl.uniform1f(uLoc(progs.sky, "uCloudCover"), cloudCover);
+    gl.uniform1f(uLoc(progs.sky, "uLightning"), weatherState.lightning);
+    gl.uniform1f(uLoc(progs.sky, "uAuroraStrength"), auroraStr);
+    gl.bindVertexArray(emptyVAO);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // 2b. Terrain
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+    gl.enable(gl.CULL_FACE);
+    useCamProg(progs.terrain, vp, camPos, t);
+    gl.uniformMatrix4fv(uLoc(progs.terrain, "uLightVP"), false, lightVP);
+    setAtmoUniforms(progs.terrain, camPos, sd, effFog, lC, cloudCover);
+    gl.uniform1f(uLoc(progs.terrain, "uWetness"), weatherState.wetness);
+    bindTex(progs.terrain, 0, "uSoilAlb", textures.soil.alb);
+    bindTex(progs.terrain, 1, "uSoilNR", textures.soil.nr);
+    bindTex(progs.terrain, 2, "uRockAlb", textures.rock.alb);
+    bindTex(progs.terrain, 3, "uRockNR", textures.rock.nr);
+    bindTex(progs.terrain, 4, "uShadowMap", fbos.shTex);
+    for (const ch of visChunks) {
+      gl.bindVertexArray(ch.tVAO);
+      gl.drawElements(gl.TRIANGLES, gridIdxCount, gl.UNSIGNED_SHORT, 0);
+    }
+
+    // 2c. Instanced Props
+    useCamProg(progs.prop, vp, camPos, t);
+    gl.uniformMatrix4fv(uLoc(progs.prop, "uLightVP"), false, lightVP);
+    setAtmoUniforms(progs.prop, camPos, sd, effFog, lC, cloudCover);
+    gl.uniform3f(
+      uLoc(progs.prop, "uPlayerPos"),
+      player.x,
+      player.y - 1.55,
+      player.z,
+    );
+    gl.uniform1f(uLoc(progs.prop, "uWind"), windStrength);
+    gl.uniform1f(uLoc(progs.prop, "uGlowIntensity"), glowInt);
+    gl.uniform1f(uLoc(progs.prop, "uWetness"), weatherState.wetness);
+    bindTex(progs.prop, 2, "uShadowMap", fbos.shTex);
+
+    drawPropType(
+      meshes.coniferTrunk,
+      "conifers",
+      visChunks,
+      textures.bark.alb,
+      textures.bark.nr,
+      0,
+      0,
+      0.08,
+    );
+    drawPropType(
+      meshes.decidTrunk,
+      "decids",
+      visChunks,
+      textures.bark.alb,
+      textures.bark.nr,
+      0,
+      0,
+      0.08,
+    );
+    drawPropType(
+      meshes.boulder,
+      "boulders",
+      visChunks,
+      textures.rock.alb,
+      textures.rock.nr,
+      0,
+      0,
+      0.15,
+    );
+    drawPropType(
+      meshes.cottageBody,
+      "cottages",
+      visChunks,
+      textures.cottage.alb,
+      textures.cottage.nr,
+      0,
+      0,
+      0.0,
+      1,
+    );
+    drawPropType(
+      meshes.cottageWin,
+      "cottages",
+      visChunks,
+      textures.cottage.alb,
+      null,
+      0,
+      0,
+      0.0,
+      2,
+    );
+    drawPropType(
+      meshes.lampPost,
+      "lamps",
+      visChunks,
+      textures.bark.alb,
+      textures.bark.nr,
+      0,
+      0,
+      0.0,
+    );
+    drawPropType(
+      meshes.lampGlow,
+      "lamps",
+      visChunks,
+      textures.cottage.alb,
+      null,
+      0,
+      0,
+      0.0,
+      2,
+    );
+    drawPropType(
+      meshes.campfire,
+      "campfires",
+      visChunks,
+      textures.rock.alb,
+      textures.rock.nr,
+      0,
+      0,
+      0.0,
+    );
+    drawPropType(
+      meshes.waystoneBody,
+      "waystones",
+      visChunks,
+      textures.rock.alb,
+      textures.rock.nr,
+      0,
+      0,
+      0.0,
+    );
+    drawPropType(
+      meshes.waystoneRune,
+      "waystones",
+      visChunks,
+      textures.rock.alb,
+      null,
+      0,
+      0,
+      0.0,
+      3,
+    );
+    drawPropType(
+      meshes.lighthouseBody,
+      "lighthouses",
+      visChunks,
+      textures.rock.alb,
+      textures.rock.nr,
+      0,
+      0,
+      0.0,
+      4,
+    );
+    drawPropType(
+      meshes.lighthouseLamp,
+      "lighthouses",
+      visChunks,
+      textures.rock.alb,
+      null,
+      0,
+      0,
+      0.0,
+      5,
+    );
+    drawPropType(
+      meshes.dock,
+      "docks",
+      visChunks,
+      textures.bark.alb,
+      textures.bark.nr,
+      0,
+      0,
+      0.0,
+      1,
+    );
+
+    gl.disable(gl.CULL_FACE);
+    drawPropType(
+      meshes.boat,
+      "boats",
+      visChunks,
+      textures.cottage.alb,
+      textures.bark.nr,
+      0,
+      0,
+      0.0,
+      6,
+    );
+    drawPropType(
+      meshes.coniferFoliage,
+      "conifers",
+      visChunks,
+      textures.pine,
+      null,
+      1,
+      0,
+      0.08,
+    );
+    drawPropType(
+      meshes.decidFoliage,
+      "decids",
+      visChunks,
+      textures.leaf,
+      null,
+      1,
+      0,
+      0.08,
+    );
+    drawPropType(
+      meshes.fern,
+      "ferns",
+      visChunks,
+      textures.fern,
+      null,
+      1,
+      56,
+      0.1,
+    );
+    drawPropType(
+      meshes.grass,
+      "grasses",
+      visChunks,
+      textures.grass,
+      null,
+      1,
+      46,
+      0.12,
+    );
+
+    // 2d. Soaring Birds
+    useCamProg(progs.birds, vp, camPos, t);
+    gl.bindVertexArray(emptyVAO);
+    gl.drawArrays(gl.TRIANGLES, 0, 144);
+
+    // 2e. Transparent Water (with Screen-Space Reflections, skipped if no water visible)
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    if (hasVisibleWater) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbos.hdrFBO);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbos.reflFBO);
+      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      gl.blitFramebuffer(
+        0,
+        0,
+        canvas.width,
+        canvas.height,
+        0,
+        0,
+        canvas.width,
+        canvas.height,
+        gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT,
+        gl.NEAREST,
+      );
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.hdrFBO);
+
+      useCamProg(progs.water, vp, camPos, t);
+      setAtmoUniforms(progs.water, camPos, sd, effFog, lC, cloudCover);
+      gl.uniform1f(uLoc(progs.water, "uRain"), weatherState.rain);
+      bindTex(progs.water, 0, "uWaterN", textures.waterN);
+      bindTex(progs.water, 1, "uReflCol", fbos.reflCol);
+      bindTex(progs.water, 2, "uReflDepth", fbos.reflDepth);
+      for (const ch of visChunks) {
+        if (!ch.wVAO) continue;
+        gl.bindVertexArray(ch.wVAO);
+        gl.drawElements(gl.TRIANGLES, gridIdxCount, gl.UNSIGNED_SHORT, 0);
+      }
+    }
+    if (weatherState.rain > 0.02 || weatherState.snow > 0.02) {
+      useCamProg(progs.weather, vp, camPos, t);
+      gl.uniform1f(uLoc(progs.weather, "uWind"), windStrength);
+      gl.bindVertexArray(emptyVAO);
+      if (weatherState.rain > 0.02) {
+        gl.uniform1f(uLoc(progs.weather, "uIntensity"), weatherState.rain);
+        gl.uniform1i(uLoc(progs.weather, "uMode"), 0);
+        gl.drawArrays(gl.LINES, 0, 1800);
+      }
+      if (weatherState.snow > 0.02) {
+        gl.uniform1f(uLoc(progs.weather, "uIntensity"), weatherState.snow);
+        gl.uniform1i(uLoc(progs.weather, "uMode"), 1);
+        gl.drawArrays(gl.POINTS, 0, 1200);
+      }
+    }
+    if (cC > 0) {
+      useCamProg(progs.particles, vp, camPos, t);
+      gl.uniform1f(uLoc(progs.particles, "uWind"), windStrength);
+      gl.uniform4fv(uLoc(progs.particles, "uSources[0]"), chimneyBuf);
+      gl.uniform1i(uLoc(progs.particles, "uKind"), 0);
+      gl.bindVertexArray(emptyVAO);
+      gl.drawArrays(gl.POINTS, 0, cC * 12);
+    }
+
+    // 2g. Additive Beams, Campfires & Fireflies
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    if (lhC > 0) {
+      useCamProg(progs.lighthouseBeam, vp, camPos, t);
+      gl.uniform4fv(uLoc(progs.lighthouseBeam, "uLighthouses[0]"), lhBuf);
+      gl.uniform1f(
+        uLoc(progs.lighthouseBeam, "uStrength"),
+        clamp(1.35 - sd[1] * 0.85, 0.45, 1.35),
+      );
+      gl.bindVertexArray(emptyVAO);
+      gl.drawArrays(gl.TRIANGLES, 0, lhC * 12);
+    }
+    if (bC > 0) {
+      useCamProg(progs.beacon, vp, camPos, t);
+      gl.uniform4fv(uLoc(progs.beacon, "uBeacons[0]"), beaconBuf);
+      gl.bindVertexArray(emptyVAO);
+      gl.drawArrays(gl.TRIANGLES, 0, bC * 6);
+    }
+    if (fC > 0 || fireflyInt > 0.02) {
+      useCamProg(progs.particles, vp, camPos, t);
+      gl.uniform1f(uLoc(progs.particles, "uWind"), windStrength);
+      gl.bindVertexArray(emptyVAO);
+      if (fC > 0) {
+        gl.uniform4fv(uLoc(progs.particles, "uSources[0]"), fireBuf);
+        gl.uniform1i(uLoc(progs.particles, "uKind"), 1);
+        gl.drawArrays(gl.POINTS, 0, fC * 28);
+      }
+      if (fireflyInt > 0.02) {
+        gl.uniform1f(uLoc(progs.particles, "uStrength"), fireflyInt);
+        gl.uniform1i(uLoc(progs.particles, "uKind"), 2);
+        gl.drawArrays(gl.POINTS, 0, 200);
+      }
+    }
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+
+    // 3. Post-Processing: God Rays, Bloom & Composite
+    gl.disable(gl.DEPTH_TEST);
+    const hw = Math.max(1, canvas.width >> 1),
+      hh = Math.max(1, canvas.height >> 1);
+    const qw = Math.max(1, canvas.width >> 2),
+      qh = Math.max(1, canvas.height >> 2);
+
+    const sClip = [
+      vp[0] * (camPos[0] + sd[0] * 100) +
+        vp[4] * (camPos[1] + sd[1] * 100) +
+        vp[8] * (camPos[2] + sd[2] * 100) +
+        vp[12],
+      vp[1] * (camPos[0] + sd[0] * 100) +
+        vp[5] * (camPos[1] + sd[1] * 100) +
+        vp[9] * (camPos[2] + sd[2] * 100) +
+        vp[13],
+      vp[3] * (camPos[0] + sd[0] * 100) +
+        vp[7] * (camPos[1] + sd[1] * 100) +
+        vp[11] * (camPos[2] + sd[2] * 100) +
+        vp[15],
+    ];
+    const sunVis =
+      sClip[2] > 0.1
+        ? clamp(
+            1 - Math.hypot(sClip[0] / sClip[2], sClip[1] / sClip[2]) * 0.45,
+            0,
+            1,
+          )
+        : 0;
+    const rayStrength = sunVis * (1 - weatherState.storm * 0.7);
+    const runRays = rayStrength > 0.005;
+
+    gl.bindVertexArray(emptyVAO);
+    if (runRays) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.rayFBO);
+      gl.viewport(0, 0, hw, hh);
+      gl.useProgram(progs.godrays);
+      bindTex(progs.godrays, 0, "uOccTex", fbos.hdrOcc);
+      gl.uniform2f(
+        uLoc(progs.godrays, "uSunScreen"),
+        (sClip[0] / (sClip[2] || 1)) * 0.5 + 0.5,
+        (sClip[1] / (sClip[2] || 1)) * 0.5 + 0.5,
+      );
+      gl.uniform1f(uLoc(progs.godrays, "uRayStrength"), rayStrength);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.rayBlurFBO);
+      gl.useProgram(progs.blur);
+      bindTex(progs.blur, 0, "uTex", fbos.rayTex);
+      gl.uniform2f(uLoc(progs.blur, "uDir"), 1.5, 1.5);
+      gl.uniform1i(uLoc(progs.blur, "uThresh"), 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+
+    // Bloom 2-Pass
+    gl.useProgram(progs.blur);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.bFBO1);
+    gl.viewport(0, 0, qw, qh);
+    bindTex(progs.blur, 0, "uTex", fbos.hdrCol);
+    gl.uniform2f(uLoc(progs.blur, "uDir"), 1.5, 0.0);
+    gl.uniform1i(uLoc(progs.blur, "uThresh"), 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.bFBO2);
+    bindTex(progs.blur, 0, "uTex", fbos.bTex1);
+    gl.uniform2f(uLoc(progs.blur, "uDir"), 0.0, 1.5);
+    gl.uniform1i(uLoc(progs.blur, "uThresh"), 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // Final Composite
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.useProgram(progs.composite);
+    bindTex(progs.composite, 0, "uSceneTex", fbos.hdrCol);
+    bindTex(progs.composite, 1, "uBloomTex", fbos.bTex2);
+    bindTex(progs.composite, 2, "uRayTex", fbos.rayBlurTex);
+    bindTex(progs.composite, 3, "uDepthTex", fbos.hdrDepth);
+    gl.uniform1f(uLoc(progs.composite, "uExposure"), currentAtmo.exp);
+    gl.uniform1f(uLoc(progs.composite, "uTime"), t);
+    gl.uniform1f(
+      uLoc(progs.composite, "uUnderwater"),
+      clamp((WATER_LEVEL - player.y) * 2.5, 0, 1),
+    );
+    gl.uniform1f(uLoc(progs.composite, "uDofAmount"), dofAmount);
+    gl.uniform1f(uLoc(progs.composite, "uFocusDist"), focusDist);
+    gl.uniform1f(uLoc(progs.composite, "uRayGain"), runRays ? 1.0 : 0.0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    if (capturePhotoNextFrame) {
+      capturePhotoNextFrame = false;
+      const a = document.createElement("a");
+      a.download = `world_${W.seed}_${Date.now()}.png`;
+      a.href = canvas.toDataURL("image/png");
+      a.click();
+      $("flash").style.opacity = "0.75";
+      setTimeout(() => ($("flash").style.opacity = "0"), 140);
+      playTone(880, 0.05, 0.04, "sine");
+      showToast("Postcard Snapshot Saved");
+    }
+    requestAnimationFrame(render);
+  }
+
+  function invertM4(m) {
+    const inv = new Float32Array(16);
+    inv[0] =
+      m[5] * m[10] * m[15] -
+      m[5] * m[11] * m[14] -
+      m[9] * m[6] * m[15] +
+      m[9] * m[7] * m[14] +
+      m[13] * m[6] * m[11] -
+      m[13] * m[7] * m[10];
+    inv[4] =
+      -m[4] * m[10] * m[15] +
+      m[4] * m[11] * m[14] +
+      m[8] * m[6] * m[15] -
+      m[8] * m[7] * m[14] -
+      m[12] * m[6] * m[11] +
+      m[12] * m[7] * m[10];
+    inv[8] =
+      m[4] * m[9] * m[15] -
+      m[4] * m[11] * m[13] -
+      m[8] * m[5] * m[15] +
+      m[8] * m[7] * m[13] +
+      m[12] * m[5] * m[11] -
+      m[12] * m[7] * m[9];
+    inv[12] =
+      -m[4] * m[9] * m[14] +
+      m[4] * m[10] * m[13] +
+      m[8] * m[5] * m[14] -
+      m[8] * m[6] * m[13] -
+      m[12] * m[5] * m[10] +
+      m[12] * m[6] * m[9];
+    inv[1] =
+      -m[1] * m[10] * m[15] +
+      m[1] * m[11] * m[14] +
+      m[9] * m[2] * m[15] -
+      m[9] * m[3] * m[14] -
+      m[13] * m[2] * m[11] +
+      m[13] * m[3] * m[10];
+    inv[5] =
+      m[0] * m[10] * m[15] -
+      m[0] * m[11] * m[14] -
+      m[8] * m[2] * m[15] +
+      m[8] * m[3] * m[14] +
+      m[12] * m[2] * m[11] -
+      m[12] * m[3] * m[10];
+    inv[9] =
+      -m[0] * m[9] * m[15] +
+      m[0] * m[11] * m[13] +
+      m[8] * m[1] * m[15] -
+      m[8] * m[3] * m[13] -
+      m[12] * m[1] * m[11] +
+      m[12] * m[3] * m[9];
+    inv[13] =
+      m[0] * m[9] * m[14] -
+      m[0] * m[10] * m[13] -
+      m[8] * m[1] * m[14] +
+      m[8] * m[2] * m[13] +
+      m[12] * m[1] * m[10] -
+      m[12] * m[2] * m[9];
+    inv[2] =
+      m[1] * m[6] * m[15] -
+      m[1] * m[7] * m[14] -
+      m[5] * m[2] * m[15] +
+      m[5] * m[3] * m[14] +
+      m[13] * m[2] * m[7] -
+      m[13] * m[3] * m[6];
+    inv[6] =
+      -m[0] * m[6] * m[15] +
+      m[0] * m[7] * m[14] +
+      m[4] * m[2] * m[15] -
+      m[4] * m[3] * m[14] -
+      m[12] * m[2] * m[7] +
+      m[12] * m[3] * m[6];
+    inv[10] =
+      m[0] * m[5] * m[15] -
+      m[0] * m[7] * m[13] -
+      m[4] * m[1] * m[15] +
+      m[4] * m[3] * m[13] +
+      m[12] * m[1] * m[7] -
+      m[12] * m[3] * m[5];
+    inv[14] =
+      -m[0] * m[5] * m[14] +
+      m[0] * m[6] * m[13] +
+      m[4] * m[1] * m[14] -
+      m[4] * m[2] * m[13] -
+      m[12] * m[1] * m[6] +
+      m[12] * m[2] * m[5];
+    inv[3] =
+      -m[1] * m[6] * m[11] +
+      m[1] * m[7] * m[10] +
+      m[5] * m[2] * m[11] -
+      m[5] * m[3] * m[10] -
+      m[9] * m[2] * m[7] +
+      m[9] * m[3] * m[6];
+    inv[7] =
+      m[0] * m[6] * m[11] -
+      m[0] * m[7] * m[10] -
+      m[4] * m[2] * m[11] +
+      m[4] * m[3] * m[10] +
+      m[8] * m[2] * m[7] -
+      m[8] * m[3] * m[6];
+    inv[11] =
+      -m[0] * m[5] * m[11] +
+      m[0] * m[7] * m[9] +
+      m[4] * m[1] * m[11] -
+      m[4] * m[3] * m[9] -
+      m[8] * m[1] * m[7] +
+      m[8] * m[3] * m[5];
+    inv[15] =
+      m[0] * m[5] * m[10] -
+      m[0] * m[6] * m[9] -
+      m[4] * m[1] * m[10] +
+      m[4] * m[2] * m[9] +
+      m[8] * m[1] * m[6] -
+      m[8] * m[2] * m[5];
+    let det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+    det = 1.0 / (det || 1);
+    for (let i = 0; i < 16; i++) inv[i] *= det;
+    return inv;
+  }
+
+  // ─── UI & Input Bindings ────────────────────────────────────────────────
+  function toggleFlight() {
+    player.flying = !player.flying;
+    if (player.flying) player.y += 1.2;
+    $("flight-btn").classList.toggle("active", player.flying);
+    showToast(
+      player.flying
+        ? "Flight Mode Engaged (Space/C to Climb/Dive)"
+        : "Walking Mode",
+    );
+  }
+  function toggleLantern() {
+    lanternOn = !lanternOn;
+    $("lantern-btn").classList.toggle("active", lanternOn);
+    $("t-lantern").classList.toggle("active", lanternOn);
+    showToast(lanternOn ? "Lantern Lit" : "Lantern Extinguished");
+  }
+  function toggleTour() {
+    tourMode = !tourMode;
+    if (tourMode) swoop.active = false;
+    $("tour-btn").classList.toggle("cyan-active", tourMode);
+    showToast(tourMode ? "Auto Tour Engaged" : "Manual Control");
+  }
+  function toggleFreeze() {
+    timeFrozen = !timeFrozen;
+    $("freeze-btn").textContent = timeFrozen
+      ? "Time: Frozen (T)"
+      : "Time: Live (T)";
+    $("freeze-btn").classList.toggle("active", timeFrozen);
+    showToast(timeFrozen ? "World Time Frozen" : "World Time Resumed");
+  }
+  function resetWorldSeed(newSeed) {
+    const parsed = parseInt(newSeed, 10);
+    W.seed = (Number.isFinite(parsed) ? parsed : 4217) & 0x7fffffff;
+    $("seed-input").value = W.seed;
+    swoop.active = false;
+    activeWaystone = null;
+    $("interact-prompt").classList.remove("show");
+    for (const ch of chunks.values()) destroyChunk(ch);
+    chunks.clear();
+    W.clearCaches();
+    discoveredWaystones.clear();
+    $("relic-val").textContent = "0";
+    findDrySpawn();
+    updateChunks(99, Infinity);
+    drawMinimap(true);
+    showToast(`World Seed: ${W.seed}`);
+  }
+
+  function bindUI() {
+    const bindGroup = (sel, onSelect) =>
+      document.querySelectorAll(sel).forEach((btn) => {
+        btn.onclick = () => {
+          document
+            .querySelectorAll(sel)
+            .forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          onSelect(btn);
+        };
+      });
+    const bindSlider = (id, valId, fmt, onInput) => {
+      $(id).oninput = (e) => {
+        const v = parseFloat(e.target.value);
+        $(valId).textContent = fmt(v);
+        onInput(v);
+      };
+    };
+
+    $("hud-head").onclick = () => {
+      const collapsed = $("hud").classList.toggle("collapsed");
+      $("hud-toggle").textContent = collapsed ? "+" : "−";
+    };
+    bindGroup("[data-atmo]", (btn) => {
+      dayCycleOn = false;
+      $("cycle-btn").textContent = "Day Cycle: Off";
+      $("cycle-btn").classList.remove("cyan-active");
+      manualSunElev = null;
+      $("sun-val").textContent = "Auto";
+      targetAtmo = { ...ATMOS[btn.dataset.atmo] };
+      $("sun-slider").value = targetAtmo.sunElev;
+    });
+    $("cycle-btn").onclick = () => {
+      dayCycleOn = !dayCycleOn;
+      if (dayCycleOn) {
+        manualSunElev = null;
+        $("sun-val").textContent = "Cycle";
+      }
+      $("cycle-btn").textContent = dayCycleOn
+        ? "Day Cycle: On"
+        : "Day Cycle: Off";
+      $("cycle-btn").classList.toggle("cyan-active", dayCycleOn);
+    };
+    bindGroup("[data-weather]", (btn) => {
+      weatherMode = btn.dataset.weather;
+    });
+    $("audio-btn").onclick = () => {
+      initAudio();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      audioOn = !audioOn;
+      if (!audioOn && audioCtx) {
+        const now = audioCtx.currentTime;
+        windGain.gain.setTargetAtTime(0, now, 0.1);
+        waterGain.gain.setTargetAtTime(0, now, 0.1);
+        fireGain.gain.setTargetAtTime(0, now, 0.1);
+      }
+      $("audio-btn").textContent = audioOn ? "Audio: On" : "Audio: Off";
+      $("audio-btn").classList.toggle("cyan-active", audioOn);
+    };
+
+    $("flight-btn").onclick = toggleFlight;
+    $("t-fly").onclick = toggleFlight;
+    $("lantern-btn").onclick = toggleLantern;
+    $("t-lantern").onclick = toggleLantern;
+    $("t-attune").onclick = attuneWaystone;
+    $("swoop-btn").onclick = startSwoopToLandmark;
+    $("minimap-wrap").onclick = startSwoopToLandmark;
+    $("tour-btn").onclick = toggleTour;
+    $("journal-btn").onclick = toggleJournal;
+    $("relic-pill").onclick = toggleJournal;
+    $("journal-close").onclick = () =>
+      $("journal-modal").classList.remove("open");
+    $("freeze-btn").onclick = toggleFreeze;
+    $("photo-btn").onclick = () => {
+      capturePhotoNextFrame = true;
+    };
+    $("lock-btn").onclick = () =>
+      canvas.requestPointerLock && canvas.requestPointerLock();
+
+    bindSlider(
+      "sun-slider",
+      "sun-val",
+      (v) => `${Math.round(v * 57.3)}°`,
+      (v) => {
+        dayCycleOn = false;
+        $("cycle-btn").textContent = "Day Cycle: Off";
+        $("cycle-btn").classList.remove("cyan-active");
+        manualSunElev = v;
+      },
+    );
+    bindSlider(
+      "fog-slider",
+      "fog-val",
+      (v) => `${v.toFixed(2)}×`,
+      (v) => {
+        fogMultiplier = v;
+      },
+    );
+    bindSlider(
+      "wind-slider",
+      "wind-val",
+      (v) => `${v.toFixed(2)}×`,
+      (v) => {
+        windStrength = v;
+      },
+    );
+    bindSlider(
+      "dof-slider",
+      "dof-val",
+      (v) => (v < 0.02 ? "Off" : `${Math.round(v * 100)}%`),
+      (v) => {
+        dofAmount = v;
+      },
+    );
+    bindSlider(
+      "focus-slider",
+      "focus-val",
+      (v) => `${Math.round(v)}m`,
+      (v) => {
+        focusDist = v;
+      },
+    );
+    bindGroup("[data-q]", (btn) => {
+      qKey = btn.dataset.q;
+      qCfg = QUALITY[qKey];
+      adaptiveDpr = Math.min(window.devicePixelRatio || 1, qCfg.maxDpr);
+      rebuildShadowFBO(qCfg.shadowSize);
+      resizeCanvas();
+      for (const ch of chunks.values()) destroyChunk(ch);
+      chunks.clear();
+      updateChunks(99, Infinity);
+    });
+    $("seed-go").onclick = () => resetWorldSeed($("seed-input").value);
+    $("seed-rand").onclick = () =>
+      resetWorldSeed(Math.floor(1000 + Math.random() * 90000));
+
+    window.addEventListener("keydown", (e) => {
+      if (document.activeElement && document.activeElement.tagName === "INPUT")
+        return;
+      keys[e.code] = true;
+      if (e.code === "KeyF") toggleFlight();
+      else if (e.code === "KeyL") toggleLantern();
+      else if (e.code === "KeyE") attuneWaystone();
+      else if (e.code === "KeyG") startSwoopToLandmark();
+      else if (e.code === "KeyV") toggleTour();
+      else if (e.code === "KeyJ") toggleJournal();
+      else if (e.code === "KeyT") toggleFreeze();
+      else if (e.code === "KeyP") capturePhotoNextFrame = true;
+      else if (e.code === "KeyH") document.body.classList.toggle("hud-hidden");
+    });
+    window.addEventListener("keyup", (e) => {
+      keys[e.code] = false;
+    });
+    window.addEventListener("blur", () => {
+      for (const k in keys) keys[k] = false;
+      dragging = false;
+    });
+
+    canvas.addEventListener("mousedown", (e) => {
+      dragging = true;
+      lastMX = e.clientX;
+      lastMY = e.clientY;
+    });
+    window.addEventListener("mouseup", () => {
+      dragging = false;
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (document.pointerLockElement === canvas) {
+        player.yaw += e.movementX * 0.0024;
+        player.pitch = clamp(player.pitch - e.movementY * 0.0024, -1.45, 1.45);
+      } else if (dragging) {
+        player.yaw += (e.clientX - lastMX) * 0.0042;
+        player.pitch = clamp(
+          player.pitch - (e.clientY - lastMY) * 0.0042,
+          -1.45,
+          1.45,
+        );
+        lastMX = e.clientX;
+        lastMY = e.clientY;
+      }
+    });
+    canvas.addEventListener(
+      "wheel",
+      (e) => {
+        userFov = clamp(userFov + e.deltaY * 0.03, 32, 90);
+      },
+      { passive: true },
+    );
+
+    if ("ontouchstart" in window || navigator.maxTouchPoints > 0) {
+      document.body.classList.add("is-touch");
+      let stickId = null,
+        lookId = null,
+        lx = 0,
+        ly = 0;
+      const stick = $("touch-stick"),
+        knob = $("touch-knob");
+      stick.addEventListener(
+        "touchstart",
+        (e) => {
+          e.preventDefault();
+          stickId = e.changedTouches[0].identifier;
+        },
+        { passive: false },
+      );
+      stick.addEventListener(
+        "touchmove",
+        (e) => {
+          e.preventDefault();
+          for (const t of e.changedTouches)
+            if (t.identifier === stickId) {
+              const r = stick.getBoundingClientRect();
+              const dx = clamp(
+                (t.clientX - (r.left + r.width * 0.5)) / 42,
+                -1,
+                1,
+              );
+              const dy = clamp(
+                (t.clientY - (r.top + r.height * 0.5)) / 42,
+                -1,
+                1,
+              );
+              touchMove.x = dx;
+              touchMove.y = dy;
+              knob.style.transform = `translate(${dx * 32}px, ${dy * 32}px)`;
+            }
+        },
+        { passive: false },
+      );
+      const endStick = () => {
+        stickId = null;
+        touchMove.x = 0;
+        touchMove.y = 0;
+        knob.style.transform = "";
+      };
+      stick.addEventListener("touchend", endStick);
+      stick.addEventListener("touchcancel", endStick);
+      canvas.addEventListener(
+        "touchstart",
+        (e) => {
+          if (lookId === null && e.changedTouches.length) {
+            lookId = e.changedTouches[0].identifier;
+            lx = e.changedTouches[0].clientX;
+            ly = e.changedTouches[0].clientY;
+          }
+        },
+        { passive: true },
+      );
+      canvas.addEventListener(
+        "touchmove",
+        (e) => {
+          for (const t of e.changedTouches)
+            if (t.identifier === lookId) {
+              player.yaw += (t.clientX - lx) * 0.005;
+              player.pitch = clamp(
+                player.pitch - (t.clientY - ly) * 0.005,
+                -1.45,
+                1.45,
+              );
+              lx = t.clientX;
+              ly = t.clientY;
+            }
+        },
+        { passive: true },
+      );
+      const endLook = (e) => {
+        for (const t of e.changedTouches)
+          if (t.identifier === lookId) lookId = null;
+      };
+      canvas.addEventListener("touchend", endLook);
+      canvas.addEventListener("touchcancel", endLook);
+    }
+
+    window.addEventListener("resize", resizeCanvas);
+  }
+
+  // ─── Bootstrap ──────────────────────────────────────────────────────────
+  W.generateTextures(gl);
+  W.buildMeshes(gl);
+  W.buildShaders(gl);
+  const progs = W.progs;
+  rebuildShadowFBO(qCfg.shadowSize);
+  resizeCanvas();
+  findDrySpawn();
+  updateChunks(99, Infinity);
+  drawMinimap(true);
+  bindUI();
+  $("loader").classList.add("done");
+  requestAnimationFrame(render);
+})();

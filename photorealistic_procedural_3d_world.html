@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Procedural World — WebGL2 Open-World Engine</title>
+  <style>
+    :root {
+      --panel-bg: rgba(12, 16, 22, 0.72);
+      --border: rgba(255, 255, 255, 0.13);
+      --text: #eef2f7;
+      --muted: #98a6b8;
+      --accent: #f2b866;
+      --cyan: #5eead4;
+      --coral: #ff7b72;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #090d12; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--text); }
+    canvas#gl { display: block; width: 100%; height: 100%; cursor: grab; }
+    canvas#gl:active { cursor: grabbing; }
+
+    .hud-layer { transition: opacity 0.3s ease; }
+    body.hud-hidden .hud-layer { opacity: 0 !important; pointer-events: none !important; }
+
+    /* Top Telemetry Pill */
+    #telemetry {
+      position: fixed; top: 14px; right: 16px; display: flex; align-items: center; gap: 12px;
+      padding: 7px 14px; border-radius: 999px; background: var(--panel-bg);
+      border: 1px solid var(--border); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      font-size: 11.5px; color: var(--muted); z-index: 20;
+    }
+    #telemetry b { color: var(--text); font-weight: 600; }
+    #relic-pill { cursor: pointer; color: var(--cyan); transition: opacity 0.2s; }
+    #relic-pill:hover { opacity: 0.8; }
+
+    /* Top Compass */
+    #compass-wrap {
+      position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+      width: 300px; height: 34px; border-radius: 999px; background: var(--panel-bg);
+      border: 1px solid var(--border); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      overflow: hidden; z-index: 20; pointer-events: none;
+    }
+    #compass-wrap::after {
+      content: ""; position: absolute; left: 50%; top: 0; width: 1.5px; height: 8px;
+      background: var(--accent); transform: translateX(-50%);
+    }
+
+    /* Left Collapsible Control Panel */
+    #hud {
+      position: fixed; top: 14px; left: 16px; width: 256px; max-height: calc(100vh - 32px);
+      background: var(--panel-bg); border: 1px solid var(--border); border-radius: 14px;
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 14px 36px rgba(0,0,0,0.42); z-index: 22; overflow: hidden; display: flex; flex-direction: column;
+    }
+    #hud-head {
+      display: flex; align-items: center; justify-content: space-between; padding: 11px 14px;
+      border-bottom: 1px solid var(--border); cursor: pointer;
+    }
+    #hud-head h1 { font-size: 12.5px; font-weight: 600; letter-spacing: 0.04em; color: var(--text); }
+    #hud-toggle { background: none; border: none; color: var(--muted); font-size: 15px; cursor: pointer; line-height: 1; }
+    #hud-body { padding: 12px 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 11px; }
+    #hud.collapsed #hud-body { display: none; }
+
+    .control-group { display: flex; flex-direction: column; gap: 5px; }
+    .control-label { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+    .control-label span:last-child { color: var(--text); font-variant-numeric: tabular-nums; }
+    .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+    .btn-grid.tri { grid-template-columns: 1fr 1fr 1fr; }
+    .btn {
+      padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border);
+      background: rgba(255,255,255,0.05); color: var(--text); font-size: 11px; font-weight: 500;
+      cursor: pointer; transition: background 0.16s, border-color 0.16s, color 0.16s; text-align: center;
+    }
+    .btn:hover { background: rgba(255,255,255,0.11); border-color: rgba(255,255,255,0.25); }
+    .btn.active { background: rgba(242, 184, 102, 0.2); border-color: rgba(242, 184, 102, 0.65); color: #ffe3b3; }
+    .btn.cyan-active { background: rgba(94, 234, 212, 0.18); border-color: rgba(94, 234, 212, 0.6); color: #bffaf0; }
+
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; height: 4px; }
+    .seed-row { display: flex; gap: 6px; }
+    .seed-row input {
+      flex: 1; min-width: 0; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--border);
+      background: rgba(0,0,0,0.35); color: var(--text); font-size: 11.5px; font-family: monospace;
+    }
+
+    /* Minimap */
+    #minimap-wrap {
+      position: fixed; right: 16px; bottom: 16px; width: 124px; height: 124px;
+      border-radius: 14px; overflow: hidden; border: 1px solid var(--border);
+      background: rgba(10, 14, 19, 0.78); box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+      z-index: 20; cursor: pointer;
+    }
+    #minimap-wrap:hover { border-color: rgba(242, 184, 102, 0.55); }
+
+    /* Prompts, Lore & Journal */
+    #interact-prompt {
+      position: fixed; bottom: 86px; left: 50%; transform: translateX(-50%) translateY(6px);
+      padding: 8px 16px; border-radius: 999px; background: rgba(10, 16, 22, 0.84);
+      border: 1px solid rgba(94, 234, 212, 0.5); color: var(--cyan); font-size: 12px; font-weight: 500;
+      backdrop-filter: blur(10px); opacity: 0; pointer-events: none; transition: opacity 0.25s, transform 0.25s; z-index: 30;
+    }
+    #interact-prompt.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    #toast {
+      position: fixed; bottom: 44px; left: 50%; transform: translateX(-50%);
+      padding: 7px 14px; border-radius: 999px; background: rgba(12, 16, 22, 0.86);
+      border: 1px solid var(--border); font-size: 11.5px; color: var(--text);
+      backdrop-filter: blur(10px); opacity: 0; pointer-events: none; transition: opacity 0.25s; z-index: 35;
+    }
+    #toast.show { opacity: 1; }
+
+    #lore-banner {
+      position: fixed; top: 64px; left: 50%; transform: translateX(-50%) translateY(-8px);
+      max-width: 420px; text-align: center; padding: 12px 22px; border-radius: 12px;
+      background: rgba(10, 15, 22, 0.84); border: 1px solid rgba(94, 234, 212, 0.42);
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      opacity: 0; pointer-events: none; transition: opacity 0.45s ease, transform 0.45s ease; z-index: 32;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+    }
+    #lore-banner.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    #lore-title { font-size: 13px; font-weight: 600; color: var(--cyan); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 4px; }
+    #lore-text { font-size: 12px; color: #dbe4ef; font-style: italic; line-height: 1.45; }
+
+    /* Discovery Journal Modal */
+    #journal-modal {
+      position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+      background: rgba(6, 10, 15, 0.62); backdrop-filter: blur(8px); z-index: 50;
+    }
+    #journal-modal.open { display: flex; }
+    #journal-card {
+      width: min(460px, 92vw); max-height: 78vh; display: flex; flex-direction: column;
+      background: rgba(13, 18, 25, 0.94); border: 1px solid var(--border); border-radius: 16px;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.65); overflow: hidden;
+    }
+    #journal-head {
+      display: flex; align-items: center; justify-content: space-between; padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    #journal-head h2 { font-size: 14px; font-weight: 600; color: var(--cyan); letter-spacing: 0.05em; text-transform: uppercase; }
+    #journal-list { padding: 14px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+    .journal-entry {
+      padding: 11px 13px; border-radius: 10px; background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.09); display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    }
+    .journal-entry h3 { font-size: 12.5px; color: var(--text); margin-bottom: 3px; }
+    .journal-entry p { font-size: 11.5px; color: var(--muted); font-style: italic; line-height: 1.38; }
+    .journal-empty { text-align: center; color: var(--muted); font-size: 12.5px; padding: 26px 10px; line-height: 1.5; }
+
+    /* Touch Controls */
+    #touch-ui { display: none; position: fixed; inset: 0; pointer-events: none; z-index: 28; }
+    body.is-touch #touch-ui { display: block; }
+    #touch-stick {
+      position: fixed; left: 22px; bottom: 48px; width: 106px; height: 106px; border-radius: 50%;
+      background: rgba(12, 18, 26, 0.45); border: 1.5px solid rgba(255,255,255,0.22);
+      pointer-events: auto; touch-action: none;
+    }
+    #touch-knob {
+      position: absolute; left: 50%; top: 50%; width: 42px; height: 42px; margin: -21px 0 0 -21px;
+      border-radius: 50%; background: rgba(242, 184, 102, 0.72); border: 1px solid rgba(255,255,255,0.5);
+    }
+    #touch-actions {
+      position: fixed; right: 18px; bottom: 152px; display: flex; flex-direction: column; gap: 8px;
+      pointer-events: auto;
+    }
+    #touch-actions .btn { padding: 8px 12px; font-size: 12px; backdrop-filter: blur(8px); }
+
+    #keys-hint {
+      position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
+      padding: 5px 12px; border-radius: 999px; background: rgba(10, 14, 20, 0.56);
+      border: 1px solid rgba(255,255,255,0.08); font-size: 10.5px; color: var(--muted);
+      pointer-events: none; white-space: nowrap; z-index: 18;
+    }
+    #keys-hint b { color: var(--text); font-weight: 500; }
+    @media (max-width: 820px) { #keys-hint { display: none; } #compass-wrap { width: 200px; } }
+
+    #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity 0.16s; z-index: 60; }
+    #loader {
+      position: fixed; inset: 0; background: #090d12; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 14px; z-index: 100; transition: opacity 0.45s ease;
+    }
+    #loader.done { opacity: 0; pointer-events: none; }
+    .spinner { width: 32px; height: 32px; border: 2.5px solid rgba(255,255,255,0.14); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loader p { font-size: 12px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
+  </style>
+</head>
+<body>
+  <canvas id="gl"></canvas>
+  <div id="flash"></div>
+
+  <div id="telemetry" class="hud-layer">
+    <span>Biome <b id="biome-val">Woodland</b></span>
+    <span>Alt <b id="alt-val">4m</b></span>
+    <span id="relic-pill" title="Open Discovery Journal (J)">Waystones <b id="relic-val">0</b></span>
+    <span><b id="fps-val">60</b> FPS</span>
+  </div>
+
+  <div id="compass-wrap" class="hud-layer"><canvas id="compass-canvas" width="300" height="34"></canvas></div>
+
+  <aside id="hud" class="hud-layer">
+    <div id="hud-head">
+      <h1>Procedural World</h1>
+      <button id="hud-toggle" type="button" title="Collapse Panel">−</button>
+    </div>
+    <div id="hud-body">
+      <div class="control-group">
+        <div class="control-label"><span>Atmosphere</span></div>
+        <div class="btn-grid">
+          <button class="btn active" data-atmo="golden">Golden Mist</button>
+          <button class="btn" data-atmo="morning">Crisp Morning</button>
+          <button class="btn" data-atmo="noon">High Noon</button>
+          <button class="btn" data-atmo="overcast">NW Overcast</button>
+          <button class="btn" data-atmo="blue">Blue Hour</button>
+          <button id="cycle-btn" class="btn" type="button">Day Cycle: Off</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <div class="control-label"><span>Weather</span></div>
+        <div class="btn-grid">
+          <button class="btn active" data-weather="auto">Auto</button>
+          <button class="btn" data-weather="clear">Clear</button>
+          <button class="btn" data-weather="rain">Rain</button>
+          <button class="btn" data-weather="storm">Storm</button>
+          <button class="btn" data-weather="snow">Snow</button>
+          <button id="audio-btn" class="btn" type="button">Audio: Off</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <div class="control-label"><span>Exploration &amp; Camera</span></div>
+        <div class="btn-grid">
+          <button id="flight-btn" class="btn" type="button">Flight (F)</button>
+          <button id="lantern-btn" class="btn" type="button">Lantern (L)</button>
+          <button id="swoop-btn" class="btn" type="button">Swoop (G)</button>
+          <button id="tour-btn" class="btn" type="button">Auto Tour (V)</button>
+          <button id="journal-btn" class="btn" type="button">Journal (J)</button>
+          <button id="freeze-btn" class="btn" type="button">Time: Live (T)</button>
+          <button id="photo-btn" class="btn" type="button">Snapshot (P)</button>
+          <button id="lock-btn" class="btn" type="button">FPS Look</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <div class="control-label"><span>Sun Angle</span><span id="sun-val">Auto</span></div>
+        <input id="sun-slider" type="range" min="-0.15" max="1.25" step="0.01" value="0.24" />
+      </div>
+
+      <div class="control-group">
+        <div class="control-label"><span>Mist Density</span><span id="fog-val">1.0×</span></div>
+        <input id="fog-slider" type="range" min="0.2" max="2.4" step="0.05" value="1.0" />
+      </div>
+
+      <div class="control-group">
+        <div class="control-label"><span>Wind Strength</span><span id="wind-val">1.0×</span></div>
+        <input id="wind-slider" type="range" min="0.1" max="2.2" step="0.05" value="1.0" />
+      </div>
+
+      <div class="control-group">
+        <div class="control-label"><span>Depth of Field (Bokeh)</span><span id="dof-val">Off</span></div>
+        <input id="dof-slider" type="range" min="0" max="1" step="0.02" value="0" />
+        <div class="control-label"><span>Focus Distance</span><span id="focus-val">18m</span></div>
+        <input id="focus-slider" type="range" min="2" max="110" step="1" value="18" />
+      </div>
+
+      <div class="control-group">
+        <div class="control-label"><span>Quality &amp; Rays</span></div>
+        <div class="btn-grid tri">
+          <button class="btn" data-q="balanced">Balanced</button>
+          <button class="btn active" data-q="high">High</button>
+          <button class="btn" data-q="ultra">Ultra</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <div class="control-label"><span>World Seed</span></div>
+        <div class="seed-row">
+          <input id="seed-input" type="number" value="4217" />
+          <button id="seed-go" class="btn" type="button">Go</button>
+          <button id="seed-rand" class="btn" type="button">Rnd</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <div id="minimap-wrap" class="hud-layer" title="Click to swoop to nearest landmark"><canvas id="minimap" width="124" height="124"></canvas></div>
+  <div id="interact-prompt">Press [E] to Attune Ancient Waystone</div>
+  <div id="lore-banner"><div id="lore-title"></div><div id="lore-text"></div></div>
+  <div id="toast"></div>
+
+  <div id="journal-modal">
+    <div id="journal-card">
+      <div id="journal-head">
+        <h2>Waystone Discovery Journal</h2>
+        <button id="journal-close" class="btn" type="button">Close</button>
+      </div>
+      <div id="journal-list"></div>
+    </div>
+  </div>
+
+  <div id="touch-ui" class="hud-layer">
+    <div id="touch-stick"><div id="touch-knob"></div></div>
+    <div id="touch-actions">
+      <button id="t-fly" class="btn" type="button">Fly</button>
+      <button id="t-lantern" class="btn" type="button">Lantern</button>
+      <button id="t-attune" class="btn" type="button">Attune</button>
+    </div>
+  </div>
+
+  <div id="keys-hint" class="hud-layer"><b>WASD</b> Move · <b>F</b> Fly · <b>V</b> Tour · <b>L</b> Lantern · <b>E</b> Attune · <b>G</b> Swoop · <b>J</b> Journal · <b>T</b> Freeze · <b>P</b> Photo · <b>H</b> HUD</div>
+  <div id="loader"><div class="spinner"></div><p>Synthesizing Procedural World...</p></div>
+
+  <script src="world_detail.js"></script>
+  <script src="shaders.js"></script>
+  <script src="engine.js"></script>
+</body>
+</html>
