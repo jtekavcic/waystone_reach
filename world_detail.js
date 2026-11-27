@@ -734,17 +734,17 @@
       ctx.moveTo(s * 0.5, s * 0.96);
       ctx.lineTo(s * 0.5, s * 0.08);
       ctx.stroke();
-      for (let i = 0; i < 28; i++) {
-        const t = i / 28,
+      for (let i = 0; i < 18; i++) {
+        const t = i / 18,
           y = s * (0.91 - t * 0.8),
-          w = Math.sin(t * Math.PI) * s * 0.43 + 7;
+          w = Math.sin(t * Math.PI) * s * 0.42 + 6;
         const shade = 0.65 + t * 0.42;
         ctx.fillStyle = `rgb(${Math.round((46 + (i % 16)) * shade)},${Math.round((98 + (i % 26)) * shade)},${Math.round((36 + (i % 14)) * shade)})`;
         ctx.beginPath();
-        ctx.ellipse(s * 0.5 - w * 0.5, y, w * 0.54, 6.5, -0.22, 0, Math.PI * 2);
+        ctx.ellipse(s * 0.5 - w * 0.48, y, w * 0.46, 3.8, -0.26, 0, Math.PI * 2);
         ctx.fill();
         ctx.beginPath();
-        ctx.ellipse(s * 0.5 + w * 0.5, y, w * 0.54, 6.5, 0.22, 0, Math.PI * 2);
+        ctx.ellipse(s * 0.5 + w * 0.48, y, w * 0.46, 3.8, 0.26, 0, Math.PI * 2);
         ctx.fill();
       }
     });
@@ -949,6 +949,42 @@
               b = a + 3;
             idx.push(a, a + 1, b, a + 1, b + 1, b);
           }
+      },
+      // Lightweight 1x1 quad card for small ground cover & distant impostors
+      card(cx, cy, cz, w, h, rotY, tilt, aoVal, swVal) {
+        const c = Math.cos(rotY),
+          s = Math.sin(rotY),
+          ct = Math.cos(tilt),
+          st = Math.sin(tilt);
+        const hw = w * 0.5,
+          dy = h * ct,
+          dz = h * st;
+        const nx = -s * 0.25,
+          ny = 0.88,
+          nz = c * 0.25,
+          inv = 1 / Math.hypot(nx, ny, nz);
+        const base = pos.length / 3;
+        const pts = [
+          [-hw, 0, 0, 0, 1, aoVal * 0.78, 0],
+          [hw, 0, 0, 1, 1, aoVal * 0.78, 0],
+          [hw, dy, dz, 1, 0, aoVal, swVal],
+          [-hw, dy, dz, 0, 0, aoVal, swVal],
+        ];
+        for (const [lx, ly, lz, u, v, a, sw] of pts) {
+          addV(
+            cx + lx * c - lz * s,
+            cy + ly,
+            cz + lx * s + lz * c,
+            nx * inv,
+            ny * inv,
+            nz * inv,
+            u,
+            v,
+            a,
+            sw,
+          );
+        }
+        idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       },
       box(cx, cy, cz, sx, sy, sz, ao0, ao1, partId = 0) {
         const hx = sx * 0.5,
@@ -1272,26 +1308,43 @@
     meshes.coniferTrunk = b.build();
 
     b = makeBuilder(gl);
-    for (let tier = 0; tier < 7; tier++) {
-      const y = 2.4 + tier * 1.32,
-        rad = 2.55 - tier * 0.3,
-        n = 6 - Math.floor(tier * 0.4);
+    for (let tier = 0; tier < 10; tier++) {
+      const y = 2.6 + tier * 0.85,
+        rad = 2.65 - tier * 0.22,
+        n = 6 - Math.floor(tier * 0.32);
       for (let i = 0; i < n; i++) {
         const a = (i / n) * Math.PI * 2 + tier * 0.92;
         b.curvedCard(
-          Math.cos(a) * 0.18,
+          Math.cos(a) * 0.16,
           y,
-          Math.sin(a) * 0.18,
-          rad * 1.35,
-          rad * 1.22,
+          Math.sin(a) * 0.16,
+          rad * 1.38,
+          rad * 1.28,
           a,
-          0.8 + tier * 0.03,
-          0.24,
-          0.14,
-          0.55 + tier * 0.07,
-          0.42 + tier * 0.12,
+          1.48 + tier * 0.025,
+          0.42,
+          0.16,
+          0.55 + tier * 0.05,
+          0.38 + tier * 0.09,
         );
       }
+    }
+    // Pointed conifer crown cluster enveloping trunk tip
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.35;
+      b.curvedCard(
+        0.18 + Math.cos(a) * 0.06,
+        10.35,
+        -0.12 + Math.sin(a) * 0.06,
+        0.82,
+        1.55,
+        a,
+        0.24,
+        0.06,
+        0.12,
+        0.92,
+        1.15,
+      );
     }
     meshes.coniferFoliage = b.build();
 
@@ -1345,26 +1398,14 @@
     }
     meshes.campfire = b.build();
 
-    // Splayed Fern Fronds (no bowl cupping) & Curved Grass Tuft
+    // Splayed Fern Fronds & Grass/Wildflower Cards (1x1 quads for low triangle overhead)
     b = makeBuilder(gl);
     for (let i = 0; i < 6; i++)
-      b.curvedCard(
-        0,
-        0,
-        0,
-        0.95,
-        1.05,
-        (i * Math.PI) / 3,
-        0.85,
-        0.42,
-        0.0,
-        0.85,
-        0.65,
-      );
+      b.card(0, 0, 0, 0.92, 1.02, (i * Math.PI) / 3, 0.48, 0.85, 0.65);
     meshes.fern = b.build();
     b = makeBuilder(gl);
     for (let i = 0; i < 3; i++)
-      b.curvedCard(
+      b.card(
         0,
         0,
         0,
@@ -1372,8 +1413,6 @@
         0.78,
         (i * Math.PI) / 3 + 0.25,
         0.14,
-        0.22,
-        0.0,
         0.82,
         0.78,
       );
@@ -1381,37 +1420,13 @@
 
     b = makeBuilder(gl);
     for (let i = 0; i < 2; i++)
-      b.curvedCard(
-        0,
-        0,
-        0,
-        0.95,
-        0.92,
-        (i * Math.PI) / 2 + 0.35,
-        0.42,
-        0.16,
-        0.0,
-        0.9,
-        0.82,
-      );
+      b.card(0, 0, 0, 0.95, 0.92, (i * Math.PI) / 2 + 0.35, 0.16, 0.9, 0.82);
     meshes.wildflower = b.build();
 
     const buildImpostor = (w, h) => {
       const ib = makeBuilder(gl);
       for (let i = 0; i < 2; i++)
-        ib.curvedCard(
-          0,
-          0,
-          0,
-          w,
-          h,
-          i * Math.PI * 0.5 + 0.3,
-          0.0,
-          0.0,
-          0.0,
-          0.95,
-          0.35,
-        );
+        ib.card(0, 0, 0, w, h, i * Math.PI * 0.5 + 0.3, 0.0, 0.95, 0.35);
       return ib.build();
     };
     meshes.coniferImpostor = buildImpostor(5.0, 11.6);

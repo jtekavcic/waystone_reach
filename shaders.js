@@ -286,7 +286,7 @@
         vec3 pineLitter = mix(vec3(0.22, 0.13, 0.07), vec3(0.35, 0.20, 0.10), fineLitter) * mix(0.85, 1.15, macro);
         alb = mix(alb, pineLitter, litterPatch * (1.0 - rockM) * (1.0 - sandM) * (1.0 - vBiome.w * 0.85) * 0.78);
         alb = mix(alb, rockA, rockM);
-        alb = mix(alb, vec3(0.88, 0.92, 0.97), snowM);
+        alb = mix(alb, vec3(0.76, 0.80, 0.86), snowM);
 
         // Micro-Normal Perturbation (Soil + Triplanar Rock Normals)
         float dist = length(uCamPos - vWorldPos);
@@ -441,6 +441,12 @@
         }
         alb *= mix(1.0, 0.66, uWetness * 0.65);
         rough = mix(rough, 0.20, uWetness * 0.58);
+
+        if(vWorldPos.y > 11.0 && N.y > 0.55 && ((uMatType == 0 && uAlphaTest == 0 && vPartId > -0.5) || (uMatType == 1 && vPartId > -1.5 && vPartId < -0.5))){
+          float snowCap = smoothstep(11.0, 14.0, vWorldPos.y) * smoothstep(0.55, 0.78, N.y);
+          alb = mix(alb, vec3(0.90, 0.94, 0.98), snowCap);
+          rough = mix(rough, 0.58, snowCap);
+        }
 
         vec3 V = normalize(uCamPos - vWorldPos);
         float sh = sampleShadow(vWorldPos, N) * evalCloudShadow(vWorldPos, uTime);

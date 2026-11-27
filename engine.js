@@ -2365,7 +2365,7 @@
       textures.grass,
       null,
       1,
-      46,
+      34,
       0.12,
     );
     drawPropType(
@@ -2375,7 +2375,7 @@
       textures.wildflower,
       null,
       1,
-      46,
+      34,
       0.14,
     );
 
