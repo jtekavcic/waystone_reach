@@ -804,10 +804,11 @@
         fragOcc = vec4(0.0);
       }
     `,
+      GLSL_NOISE,
       GLSL_NOISE + GLSL_ATMO_PBR,
     );
 
-    // 8. Chimney Smoke, Campfire Embers, Dusk Fireflies
+    // 8. Chimney Smoke, Campfire Embers, Dusk Fireflies, Autumn Leaves, Alpine Spindrift, Sun Motes
     progs.particles = createProgram(
       gl,
       `
@@ -828,7 +829,7 @@
           float a = fid * 2.4 + uTime * 2.0, r = (1.0 - life) * 0.35 + life * 0.55;
           wp = src.xyz + vec3(cos(a)*r, 0.25 + life * 2.6, sin(a)*r);
           vLife = life;
-        } else {
+        } else if(uKind == 2){
           vec3 off = vec3(
             mod(hash12(vec2(fid,1.1))*56.0 - uCamPos.x, 56.0) - 28.0,
             1.2 + hash12(vec2(fid,2.2))*5.5 + sin(uTime*1.6 + fid)*0.6,
@@ -836,10 +837,41 @@
           );
           wp = vec3(uCamPos.x + off.x, max(uCamPos.y - 4.0, 0.8) + off.y * 0.65, uCamPos.z + off.z);
           vLife = 0.5 + 0.5 * sin(uTime * 3.1 + fid * 1.9);
+        } else if(uKind == 3){
+          // Drifting Autumn Leaves
+          float box = 28.0;
+          vec3 off = vec3(
+            mod(hash12(vec2(fid, 1.7))*box + uTime*(0.7 + uWind*1.6) + sin(uTime*1.4 + fid)*1.1 - uCamPos.x, box) - box*0.5,
+            mod(hash12(vec2(fid, 2.9))*14.0 - uTime*1.15 - uCamPos.y, 14.0) - 3.5,
+            mod(hash12(vec2(fid, 4.3))*box + cos(uTime*1.1 + fid)*0.9 - uCamPos.z, box) - box*0.5
+          );
+          wp = uCamPos + off;
+          vLife = hash12(vec2(fid, 7.7));
+        } else if(uKind == 4){
+          // Alpine Spindrift (low-hugging horizontal wind-driven snow)
+          float box = 26.0;
+          float spd = 4.2 + abs(uWind) * 5.2;
+          vec3 off = vec3(
+            mod(hash12(vec2(fid, 3.1))*box + uTime*spd*sign(uWind + 0.01) - uCamPos.x, box) - box*0.5,
+            hash12(vec2(fid, 5.7))*2.6 - 2.1 + sin(uTime*4.5 + fid)*0.22,
+            mod(hash12(vec2(fid, 8.9))*box + uTime*1.2 - uCamPos.z, box) - box*0.5
+          );
+          wp = uCamPos + off;
+          vLife = 1.0 - smoothstep(7.0, 13.0, length(off.xz));
+        } else {
+          // Woodland Pollen / Sun Motes
+          float box = 18.0;
+          vec3 off = vec3(
+            mod(hash12(vec2(fid, 2.1))*box + sin(uTime*0.35 + fid)*1.2 - uCamPos.x, box) - box*0.5,
+            mod(hash12(vec2(fid, 4.7))*7.0 + uTime*0.18 - uCamPos.y, 7.0) - 2.5,
+            mod(hash12(vec2(fid, 6.3))*box + cos(uTime*0.3 + fid)*1.2 - uCamPos.z, box) - box*0.5
+          );
+          wp = uCamPos + off;
+          vLife = 0.5 + 0.5 * sin(uTime * 1.8 + fid * 2.3);
         }
         gl_Position = uViewProj * vec4(wp, 1.0);
-        float baseSz = (uKind == 0) ? mix(14.0, 58.0, vLife) : (uKind == 1 ? mix(26.0, 6.0, vLife) : 4.0);
-        float maxSz = (uKind == 2) ? 10.0 : 42.0;
+        float baseSz = (uKind == 0) ? mix(14.0, 58.0, vLife) : (uKind == 1 ? mix(26.0, 6.0, vLife) : (uKind == 3 ? 6.5 : (uKind == 4 ? 4.5 : 3.5)));
+        float maxSz = (uKind >= 2) ? 9.0 : 42.0;
         gl_PointSize = clamp(baseSz * 12.0 / max(gl_Position.w, 1.0), 1.5, maxSz);
       }
     `,
@@ -848,7 +880,7 @@
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
       void main(){
         float d = length(gl_PointCoord - 0.5); if(d > 0.5) discard;
-        float soft = exp(-d * d * (uKind == 2 ? 26.0 : 10.0));
+        float soft = exp(-d * d * (uKind >= 2 ? 22.0 : 10.0));
         if(uKind == 0){
           float a = soft * (1.0 - vLife) * smoothstep(0.0, 0.15, vLife) * 0.24;
           fragColor = vec4(vec3(0.72, 0.75, 0.80), a); fragOcc = vec4(0.0);
@@ -856,10 +888,21 @@
           vec3 c = mix(vec3(3.4, 1.65, 0.35), vec3(2.4, 0.45, 0.12), vLife);
           float a = soft * (1.0 - vLife) * 0.85;
           fragColor = vec4(c, a); fragOcc = vec4(c * a * 0.2, 1.0);
-        } else {
+        } else if(uKind == 2){
           vec3 c = vec3(2.4, 2.8, 0.85);
           float a = soft * vLife * uStrength * 0.9;
           fragColor = vec4(c, a); fragOcc = vec4(c * a * 0.2, 1.0);
+        } else if(uKind == 3){
+          vec3 c = mix(vec3(0.88, 0.34, 0.08), vec3(0.96, 0.72, 0.16), fract(vLife * 7.3));
+          float a = smoothstep(0.48, 0.18, d) * uStrength * 0.78;
+          fragColor = vec4(c, a); fragOcc = vec4(0.0);
+        } else if(uKind == 4){
+          float a = soft * vLife * uStrength * 0.48;
+          fragColor = vec4(vec3(0.92, 0.96, 1.0), a); fragOcc = vec4(0.0);
+        } else {
+          vec3 c = vec3(1.35, 1.18, 0.78);
+          float a = soft * vLife * uStrength * 0.28;
+          fragColor = vec4(c, a); fragOcc = vec4(0.0);
         }
       }
     `,
@@ -1062,7 +1105,8 @@
       fsQuadVS,
       `
       uniform sampler2D uSceneTex, uBloomTex, uRayTex, uDepthTex, uSsaoTex;
-      uniform float uExposure, uTime, uUnderwater, uDofAmount, uFocusDist, uRayGain;
+      uniform float uExposure, uTime, uUnderwater, uDofAmount, uFocusDist, uRayGain, uSunFlare;
+      uniform vec2 uSunUV;
       in vec2 vUv; out vec4 fragColor;
       vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
       float linDepth(float d){ return (0.2 * 560.0) / (560.0 - d * (560.0 - 0.2)); }
@@ -1070,11 +1114,22 @@
         vec2 uv = vUv;
         if(uUnderwater > 0.01) uv += vec2(sin(uv.y*24.0+uTime*3.2), cos(uv.x*20.0+uTime*2.8)) * 0.004 * uUnderwater;
         vec3 scene = texture(uSceneTex, uv).rgb;
+        // 5-tap Contrast Adaptive Sharpening (CAS) to keep foliage/bark crisp under adaptive DPR
+        vec2 sz = vec2(textureSize(uSceneTex, 0));
+        vec2 ts = 1.0 / sz;
+        vec3 sN = texture(uSceneTex, uv + vec2(0.0, ts.y)).rgb;
+        vec3 sS = texture(uSceneTex, uv - vec2(0.0, ts.y)).rgb;
+        vec3 sE = texture(uSceneTex, uv + vec2(ts.x, 0.0)).rgb;
+        vec3 sW = texture(uSceneTex, uv - vec2(ts.x, 0.0)).rgb;
+        vec3 mn = min(scene, min(min(sN, sS), min(sE, sW)));
+        vec3 mx = max(scene, max(max(sN, sS), max(sE, sW)));
+        vec3 amp = clamp(min(mn, 2.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0);
+        vec3 wCas = -0.14 * sqrt(amp);
+        scene = max((scene + (sN + sS + sE + sW) * wCas) / (1.0 + 4.0 * wCas), vec3(0.0));
         if(uDofAmount > 0.01){
           float cD = linDepth(texture(uDepthTex, uv).r);
           float coc = clamp(abs(cD - uFocusDist) / max(uFocusDist * 0.55, 2.5), 0.0, 1.0) * uDofAmount;
           if(coc > 0.02){
-            vec2 sz = vec2(textureSize(uSceneTex, 0));
             vec2 rad = vec2(sz.y / sz.x, 1.0) * coc * 0.0095;
             vec3 acc = scene; float wSum = 1.0;
             for(int i = 0; i < 12; i++){
@@ -1090,6 +1145,13 @@
         }
         scene *= texture(uSsaoTex, uv).r;
         vec3 col = scene + texture(uBloomTex, uv).rgb * 0.42 + texture(uRayTex, uv).rgb * uRayGain;
+        if(uSunFlare > 0.01){
+          vec2 dv = (uv - uSunUV) * vec2(sz.x / sz.y, 1.0);
+          float dSun = length(dv);
+          float halo = exp(-dSun * 6.5) * 0.16 + exp(-abs(dSun - 0.18) * 28.0) * 0.045;
+          float occGlow = clamp(dot(texture(uRayTex, clamp(uSunUV, 0.01, 0.99)).rgb, vec3(0.33)), 0.0, 1.2);
+          col += vec3(1.0, 0.82, 0.52) * halo * uSunFlare * (0.35 + 0.65 * occGlow);
+        }
         if(uUnderwater > 0.01) col = mix(col, col * vec3(0.32, 0.72, 0.82) + vec3(0.02, 0.12, 0.16), uUnderwater * 0.65);
         col = aces(col * uExposure);
         // Subtle filmic saturation balance

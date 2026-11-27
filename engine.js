@@ -2551,6 +2551,28 @@
       gl.bindVertexArray(emptyVAO);
       gl.drawArrays(gl.POINTS, 0, cC * 12);
     }
+    const autumnStr =
+      climNow.temp < 0.52 && climNow.moisture < 0.58 && player.y < 11.5
+        ? smoothstep(11.5, 9.0, player.y) * (1 - weatherState.storm * 0.5)
+        : 0;
+    const spindriftStr =
+      smoothstep(10.0, 13.5, player.y) *
+      (0.45 + 0.55 * Math.min(1, Math.abs(windStrength)));
+    if (autumnStr > 0.02 || spindriftStr > 0.02) {
+      useCamProg(progs.particles, vp, camPos, t);
+      gl.uniform1f(uLoc(progs.particles, "uWind"), windStrength);
+      gl.bindVertexArray(emptyVAO);
+      if (autumnStr > 0.02) {
+        gl.uniform1f(uLoc(progs.particles, "uStrength"), autumnStr);
+        gl.uniform1i(uLoc(progs.particles, "uKind"), 3);
+        gl.drawArrays(gl.POINTS, 0, 160);
+      }
+      if (spindriftStr > 0.02) {
+        gl.uniform1f(uLoc(progs.particles, "uStrength"), spindriftStr);
+        gl.uniform1i(uLoc(progs.particles, "uKind"), 4);
+        gl.drawArrays(gl.POINTS, 0, 240);
+      }
+    }
 
     // 2g. Additive Beams, Campfires & Fireflies
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
@@ -2570,7 +2592,13 @@
       gl.bindVertexArray(emptyVAO);
       gl.drawArrays(gl.TRIANGLES, 0, bC * 6);
     }
-    if (fC > 0 || fireflyInt > 0.02) {
+    const moteStr =
+      sd[1] > 0.08 && player.y < 11.5 && climNow.moisture > 0.35
+        ? smoothstep(0.08, 0.35, sd[1]) *
+          (1 - weatherState.storm * 0.8) *
+          smoothstep(11.5, 9.0, player.y)
+        : 0;
+    if (fC > 0 || fireflyInt > 0.02 || moteStr > 0.02) {
       useCamProg(progs.particles, vp, camPos, t);
       gl.uniform1f(uLoc(progs.particles, "uWind"), windStrength);
       gl.bindVertexArray(emptyVAO);
@@ -2583,6 +2611,11 @@
         gl.uniform1f(uLoc(progs.particles, "uStrength"), fireflyInt);
         gl.uniform1i(uLoc(progs.particles, "uKind"), 2);
         gl.drawArrays(gl.POINTS, 0, 200);
+      }
+      if (moteStr > 0.02) {
+        gl.uniform1f(uLoc(progs.particles, "uStrength"), moteStr);
+        gl.uniform1i(uLoc(progs.particles, "uKind"), 5);
+        gl.drawArrays(gl.POINTS, 0, 140);
       }
     }
     gl.disable(gl.BLEND);
@@ -2683,7 +2716,31 @@
     bindTex(progs.composite, 2, "uRayTex", fbos.rayBlurTex);
     bindTex(progs.composite, 3, "uDepthTex", fbos.hdrDepth);
     bindTex(progs.composite, 4, "uSsaoTex", fbos.ssaoBlurTex);
-    gl.uniform1f(uLoc(progs.composite, "uExposure"), currentAtmo.exp);
+    // Auto-exposure (eye adaptation over ~1.5s)
+    const camFwdX = Math.sin(player.yaw) * Math.cos(player.pitch),
+      camFwdY = Math.sin(player.pitch),
+      camFwdZ = -Math.cos(player.yaw) * Math.cos(player.pitch);
+    const sunLook = Math.max(
+      0,
+      sd[0] * camFwdX + sd[1] * camFwdY + sd[2] * camFwdZ,
+    );
+    const brightScene =
+      (smoothstep(9.0, 14.0, player.y) * 0.6 +
+        smoothstep(0.3, 0.9, sunLook) * 0.4) *
+      smoothstep(0.0, 0.25, sd[1]);
+    const forestShade =
+      climNow.moisture > 0.42 && player.y > 1.2 && player.y < 10.0
+        ? (1 - sunLook) * 0.75
+        : 0;
+    const targetExp = clamp(
+      currentAtmo.exp * (1.04 - 0.16 * brightScene + 0.14 * forestShade),
+      0.72,
+      1.48,
+    );
+    W._adaptedExp =
+      (W._adaptedExp ?? targetExp) +
+      (targetExp - (W._adaptedExp ?? targetExp)) * Math.min(1, dt * 0.85);
+    gl.uniform1f(uLoc(progs.composite, "uExposure"), W._adaptedExp);
     gl.uniform1f(uLoc(progs.composite, "uTime"), t);
     gl.uniform1f(
       uLoc(progs.composite, "uUnderwater"),
@@ -2692,6 +2749,13 @@
     gl.uniform1f(uLoc(progs.composite, "uDofAmount"), dofAmount);
     gl.uniform1f(uLoc(progs.composite, "uFocusDist"), focusDist);
     gl.uniform1f(uLoc(progs.composite, "uRayGain"), runRays ? 1.0 : 0.0);
+    const sunUvX = sClip[2] > 0.1 ? (sClip[0] / sClip[2]) * 0.5 + 0.5 : -2.0;
+    const sunUvY = sClip[2] > 0.1 ? (sClip[1] / sClip[2]) * 0.5 + 0.5 : -2.0;
+    gl.uniform2f(uLoc(progs.composite, "uSunUV"), sunUvX, sunUvY);
+    gl.uniform1f(
+      uLoc(progs.composite, "uSunFlare"),
+      sd[1] > 0.02 ? rayStrength : 0.0,
+    );
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     if (capturePhotoNextFrame) {
