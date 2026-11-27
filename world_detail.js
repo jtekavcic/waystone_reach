@@ -17,7 +17,9 @@
   const PROP_TYPES = [
     "conifers",
     "decids",
+    "snags",
     "boulders",
+    "driftwood",
     "ferns",
     "grasses",
     "wildflowers",
@@ -566,10 +568,12 @@
     textures.rock = genPBRTex(gl, 512, 5.2, (u, v) => {
       const strata =
         Math.sin(v * Math.PI * 10 + tileNoise(u, v, 6, 23) * 3.0) * 0.5 + 0.5;
-      const crack = smoothstep(0.03, 0.18, tileWorley(u, v, 7, 27).edge);
+      const du = (tileNoise(u, v, 8, 25) - 0.5) * 0.09;
+      const dv = (tileNoise(u, v, 8, 26) - 0.5) * 0.09;
+      const crack = smoothstep(0.02, 0.16, tileWorley(u + du, v + dv, 7, 27).edge);
       const micro =
         tileNoise(u, v, 16, 29) * 0.5 + tileNoise(u, v, 64, 31) * 0.5;
-      const h = (micro * 0.45 + strata * 0.25 + 0.3) * (0.45 + 0.55 * crack);
+      const h = (micro * 0.45 + strata * 0.25 + 0.3) * (0.72 + 0.28 * crack);
       return [
         0.24 + h * 0.22,
         0.25 + h * 0.21,
@@ -650,16 +654,16 @@
         const ang = side * (0.55 + jitter);
         const ex = s * 0.5 + Math.sin(ang) * len;
         const ey = y - Math.cos(ang) * len * 0.42;
-        const mx = lerp(s * 0.5, ex, 0.52);
-        const my = lerp(y, ey, 0.52);
+        const mx = lerp(s * 0.5, ex, 0.34);
+        const my = lerp(y, ey, 0.34);
         const shade = 0.65 + t * 0.35;
-        ctx.fillStyle = `rgba(${Math.round(18 * shade)},${Math.round(52 * shade)},${Math.round(22 * shade)},0.78)`;
+        ctx.fillStyle = `rgba(${Math.round(18 * shade)},${Math.round(52 * shade)},${Math.round(22 * shade)},0.65)`;
         ctx.beginPath();
         ctx.ellipse(
           mx,
           my,
-          len * 0.42 + 4 * sc,
-          (9 + (1 - t) * 5) * sc,
+          len * 0.26,
+          (4.5 + (1 - t) * 2.5) * sc,
           ang * 0.35,
           0,
           Math.PI * 2,
@@ -1344,15 +1348,15 @@
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + 0.35;
       b.curvedCard(
-        0.18 + Math.cos(a) * 0.06,
-        10.35,
-        -0.12 + Math.sin(a) * 0.06,
-        0.82,
-        1.55,
+        0.18 + Math.cos(a) * 0.03,
+        10.25,
+        -0.12 + Math.sin(a) * 0.03,
+        0.52,
+        1.38,
         a,
-        0.24,
-        0.06,
-        0.12,
+        -0.18,
+        -0.06,
+        0.08,
         0.92,
         1.15,
       );
@@ -1409,10 +1413,22 @@
     }
     meshes.campfire = b.build();
 
-    // Splayed Fern Fronds & Grass/Wildflower Cards (1x1 quads for low triangle overhead)
+    // Splayed Fern Fronds & Grass/Wildflower Cards
     b = makeBuilder(gl);
     for (let i = 0; i < 6; i++)
-      b.card(0, 0, 0, 0.92, 1.02, (i * Math.PI) / 3, 0.48, 0.85, 0.65);
+      b.curvedCard(
+        0,
+        0.04,
+        0,
+        0.62,
+        1.02,
+        (i * Math.PI) / 3,
+        1.05,
+        0.25,
+        0.12,
+        0.85,
+        0.65,
+      );
     meshes.fern = b.build();
     b = makeBuilder(gl);
     for (let i = 0; i < 3; i++)
@@ -1457,6 +1473,20 @@
     b.box(1.35, 5.28, 0.65, 0.92, 0.14, 0.92, 0.52, 0.76, -2); // Chimney cap
     b.box(0, 1.18, 1.83, 1.12, 1.88, 0.1, 0.52, 0.76, -3); // Door frame
     b.box(0, 1.14, 1.86, 0.9, 1.72, 0.1, 0.6, 0.82, -3); // Oak door
+    // Window mullions & sills
+    for (const wx of [-1.35, 1.35]) {
+      for (const wz of [1.865, -1.865]) {
+        b.box(wx, 1.85, wz, 0.06, 0.78, 0.05, 0.5, 0.75, -3);
+        b.box(wx, 1.85, wz, 0.78, 0.06, 0.05, 0.5, 0.75, -3);
+        b.box(wx, 1.44, wz, 0.88, 0.08, 0.12, 0.52, 0.76, -3);
+      }
+    }
+    // Yard props: low stone bench/wall & stacked firewood pile near door
+    b.box(-1.35, 0.16, 2.22, 1.15, 0.34, 0.56, 0.45, 0.68, -2);
+    for (let k = 0; k < 3; k++)
+      b.box(1.05 + k * 0.22, 0.12, 2.15, 0.18, 0.16, 0.64, 0.5, 0.74, -3);
+    for (let k = 0; k < 2; k++)
+      b.box(1.16 + k * 0.22, 0.27, 2.15, 0.18, 0.15, 0.62, 0.54, 0.78, -3);
     meshes.cottageBody = b.build();
 
     b = makeBuilder(gl);
@@ -1533,6 +1563,12 @@
       0.0,
     ); // Billowed sail
     meshes.boat = b.build();
+
+    // Weathered Shoreline Driftwood Log
+    b = makeBuilder(gl);
+    b.taperedBox(0, 0.08, 0, 0.24, 2.5, 0.15, 0.15, 0.2, 0.55, 0.85);
+    b.taperedBox(0.16, 0.1, 0.85, 0.14, 1.1, 0.07, 0.07, 0.13, 0.58, 0.86);
+    meshes.driftwood = b.build();
   }
 
   // ─── Ecological Chunk Population ────────────────────────────────────────────
@@ -1676,7 +1712,14 @@
           : c.temp < 0.52 && c.moisture < 0.58
             ? 0.88
             : 0.45;
-      pushInst(isConifer ? "conifers" : "decids", x, h, z, sc, rot, tint, seed);
+      const isDeadwood =
+        (dens > 0.62 || h > 11.2) &&
+        hash2D(cx + i * 7, cz - i * 3, 889) < (h > 11.2 ? 0.22 : 0.09);
+      if (isDeadwood) {
+        pushInst("snags", x, h, z, sc * 0.92, rot, -0.5, seed);
+      } else {
+        pushInst(isConifer ? "conifers" : "decids", x, h, z, sc, rot, tint, seed);
+      }
       colliders.push({ x, z, r: 0.44 * sc });
 
       // Micro-cluster ferns around tree bases
@@ -1700,8 +1743,8 @@
       }
     }
 
-    // Slope & Shoreline Biased Boulders
-    for (let i = 0; i < 12; i++) {
+    // Clustered Rock Outcrops (1 primary boulder + 2-3 smaller satellites)
+    for (let i = 0; i < 10; i++) {
       const x = ox + hash2D(cx * 11 + i, cz, 907) * CHUNK_SIZE,
         z = oz + hash2D(cx, cz * 13 + i, 919) * CHUNK_SIZE;
       const h = getTerrainHeight(x, z),
@@ -1713,7 +1756,7 @@
       const isSteep = n[1] < 0.88;
       if (!isCoastal && !isSteep && hash2D(cx * 3 + i, cz * 7, 923) > 0.35)
         continue;
-      const sc = 0.5 + hash2D(cx + i, cz + i, 929) * 1.25;
+      const sc = 0.68 + hash2D(cx + i, cz + i, 929) * 1.12;
       pushInst(
         "boulders",
         x,
@@ -1725,6 +1768,49 @@
         hash2D(cx, cz - i, 941),
       );
       colliders.push({ x, z, r: 0.88 * sc });
+      const satCount = 2 + (hash2D(cx + i * 3, cz - i, 943) > 0.45 ? 1 : 0);
+      for (let k = 0; k < satCount; k++) {
+        const sa = hash2D(cx * 5 + i, cz + k * 11, 945) * Math.PI * 2;
+        const sr = sc * (0.72 + hash2D(cx + k, cz * 7 + i, 947) * 0.58);
+        const sx = x + Math.cos(sa) * sr,
+          sz = z + Math.sin(sa) * sr;
+        if (!inChunk(sx, sz)) continue;
+        const sh = getTerrainHeight(sx, sz);
+        if (sh < WATER_LEVEL - 0.1) continue;
+        const ssc = sc * (0.28 + hash2D(cx - k, cz + i * 5, 949) * 0.28);
+        pushInst(
+          "boulders",
+          sx,
+          sh - 0.22 * ssc - 0.1,
+          sz,
+          ssc,
+          sa + 1.1,
+          0.5,
+          hash2D(cx + k, cz - i, 951),
+        );
+      }
+    }
+
+    // Shoreline High-Tide Driftwood Logs (WATER_LEVEL + 0.35m to 0.65m)
+    for (let i = 0; i < 10; i++) {
+      const x = ox + hash2D(cx * 17 + i, cz + 3, 955) * CHUNK_SIZE,
+        z = oz + hash2D(cx + 5, cz * 19 + i, 957) * CHUNK_SIZE;
+      const h = getTerrainHeight(x, z),
+        n = getTerrainNormal(x, z);
+      if (h < WATER_LEVEL + 0.35 || h > WATER_LEVEL + 0.65 || n[1] < 0.88)
+        continue;
+      const v = getNearestVillage(x, z);
+      if (v && v.dist < v.radius) continue;
+      pushInst(
+        "driftwood",
+        x,
+        h - 0.04,
+        z,
+        0.75 + hash2D(cx + i, cz, 959) * 0.6,
+        hash2D(cx, cz + i, 961) * Math.PI * 2,
+        -0.5,
+        hash2D(cx - i, cz + i, 963),
+      );
     }
 
     // Ground Cover (Dense Grass, Ferns & Open-Meadow Wildflowers)

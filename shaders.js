@@ -43,6 +43,10 @@
       vec3 groundCol = mix(uSkyHorizon * 0.22, vec3(0.11, 0.10, 0.08), 0.55);
       vec3 skyAmb = mix(uSkyHorizon * 0.36, uSkyZenith * 0.72, clamp(N.y, 0.0, 1.0));
       vec3 hemi = mix(groundCol, skyAmb, smoothstep(-0.6, 0.35, N.y));
+      float goldenMask = smoothstep(0.0, 0.08, uSunDir.y) * (1.0 - smoothstep(0.14, 0.34, uSunDir.y)) * (1.0 - smoothstep(0.4, 0.85, uCloudCover));
+      hemi *= mix(vec3(1.0), vec3(0.84, 0.88, 1.24), goldenMask * 0.65);
+      float overcastMask = smoothstep(0.45, 0.88, uCloudCover);
+      hemi = mix(hemi, vec3(dot(hemi, vec3(0.2126, 0.7152, 0.0722))), overcastMask * 0.55);
       vec3 diff = alb * hemi * ao;
 
       // Approximate sky specular reflection weighted by Fresnel and roughness
@@ -244,7 +248,7 @@
     `,
       `
       uniform sampler2D uSoilAlb, uSoilNR, uRockAlb, uRockNR;
-      uniform float uWetness, uTime;
+      uniform float uWetness, uRain, uTime;
       in vec3 vWorldPos, vNorm; in vec4 vBiome; in float vAO, vForest;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
 
@@ -285,6 +289,9 @@
         alb = mix(alb, soilA * vec3(1.65, 1.48, 1.25), vBiome.w * 0.85);
         alb = mix(alb, vec3(0.68, 0.62, 0.47) * (0.92 + 0.16 * macro), sandM);
         float rockM = smoothstep(0.22, 0.50, slope);
+        float wrackBand = smoothstep(0.24, 0.42, vWorldPos.y) * (1.0 - smoothstep(0.56, 0.76, vWorldPos.y));
+        float wrackNoise = smoothstep(0.36, 0.72, vnoise(vWorldPos.xz * 0.45) * 0.65 + vnoise(vWorldPos.xz * 2.1) * 0.35);
+        alb = mix(alb, vec3(0.14, 0.13, 0.08), wrackBand * wrackNoise * sandM * (1.0 - rockM) * 0.72);
         float litterPatch = clamp(vForest * (0.65 + 0.55 * vnoise(vWorldPos.xz * 0.38)) - 0.16, 0.0, 1.0);
         float fineLitter = vnoise(vWorldPos.xz * 2.4);
         vec3 pineLitter = mix(vec3(0.22, 0.13, 0.07), vec3(0.35, 0.20, 0.10), fineLitter) * mix(0.85, 1.15, macro);
@@ -297,7 +304,7 @@
         float nFade = 1.0 - smoothstep(16.0, 68.0, dist);
         if(nFade > 0.01){
           vec3 tSoil = soilNR.rgb * 2.0 - 1.0;
-          vec3 soilPert = vec3(tSoil.x, 0.0, tSoil.y) * 0.30;
+          vec3 soilPert = vec3(tSoil.x, 0.0, tSoil.y) * 0.30 * (1.0 - sandM * 0.85);
           vec3 rockPert = triplanarNormal(uRockNR, vWorldPos, N, 0.14) * 0.55;
           N = normalize(N + mix(soilPert, rockPert, rockM) * nFade);
         }
@@ -313,6 +320,12 @@
           float pNoise = fbm2D(vWorldPos.xz * 0.18);
           float puddle = smoothstep(0.56, 0.74, pNoise) * smoothstep(0.96, 0.985, geomNy) * smoothstep(0.2, 0.55, uWetness) * (1.0 - snowM);
           N = normalize(mix(N, vec3(0.0, 1.0, 0.0), puddle * 0.92));
+          if(uRain > 0.04 && puddle > 0.05 && dist < 32.0){
+            vec2 rCell = floor(vWorldPos.xz * 1.6), rF = fract(vWorldPos.xz * 1.6) - 0.5;
+            float ph = fract(uTime * 1.7 + hash12(rCell));
+            float ring = sin((length(rF) - ph * 0.48) * 44.0) * exp(-abs(length(rF) - ph * 0.48) * 14.0) * (1.0 - ph);
+            N = normalize(N + vec3(rF.x, 0.0, rF.y) * ring * uRain * puddle * 1.3 * (1.0 - smoothstep(16.0, 32.0, dist)));
+          }
           rough = mix(rough, 0.04, puddle);
           alb *= mix(1.0, 0.62, puddle);
         }
@@ -416,8 +429,12 @@
           fragOcc = vec4(eCol * 0.4, 1.0); return;
         }
 
+        vec3 V = normalize(uCamPos - vWorldPos);
         vec4 tex = texture(uAlbTex, vUV);
-        if(uAlphaTest == 1 && tex.a < 0.32) discard;
+        if(uAlphaTest == 1){
+          float edgeFade = smoothstep(0.05, 0.22, abs(dot(normalize(vNorm), V)));
+          if(tex.a * edgeFade < 0.32) discard;
+        }
         vec3 alb = tex.rgb;
         float rough = 0.82, nStr = 0.82;
 
@@ -429,11 +446,20 @@
           float hShift = (fract(vSeed * 13.7) - 0.5) * 0.18;
           float bShift = 1.0 + (fract(vSeed * 29.3) - 0.5) * 0.20;
           alb *= vec3(1.0 + hShift, 1.0 + hShift * 0.35, 1.0 - hShift) * bShift;
+          if(uAlphaTest == 0 && vTint < 0.0){
+            alb = mix(alb, vec3(dot(alb, vec3(0.33))) * 1.45, 0.74);
+            rough = 0.90;
+          }
         }
         if(uMatType == 1 || uMatType == 6){
           if(vPartId < -2.5){
             float plank = 0.82 + 0.18 * sin(vUV.x * 26.0 + vnoise(vWorldPos.xz * 4.0) * 1.5);
             alb = vec3(0.25, 0.15, 0.08) * plank; rough = 0.74; nStr = 0.5;
+            if(vWorldPos.y < 0.68){
+              float algae = (1.0 - smoothstep(0.15, 0.65, vWorldPos.y)) * (0.65 + 0.35 * vnoise(vWorldPos.xz * 5.5 + vWorldPos.y * 4.0));
+              alb = mix(alb, vec3(0.08, 0.14, 0.06), algae * 0.82);
+              rough = mix(rough, 0.32, algae * 0.65);
+            }
           } else if(vPartId < -1.5){
             float n = vnoise(vWorldPos.xz * 2.8 + vWorldPos.y * 2.8);
             float course = 0.86 + 0.14 * smoothstep(0.0, 0.16, abs(fract(vWorldPos.y * 2.5) - 0.5));
@@ -493,7 +519,6 @@
           rough = mix(rough, 0.58, snowCap);
         }
 
-        vec3 V = normalize(uCamPos - vWorldPos);
         float sh = sampleShadow(vWorldPos, N) * evalCloudShadow(vWorldPos, uTime);
         vec3 direct = evalPBR(N, V, uSunDir, alb, rough, uSunCol * sh);
 
@@ -585,16 +610,18 @@
         return skyRefl;
       }
       void main(){
+        float wDist = length(uCamPos - vWorldPos);
+        float nFade = 1.0 - smoothstep(25.0, 140.0, wDist);
         vec2 uv1 = vWorldPos.xz * 0.09 + vec2(uTime * 0.032, uTime * 0.018);
         vec2 uv2 = vWorldPos.xz * 0.14 - vec2(uTime * 0.022, -uTime * 0.029);
         vec3 n1 = texture(uWaterN, uv1).rgb * 2.0 - 1.0;
         vec3 n2 = texture(uWaterN, uv2).rgb * 2.0 - 1.0;
-        vec3 N = normalize(vec3((n1.x+n2.x)*0.22, 1.0, (n1.y+n2.y)*0.22));
-        if(uRain > 0.04){
+        vec3 N = normalize(vec3((n1.x+n2.x)*0.22*nFade, 1.0, (n1.y+n2.y)*0.22*nFade));
+        if(uRain > 0.04 && nFade > 0.02){
           vec2 rCell = floor(vWorldPos.xz * 1.4), rF = fract(vWorldPos.xz * 1.4) - 0.5;
           float ph = fract(uTime * 1.7 + hash12(rCell));
           float ring = sin((length(rF) - ph * 0.48) * 44.0) * exp(-abs(length(rF) - ph * 0.48) * 14.0) * (1.0 - ph);
-          N = normalize(N + vec3(rF.x, 0.0, rF.y) * ring * uRain * 1.4);
+          N = normalize(N + vec3(rF.x, 0.0, rF.y) * ring * uRain * 1.4 * nFade);
         }
         vec3 V = normalize(uCamPos - vWorldPos);
         float F = 0.04 + 0.96 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
@@ -735,6 +762,49 @@
       }
     `,
       GLSL_NOISE,
+    );
+
+    // 7b. Valley & Coastal Cove Mist Ribbons (Golden Hour & Morning)
+    progs.mist = createProgram(
+      gl,
+      `
+      uniform mat4 uViewProj; uniform vec3 uCamPos; uniform float uTime;
+      out vec2 vQuadUV; out vec3 vWorldPos; out float vSeed;
+      void main(){
+        int id = gl_VertexID / 6, v = gl_VertexID % 6;
+        vec2 camCell = floor(uCamPos.xz / 44.0);
+        int gx = (id % 5) - 2, gz = (id / 5) - 2;
+        vec2 cell = camCell + vec2(float(gx), float(gz));
+        float seed = hash12(cell);
+        vec2 centerXZ = (cell + vec2(0.2 + 0.6 * hash12(cell + 7.1), 0.2 + 0.6 * hash12(cell + 13.3))) * 44.0;
+        centerXZ += vec2(sin(uTime * 0.09 + seed * 6.28), cos(uTime * 0.07 + seed * 6.28)) * 4.5;
+        float y = 1.4 + hash12(cell + 23.7) * 2.6;
+        vec2 q = vec2((v==1 || v==4 || v==5) ? 1.0 : -1.0, (v==2 || v==3 || v==5) ? 1.0 : -1.0);
+        float halfSz = 22.0 + hash12(cell + 31.9) * 10.0;
+        vec3 wp = vec3(centerXZ.x + q.x * halfSz, y, centerXZ.y + q.y * halfSz);
+        vQuadUV = q; vWorldPos = wp; vSeed = seed;
+        gl_Position = uViewProj * vec4(wp, 1.0);
+      }
+    `,
+      `
+      uniform float uTime, uMistStrength;
+      in vec2 vQuadUV; in vec3 vWorldPos; in float vSeed;
+      layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
+      void main(){
+        float radial = 1.0 - smoothstep(0.18, 1.0, length(vQuadUV));
+        if(radial <= 0.002) discard;
+        float wisp = vnoise(vWorldPos.xz * 0.055 + vec2(uTime * 0.025, -uTime * 0.015)) * 0.65
+                   + vnoise(vWorldPos.xz * 0.14 - vec2(uTime * 0.035, uTime * 0.02)) * 0.35;
+        float dist = length(uCamPos - vWorldPos);
+        float distFade = smoothstep(8.0, 22.0, dist) * (1.0 - smoothstep(70.0, 130.0, dist));
+        float a = radial * smoothstep(0.28, 0.78, wisp) * distFade * uMistStrength * 0.24;
+        if(a <= 0.003) discard;
+        vec3 col = mix(uFogCol, uSunCol * 1.05, 0.22);
+        fragColor = vec4(col, a);
+        fragOcc = vec4(0.0);
+      }
+    `,
+      GLSL_NOISE + GLSL_ATMO_PBR,
     );
 
     // 8. Chimney Smoke, Campfire Embers, Dusk Fireflies

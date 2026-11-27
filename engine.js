@@ -587,6 +587,7 @@
         vertAO = applyPropAO(lists.waystones, wx, wz, 2.8, 0.28, vertAO);
         vertAO = applyPropAO(lists.conifers, wx, wz, 2.4, 0.24, vertAO);
         vertAO = applyPropAO(lists.decids, wx, wz, 2.4, 0.24, vertAO);
+        vertAO = applyPropAO(lists.snags, wx, wz, 2.0, 0.2, vertAO);
         vertAO = applyPropAO(lists.boulders, wx, wz, 1.8, 0.24, vertAO);
 
         const i2 = vi * 2,
@@ -2072,6 +2073,14 @@
       0.08,
     );
     drawShadowType(
+      meshes.decidTrunk,
+      "snags",
+      shChunks,
+      textures.bark.alb,
+      0,
+      0.08,
+    );
+    drawShadowType(
       meshes.boulder,
       "boulders",
       shChunks,
@@ -2180,6 +2189,7 @@
     gl.uniformMatrix4fv(uLoc(progs.terrain, "uLightVP"), false, lightVP);
     setAtmoUniforms(progs.terrain, camPos, sd, effFog, lC, cloudCover);
     gl.uniform1f(uLoc(progs.terrain, "uWetness"), weatherState.wetness);
+    gl.uniform1f(uLoc(progs.terrain, "uRain"), weatherState.rain);
     bindTex(progs.terrain, 0, "uSoilAlb", textures.soil.alb);
     bindTex(progs.terrain, 1, "uSoilNR", textures.soil.nr);
     bindTex(progs.terrain, 2, "uRockAlb", textures.rock.alb);
@@ -2228,6 +2238,26 @@
       0,
       0,
       0.08,
+    );
+    drawPropType(
+      meshes.decidTrunk,
+      "snags",
+      visChunks,
+      textures.bark.alb,
+      textures.bark.nr,
+      0,
+      0,
+      0.08,
+    );
+    drawPropType(
+      meshes.driftwood,
+      "driftwood",
+      visChunks,
+      textures.bark.alb,
+      textures.bark.nr,
+      0,
+      0,
+      0.0,
     );
     drawPropType(
       meshes.boulder,
@@ -2486,6 +2516,17 @@
           0,
         );
       }
+    }
+    const mistStrength =
+      smoothstep(0.0, 0.07, sd[1]) *
+      (1 - smoothstep(0.18, 0.38, sd[1])) *
+      (1 - smoothstep(0.55, 0.9, weatherState.rain));
+    if (mistStrength > 0.02) {
+      useCamProg(progs.mist, vp, camPos, t);
+      setAtmoUniforms(progs.mist, camPos, sd, effFog, lC, cloudCover);
+      gl.uniform1f(uLoc(progs.mist, "uMistStrength"), mistStrength);
+      gl.bindVertexArray(emptyVAO);
+      gl.drawArrays(gl.TRIANGLES, 0, 150);
     }
     if (weatherState.rain > 0.02 || weatherState.snow > 0.02) {
       useCamProg(progs.weather, vp, camPos, t);
