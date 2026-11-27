@@ -83,10 +83,9 @@
       float sunAlign = max(dot(dir, uSunDir), 0.0);
       float mie = pow(sunAlign, 6.0) * 0.50 + pow(sunAlign, 24.0) * 0.28;
       vec3 fCol = mix(uFogCol, uSunCol * 1.15, clamp(mie, 0.0, 0.68)) + vec3(0.45, 0.55, 0.72) * uLightning;
-      float aerial = smoothstep(45.0, 260.0, dist);
-      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(col, vec3(luma), aerial * 0.42);
-      return mix(col, fCol, clamp(f, 0.0, 0.985));
+      float aerialFade = smoothstep(80.0, 650.0, dist) * 0.62;
+      col = mix(col, uSkyHorizon * vec3(0.85, 0.92, 1.05), aerialFade);
+      return mix(col, fCol, clamp(f, 0.0, 0.92));
     }
   `;
   const GLSL_SHADOW = `
@@ -338,6 +337,9 @@
         }
 
         float sh = sampleShadow(vWorldPos, N) * evalCloudShadow(vWorldPos, uTime);
+        float sunHit = clamp(max(dot(N, uSunDir), 0.0) * sh, 0.0, 1.0);
+        float grassMask = (1.0 - rockM) * (1.0 - sandM) * (1.0 - snowM) * (1.0 - vBiome.w * 0.85);
+        alb = mix(alb, alb * mix(vec3(0.58, 0.86, 0.72), vec3(1.24, 1.18, 0.56), smoothstep(0.08, 0.65, sunHit)), grassMask);
         vec3 direct = evalPBR(N, V, uSunDir, alb, rough, uSunCol * sh);
 
         // Subtle Snow Glint
@@ -587,7 +589,7 @@
       uniform sampler2D uWaterN, uReflCol, uReflDepth; uniform mat4 uViewProj; uniform float uTime, uRain;
       in vec3 vWorldPos; in float vDepth;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
-      float linZ(float d){ return (0.2 * 560.0) / (560.0 - d * (560.0 - 0.2)); }
+      float linZ(float d){ return (0.2 * 1200.0) / (1200.0 - d * (1200.0 - 0.2)); }
       vec3 traceSSR(vec3 wp, vec3 R, vec3 skyRefl){
         if(R.y < -0.15) return skyRefl;
         float stepLen = 0.85; vec3 p = wp + R * 0.45;
@@ -1081,7 +1083,7 @@
       `
       uniform sampler2D uSsaoTex, uDepthTex;
       in vec2 vUv; out vec4 fragColor;
-      float linDepth(float d){ return (0.2 * 560.0) / (560.0 - d * (560.0 - 0.2)); }
+      float linDepth(float d){ return (0.2 * 1200.0) / (1200.0 - d * (1200.0 - 0.2)); }
       void main(){
         vec2 ts = 1.0 / vec2(textureSize(uSsaoTex, 0));
         float cD = linDepth(texture(uDepthTex, vUv).r);
@@ -1109,7 +1111,7 @@
       uniform vec2 uSunUV;
       in vec2 vUv; out vec4 fragColor;
       vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
-      float linDepth(float d){ return (0.2 * 560.0) / (560.0 - d * (560.0 - 0.2)); }
+      float linDepth(float d){ return (0.2 * 1200.0) / (1200.0 - d * (1200.0 - 0.2)); }
       void main(){
         vec2 uv = vUv;
         if(uUnderwater > 0.01) uv += vec2(sin(uv.y*24.0+uTime*3.2), cos(uv.x*20.0+uTime*2.8)) * 0.004 * uUnderwater;

@@ -560,19 +560,19 @@
         const meadow =
           smoothstep(0.55, 0.72, c.temp) * smoothstep(0.55, 0.32, c.moisture);
         const snow = clamp(
-          smoothstep(11.5, 16.5, h) +
+          smoothstep(24.0, 38.0, h) +
             smoothstep(0.36, 0.24, c.temp) * smoothstep(2.0, 6.0, h),
           0,
           1,
         );
         const forestMask = smoothstep(
-          0.32,
-          0.68,
+          0.56,
+          0.72,
           fbm2D(wx * 0.018, wz * 0.018, 2, 809),
         );
         const canopyZone =
           smoothstep(WATER_LEVEL + 0.85, WATER_LEVEL + 2.5, h) *
-          (1.0 - smoothstep(13.5, 16.5, h)) *
+          (1.0 - smoothstep(20.0, 28.0, h)) *
           smoothstep(0.72, 0.88, nyNorm) *
           (v && v.dist < v.radius + 4.5
             ? smoothstep(v.radius + 1.5, v.radius + 4.5, v.dist)
@@ -736,8 +736,8 @@
       for (const b of distantSkirt.bufs) gl.deleteBuffer(b);
     }
 
-    const step = 16;
-    const outerR = 464;
+    const step = 20;
+    const outerR = 960;
     const ox = pcx * CHUNK_SIZE - outerR;
     const oz = pcz * CHUNK_SIZE - outerR;
     const M = Math.round((outerR * 2) / step);
@@ -788,19 +788,19 @@
         const meadow =
           smoothstep(0.55, 0.72, c.temp) * smoothstep(0.55, 0.32, c.moisture);
         const snow = clamp(
-          smoothstep(11.5, 16.5, hRaw) +
+          smoothstep(24.0, 38.0, hRaw) +
             smoothstep(0.36, 0.24, c.temp) * smoothstep(2.0, 6.0, hRaw),
           0,
           1,
         );
         const forestMask = smoothstep(
-          0.32,
-          0.68,
+          0.56,
+          0.72,
           fbm2D(wx * 0.018, wz * 0.018, 2, 809),
         );
         const canopyZone =
           smoothstep(WATER_LEVEL + 0.85, WATER_LEVEL + 2.5, hRaw) *
-          (1.0 - smoothstep(13.5, 16.5, hRaw)) *
+          (1.0 - smoothstep(20.0, 28.0, hRaw)) *
           smoothstep(0.72, 0.88, nyNorm);
 
         const i2 = vi * 2,
@@ -1965,7 +1965,7 @@
       (player.fov * Math.PI) / 180,
       canvas.width / canvas.height,
       0.2,
-      560,
+      1200,
     );
     const camUp = [
       Math.cos(player.yaw) * Math.sin(player.roll),
@@ -2139,7 +2139,7 @@
 
     const effFog =
       currentAtmo.fogDensity *
-      0.68 *
+      0.34 *
       fogMultiplier *
       (1 + weatherState.rain * 0.42 + weatherState.snow * 0.35) *
       clamp(1 - Math.max(0, player.y - 16) * 0.0085, 0.42, 1);

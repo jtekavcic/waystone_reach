@@ -108,34 +108,37 @@
   function getRawHeight(x, z) {
     // Low-frequency domain warp for natural curving valleys and peninsulas
     const warpX =
-      (fbm2D(x * 0.0042 + 4.1, z * 0.0042 - 2.7, 2, 131) - 0.5) * 42.0;
+      (fbm2D(x * 0.0038 + 4.1, z * 0.0038 - 2.7, 2, 131) - 0.5) * 46.0;
     const warpZ =
-      (fbm2D(x * 0.0042 - 8.3, z * 0.0042 + 6.9, 2, 149) - 0.5) * 42.0;
+      (fbm2D(x * 0.0038 - 8.3, z * 0.0038 + 6.9, 2, 149) - 0.5) * 46.0;
     const wx = x + warpX,
       wz = z + warpZ;
 
     const c = getClimate(wx, wz);
-    const continental = (c.cont - 0.41) * 26.0;
+    const seaDip = (1.0 - smoothstep(0.24, 0.40, c.cont)) * 5.5;
 
-    // Altitude-weighted erosion: smoother valleys, craggier highlands
-    const highlandMask = smoothstep(0.36, 0.72, c.cont);
-    const hills =
-      (fbm2D(wx * 0.011, wz * 0.011, 4, 101) - 0.45) *
-      (10.5 + highlandMask * 6.5);
+    // Layer 1: Sweeping meadows (very low-frequency, gentle sine/fBM base: ~2m to 18m)
+    const meadowWave =
+      Math.sin(wx * 0.0075) * Math.cos(wz * 0.0068) * 0.5 + 0.5;
+    const meadowFbm = fbm2D(wx * 0.0045, wz * 0.0045, 3, 101);
+    const meadows = 2.0 + meadowFbm * 10.5 + meadowWave * 5.5 - seaDip;
 
-    const ridge1 =
-      1.0 - Math.abs(fbm2D(wx * 0.0085, wz * 0.0085, 3, 211) * 2.0 - 1.0);
-    const ridge2 =
-      1.0 - Math.abs(vnoise2D(wx * 0.022, wz * 0.022, 227) * 2.0 - 1.0);
-    const peaks =
-      (Math.pow(ridge1, 2.2) * 0.8 + Math.pow(ridge2, 2.6) * 0.2) *
-      smoothstep(0.45, 0.78, c.cont) *
-      21.5;
+    // Layer 2: Abrupt vertical limestone massifs erupting out of flat meadows
+    const massifMask = fbm2D(wx * 0.0026 + 13.7, wz * 0.0026 - 9.2, 3, 211);
+    const massifZone = smoothstep(0.62, 0.85, massifMask);
+    const ridge =
+      1.0 - Math.abs(fbm2D(wx * 0.0075, wz * 0.0075, 3, 227) * 2.0 - 1.0);
+    const flute =
+      1.0 - Math.abs(vnoise2D(wx * 0.048, wz * 0.048, 251) * 2.0 - 1.0);
+    const spire =
+      Math.pow(ridge, 1.35) * (0.76 + 0.24 * Math.pow(flute, 1.8));
+    const massifAmp = 90.0 + 50.0 * smoothstep(0.68, 0.92, massifMask);
+    const massifs = massifZone * spire * massifAmp;
 
-    const detailAmp = 0.45 + highlandMask * 0.95;
-    const detail = (vnoise2D(x * 0.065, z * 0.065, 307) - 0.5) * detailAmp;
+    const detail =
+      (vnoise2D(x * 0.065, z * 0.065, 307) - 0.5) * (0.35 + massifZone * 1.4);
 
-    let h = continental + hills + peaks + detail;
+    let h = meadows + massifs + detail;
 
     // Coastal shaping: gentle sandy beaches in sheltered areas, steeper headlands where cliffMask is high
     if (h > -2.5 && h < 2.2) {
@@ -575,9 +578,9 @@
         tileNoise(u, v, 16, 29) * 0.5 + tileNoise(u, v, 64, 31) * 0.5;
       const h = (micro * 0.45 + strata * 0.25 + 0.3) * (0.72 + 0.28 * crack);
       return [
-        0.24 + h * 0.22,
-        0.25 + h * 0.21,
-        0.26 + h * 0.21,
+        0.54 + h * 0.24,
+        0.53 + h * 0.23,
+        0.51 + h * 0.22,
         0.86 - h * 0.18,
         h,
       ];
@@ -836,14 +839,14 @@
     textures.coniferImp = genCanvasTex(gl, 128, (ctx, s) => {
       ctx.clearRect(0, 0, s, s);
       ctx.fillStyle = "#3b2618";
-      ctx.fillRect(s * 0.46, s * 0.28, s * 0.08, s * 0.72);
+      ctx.fillRect(s * 0.47, s * 0.26, s * 0.06, s * 0.74);
       for (let tier = 0; tier < 6; tier++) {
-        const y = s * (0.14 + tier * 0.12),
-          w = s * (0.14 + tier * 0.065),
-          h = s * 0.17;
-        ctx.fillStyle = `rgb(${26 + tier * 3},${54 + tier * 5},${28 + tier * 2})`;
+        const y = s * (0.12 + tier * 0.125),
+          w = s * (0.095 + tier * 0.042),
+          h = s * 0.18;
+        ctx.fillStyle = `rgb(${16 + tier * 2},${38 + tier * 4},${20 + tier * 2})`;
         ctx.beginPath();
-        ctx.moveTo(s * 0.5, y - h * 0.75);
+        ctx.moveTo(s * 0.5, y - h * 0.78);
         ctx.lineTo(s * 0.5 + w, y + h * 0.45);
         ctx.lineTo(s * 0.5 - w, y + h * 0.45);
         ctx.closePath();
@@ -1324,21 +1327,21 @@
 
     b = makeBuilder(gl);
     for (let tier = 0; tier < 10; tier++) {
-      const y = 2.6 + tier * 0.85,
-        rad = 2.65 - tier * 0.22,
+      const y = 2.4 + tier * 0.92,
+        rad = 1.65 - tier * 0.135,
         n = 6 - Math.floor(tier * 0.32);
       for (let i = 0; i < n; i++) {
         const a = (i / n) * Math.PI * 2 + tier * 0.92;
         b.curvedCard(
-          Math.cos(a) * 0.16,
+          Math.cos(a) * 0.12,
           y,
-          Math.sin(a) * 0.16,
-          rad * 1.38,
-          rad * 1.28,
+          Math.sin(a) * 0.12,
+          rad * 1.25,
+          rad * 1.32,
           a,
-          1.48 + tier * 0.025,
-          0.42,
-          0.16,
+          1.52 + tier * 0.025,
+          0.38,
+          0.14,
           0.55 + tier * 0.05,
           0.38 + tier * 0.09,
         );
@@ -1349,10 +1352,10 @@
       const a = (i / 4) * Math.PI * 2 + 0.35;
       b.curvedCard(
         0.18 + Math.cos(a) * 0.03,
-        10.25,
+        10.75,
         -0.12 + Math.sin(a) * 0.03,
-        0.52,
-        1.38,
+        0.42,
+        1.52,
         a,
         -0.18,
         -0.06,
@@ -1456,7 +1459,7 @@
         ib.card(0, 0, 0, w, h, i * Math.PI * 0.5 + 0.3, 0.0, 0.95, 0.35);
       return ib.build();
     };
-    meshes.coniferImpostor = buildImpostor(5.0, 11.6);
+    meshes.coniferImpostor = buildImpostor(3.4, 12.6);
     meshes.decidImpostor = buildImpostor(6.4, 9.8);
 
     // Cottage Body (Stone Plinth, Walls, Corner Timbers, Overhanging Roof, Chimney Cap, Door Frame)
@@ -1694,20 +1697,20 @@
 
       const c = getClimate(x, z);
       const forestMask = smoothstep(
-        0.32,
-        0.68,
+        0.56,
+        0.72,
         fbm2D(x * 0.018, z * 0.018, 2, 809),
       );
       const dens =
-        c.moisture * 0.75 + forestMask * 0.65 - (h > 14.0 ? 0.62 : 0);
+        forestMask * (0.65 + c.moisture * 0.55) - (h > 22.0 ? 0.75 : 0);
       if (hash2D(cx * 7 + i, cz * 13 + i, 839) > dens) continue;
 
       const sc = 0.72 + hash2D(cx + i, cz - i, 853) * 0.72;
       const rot = hash2D(cx - i, cz + i, 863) * Math.PI * 2;
       const seed = hash2D(cx + i * 3, cz + i * 5, 877);
-      const isConifer = h > 8.5 || c.temp < 0.45 || seed > 0.46;
+      const isConifer = h > 5.5 || c.temp < 0.52 || seed > 0.35;
       const tint =
-        h > 11.5 || c.temp < 0.34
+        h > 22.0 || c.temp < 0.34
           ? 0.12
           : c.temp < 0.52 && c.moisture < 0.58
             ? 0.88
@@ -1826,8 +1829,8 @@
       if (w && w.dist < 3.5) continue;
       const c = getClimate(x, z);
       const forestMask = smoothstep(
-        0.32,
-        0.68,
+        0.56,
+        0.72,
         fbm2D(x * 0.018, z * 0.018, 2, 809),
       );
       const isMeadowClearing =
@@ -1849,6 +1852,45 @@
         0.48,
         hash2D(cx + i, cz - i, 991),
       );
+    }
+
+    // Lone Alpine Barns / Cottages scattered across open meadows
+    if (hash2D(cx, cz, 733) < 0.14) {
+      const bx = ox + (0.2 + hash2D(cx * 3, cz * 7, 739) * 0.6) * CHUNK_SIZE;
+      const bz = oz + (0.2 + hash2D(cx * 7, cz * 3, 743) * 0.6) * CHUNK_SIZE;
+      const bh = getTerrainHeight(bx, bz);
+      const bn = getTerrainNormal(bx, bz);
+      const bv = getNearestVillage(bx, bz);
+      const bw = getNearestWaystone(bx, bz);
+      const blh = getNearestLighthouse(bx, bz);
+      const bForest = smoothstep(
+        0.56,
+        0.72,
+        fbm2D(bx * 0.018, bz * 0.018, 2, 809),
+      );
+      if (
+        bh >= WATER_LEVEL + 1.5 &&
+        bh <= 19.0 &&
+        bn[1] >= 0.88 &&
+        bForest < 0.18 &&
+        (!bv || bv.dist > bv.radius + 14.0) &&
+        (!bw || bw.dist > 8.0) &&
+        (!blh || blh.dist > 10.0)
+      ) {
+        const bsc = 0.68 + hash2D(cx, cz, 751) * 0.22;
+        const brot = hash2D(cx + 5, cz - 5, 757) * Math.PI * 2;
+        pushInst(
+          "cottages",
+          bx,
+          bh,
+          bz,
+          bsc,
+          brot,
+          0,
+          hash2D(cx, cz, 761),
+        );
+        colliders.push({ x: bx, z: bz, r: 2.8 * bsc });
+      }
     }
   }
 
