@@ -141,8 +141,7 @@
         0.72,
         vnoise2D(x * 0.009, z * 0.009, 353),
       );
-      const hMask =
-        smoothstep(-2.5, -0.3, h) * (1.0 - smoothstep(0.5, 2.2, h));
+      const hMask = smoothstep(-2.5, -0.3, h) * (1.0 - smoothstep(0.5, 2.2, h));
       const beachFactor = (1.0 - cliffMask) * hMask;
       h = lerp(h, h * 0.62, clamp(beachFactor, 0, 0.65));
     }
@@ -582,8 +581,7 @@
     textures.bark = genPBRTex(gl, 512, 5.8, (u, v) => {
       const plate = tileWorley(u, v, 24, 6, 37).edge;
       const furrow =
-        tileNoise(u, v, 64, 12, 41) * 0.6 +
-        tileNoise(u, v, 128, 32, 43) * 0.4;
+        tileNoise(u, v, 64, 12, 41) * 0.6 + tileNoise(u, v, 128, 32, 43) * 0.4;
       const h = furrow * 0.6 + smoothstep(0.04, 0.28, plate) * 0.4;
       return [
         0.15 + h * 0.16,
@@ -634,28 +632,49 @@
     // Depth-shaded canvas foliage cards (darker interior, brighter tips)
     textures.pine = genCanvasTex(gl, 256, (ctx, s) => {
       ctx.clearRect(0, 0, s, s);
-      ctx.strokeStyle = "#332418";
-      ctx.lineWidth = 6;
+      // Central woody stem
+      ctx.strokeStyle = "#2d1f14";
+      ctx.lineWidth = 4.5;
       ctx.beginPath();
       ctx.moveTo(s * 0.5, s * 0.96);
-      ctx.lineTo(s * 0.5, s * 0.1);
+      ctx.lineTo(s * 0.5, s * 0.14);
       ctx.stroke();
-      for (let i = 0; i < 180; i++) {
-        const t = i / 180,
-          y = s * (0.93 - t * 0.84),
-          spread = (1 - t * 0.72) * s * 0.45;
-        const side = i % 2 === 0 ? 1 : -1,
-          ang = side * (0.42 + (i % 7) * 0.12);
-        const shade = 0.65 + t * 0.45;
-        ctx.strokeStyle = `rgb(${Math.round((22 + (i % 16)) * shade)},${Math.round((62 + (i % 30)) * shade)},${Math.round((28 + (i % 14)) * shade)})`;
-        ctx.lineWidth = 3.0;
+
+      // Secondary twigs with feathery needle clusters
+      for (let i = 0; i < 42; i++) {
+        const t = i / 42;
+        const y = s * (0.92 - t * 0.78);
+        const side = i % 2 === 0 ? 1 : -1;
+        const jitter = Math.sin(i * 12.7) * 0.16;
+        const len =
+          (1 - t * 0.68) * s * (0.34 + Math.abs(Math.sin(i * 5.3)) * 0.14);
+        const ang = side * (0.55 + jitter);
+        const ex = s * 0.5 + Math.sin(ang) * len;
+        const ey = y - Math.cos(ang) * len * 0.42;
+
+        ctx.strokeStyle = "#332518";
+        ctx.lineWidth = 2.0;
         ctx.beginPath();
         ctx.moveTo(s * 0.5, y);
-        ctx.lineTo(
-          s * 0.5 + Math.sin(ang) * spread,
-          y - Math.cos(ang) * spread * 0.4,
-        );
+        ctx.lineTo(ex, ey);
         ctx.stroke();
+
+        // Fine needles fanning off each twig
+        for (let n = 0; n < 14; n++) {
+          const nt = n / 14;
+          const nx = lerp(s * 0.5, ex, nt);
+          const ny = lerp(y, ey, nt);
+          const nSide = n % 2 === 0 ? 1 : -1;
+          const nAng = ang + nSide * (0.45 + (n % 3) * 0.18);
+          const nLen = (1 - nt * 0.45) * (10 + (n % 4) * 3.5);
+          const shade = 0.58 + t * 0.32 + nt * 0.22;
+          ctx.strokeStyle = `rgb(${Math.round((20 + (i % 14)) * shade)},${Math.round((60 + (i % 26)) * shade)},${Math.round((26 + (i % 12)) * shade)})`;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(nx, ny);
+          ctx.lineTo(nx + Math.sin(nAng) * nLen, ny - Math.cos(nAng) * nLen);
+          ctx.stroke();
+        }
       }
     });
 
@@ -1019,14 +1038,16 @@
         addTri([-hw, 0, -hd], [-hw, 0, hd], [-hw, h, 0], -1, 0, 0);
         addTri([hw, 0, hd], [hw, 0, -hd], [hw, h, 0], 1, 0, 0);
       },
-      // Faceted granite boulder with ridged deformation and sharp face normals
+      // Smooth-normal granite boulder with ridged deformation
       facetedRock(r) {
-        const seg = 9,
-          rings = 6;
-        const grid = [];
+        const seg = 14,
+          rings = 10;
+        const pts = [],
+          norms = [],
+          uvs = [],
+          aos = [];
         for (let j = 0; j <= rings; j++) {
-          const row = [],
-            v = j / rings,
+          const v = j / rings,
             phi = v * Math.PI;
           for (let i = 0; i <= seg; i++) {
             const u = i / seg,
@@ -1036,50 +1057,75 @@
               nz = Math.sin(phi) * Math.sin(th);
             const ridge1 =
               1.0 -
-              Math.abs(Math.sin(nx * 3.1 + nz * 2.7) * Math.cos(ny * 2.9));
+              Math.abs(Math.sin(nx * 2.8 + nz * 2.4) * Math.cos(ny * 2.6));
             const ridge2 =
-              1.0 - Math.abs(Math.cos(nx * 5.3 - ny * 4.1 + nz * 3.8));
-            const rad = r * (0.72 + ridge1 * 0.24 + ridge2 * 0.12);
-            row.push([
-              nx * rad,
-              ny * rad * 0.68 + r * 0.28,
-              nz * rad,
-              u * 2,
-              v * 2,
-              0.5 + 0.5 * Math.max(0, ny),
-            ]);
+              1.0 - Math.abs(Math.cos(nx * 4.9 - ny * 3.7 + nz * 3.4));
+            const rad = r * (0.74 + ridge1 * 0.22 + ridge2 * 0.1);
+            pts.push([nx * rad, ny * rad * 0.68 + r * 0.28, nz * rad]);
+            norms.push([0, 0, 0]);
+            uvs.push([u * 2, v * 2]);
+            aos.push(0.5 + 0.5 * Math.max(0, ny));
           }
-          grid.push(row);
         }
-        const addFace = (p0, p1, p2) => {
-          const ux = p1[0] - p0[0],
-            uy = p1[1] - p0[1],
-            uz = p1[2] - p0[2];
-          const vx = p2[0] - p0[0],
-            vy = p2[1] - p0[1],
-            vz = p2[2] - p0[2];
-          let nx = uy * vz - uz * vy,
+        const stride = seg + 1;
+        const addTriN = (ia, ib, ic) => {
+          const a = pts[ia],
+            b = pts[ib],
+            c = pts[ic];
+          const ux = b[0] - a[0],
+            uy = b[1] - a[1],
+            uz = b[2] - a[2];
+          const vx = c[0] - a[0],
+            vy = c[1] - a[1],
+            vz = c[2] - a[2];
+          const nx = uy * vz - uz * vy,
             ny = uz * vx - ux * vz,
             nz = ux * vy - uy * vx;
-          const inv = 1 / (Math.hypot(nx, ny, nz) || 1);
-          nx *= inv;
-          ny *= inv;
-          nz *= inv;
-          const base = pos.length / 3;
-          addV(p0[0], p0[1], p0[2], nx, ny, nz, p0[3], p0[4], p0[5], 0);
-          addV(p1[0], p1[1], p1[2], nx, ny, nz, p1[3], p1[4], p1[5], 0);
-          addV(p2[0], p2[1], p2[2], nx, ny, nz, p2[3], p2[4], p2[5], 0);
-          idx.push(base, base + 1, base + 2);
+          for (const k of [ia, ib, ic]) {
+            norms[k][0] += nx;
+            norms[k][1] += ny;
+            norms[k][2] += nz;
+          }
         };
+        const base = pos.length / 3;
         for (let j = 0; j < rings; j++)
           for (let i = 0; i < seg; i++) {
-            const p00 = grid[j][i],
-              p10 = grid[j + 1][i],
-              p01 = grid[j][i + 1],
-              p11 = grid[j + 1][i + 1];
-            if (j > 0) addFace(p00, p01, p10);
-            if (j < rings - 1) addFace(p01, p11, p10);
+            const a = j * stride + i,
+              b = a + stride;
+            if (j > 0) {
+              addTriN(a, a + 1, b);
+              idx.push(base + a, base + a + 1, base + b);
+            }
+            if (j < rings - 1) {
+              addTriN(a + 1, b + 1, b);
+              idx.push(base + a + 1, base + b + 1, base + b);
+            }
           }
+        for (let j = 0; j <= rings; j++) {
+          const s = j * stride,
+            e = s + seg;
+          for (let c = 0; c < 3; c++) {
+            const sum = norms[s][c] + norms[e][c];
+            norms[s][c] = norms[e][c] = sum;
+          }
+        }
+        for (let k = 0; k < pts.length; k++) {
+          const n = norms[k],
+            len = Math.hypot(n[0], n[1], n[2]);
+          const inv = len > 1e-6 ? 1 / len : 1;
+          addV(
+            pts[k][0],
+            pts[k][1],
+            pts[k][2],
+            len > 1e-6 ? n[0] * inv : 0,
+            len > 1e-6 ? n[1] * inv : k < stride ? 1 : -1,
+            len > 1e-6 ? n[2] * inv : 0,
+            uvs[k][0],
+            uvs[k][1],
+            aos[k],
+            0,
+          );
+        }
       },
       build() {
         const vao = gl.createVertexArray();
@@ -1110,59 +1156,59 @@
   }
 
   function buildMeshes(gl) {
-    // Conifer Trunk (with root flare) & Arched Foliage Boughs
+    // Conifer Trunk (slimmer profile, subtle root flare) & Arched Foliage Boughs
     let b = makeBuilder(gl);
-    b.tube(8, 7, 0.42, 0.07, 9.4, 0.2, -0.14, -0.35, 0.35, 1.55);
+    b.tube(8, 7, 0.24, 0.04, 11.5, 0.18, -0.12, -0.35, 0.35, 1.28);
     meshes.coniferTrunk = b.build();
 
     b = makeBuilder(gl);
-    for (let tier = 0; tier < 6; tier++) {
-      const y = 1.9 + tier * 1.38,
-        rad = 2.65 - tier * 0.36,
-        n = 6 - Math.floor(tier * 0.45);
+    for (let tier = 0; tier < 7; tier++) {
+      const y = 2.4 + tier * 1.32,
+        rad = 2.55 - tier * 0.3,
+        n = 6 - Math.floor(tier * 0.4);
       for (let i = 0; i < n; i++) {
         const a = (i / n) * Math.PI * 2 + tier * 0.92;
         b.curvedCard(
-          Math.cos(a) * 0.25,
+          Math.cos(a) * 0.18,
           y,
-          Math.sin(a) * 0.25,
-          rad * 1.38,
-          rad * 1.25,
+          Math.sin(a) * 0.18,
+          rad * 1.35,
+          rad * 1.22,
           a,
-          0.78 + tier * 0.04,
+          0.8 + tier * 0.03,
           0.24,
-          0.18,
-          0.55 + tier * 0.08,
-          0.42 + tier * 0.13,
+          0.14,
+          0.55 + tier * 0.07,
+          0.42 + tier * 0.12,
         );
       }
     }
     meshes.coniferFoliage = b.build();
 
-    // Deciduous Trunk (root flare + 4 primary branches) & Cupped Leaf Clusters
+    // Deciduous Trunk (slimmer trunk + 4 primary branches) & Cupped Leaf Clusters
     b = makeBuilder(gl);
-    b.tube(8, 6, 0.44, 0.16, 5.2, 0.24, 0.16, -0.35, 0.22, 1.6);
-    b.tube(6, 3, 0.16, 0.05, 2.9, 1.4, 0.45, 3.6, 0.42, 1.15);
-    b.tube(6, 3, 0.15, 0.05, 2.7, -1.2, -0.8, 3.9, 0.45, 1.15);
-    b.tube(6, 3, 0.13, 0.04, 2.5, -0.65, 1.25, 4.1, 0.48, 1.1);
-    b.tube(6, 3, 0.13, 0.04, 2.4, 0.75, -1.15, 4.3, 0.48, 1.1);
+    b.tube(8, 6, 0.26, 0.1, 5.6, 0.2, 0.14, -0.35, 0.22, 1.32);
+    b.tube(6, 3, 0.11, 0.04, 2.9, 1.35, 0.45, 3.8, 0.42, 1.12);
+    b.tube(6, 3, 0.1, 0.04, 2.7, -1.15, -0.78, 4.1, 0.45, 1.12);
+    b.tube(6, 3, 0.09, 0.03, 2.5, -0.62, 1.22, 4.3, 0.48, 1.1);
+    b.tube(6, 3, 0.09, 0.03, 2.4, 0.72, -1.12, 4.5, 0.48, 1.1);
     meshes.decidTrunk = b.build();
 
     b = makeBuilder(gl);
     for (let i = 0; i < 16; i++) {
       const a = i * 2.39996,
         r = 0.55 + (i % 4) * 0.65,
-        y = 4.4 + (i % 3) * 1.18;
+        y = 4.6 + (i % 3) * 1.18;
       b.curvedCard(
         Math.cos(a) * r,
         y,
         Math.sin(a) * r,
-        3.2,
-        2.9,
+        3.1,
+        2.8,
         a,
         0.38,
-        0.18,
-        0.26,
+        0.16,
+        0.22,
         0.64 + (i % 3) * 0.12,
         0.65,
       );
@@ -1189,19 +1235,19 @@
     }
     meshes.campfire = b.build();
 
-    // Arched Fern & Curved Grass Tuft
+    // Splayed Fern Fronds (no bowl cupping) & Curved Grass Tuft
     b = makeBuilder(gl);
     for (let i = 0; i < 6; i++)
       b.curvedCard(
         0,
         0,
         0,
+        0.95,
         1.05,
-        0.98,
         (i * Math.PI) / 3,
-        0.62,
-        0.32,
-        0.12,
+        0.85,
+        0.42,
+        0.0,
         0.85,
         0.65,
       );
@@ -1212,12 +1258,12 @@
         0,
         0,
         0,
-        0.9,
-        0.72,
+        0.92,
+        0.78,
         (i * Math.PI) / 3 + 0.25,
-        0.16,
-        0.2,
-        0.08,
+        0.14,
+        0.22,
+        0.0,
         0.82,
         0.78,
       );
@@ -1499,8 +1545,8 @@
       colliders.push({ x, z, r: 0.88 * sc });
     }
 
-    // Ground Cover (Grass & Ferns)
-    for (let i = 0; i < 36; i++) {
+    // Ground Cover (Dense Grass & Ferns)
+    for (let i = 0; i < 80; i++) {
       const x = ox + hash2D(cx * 23 + i, cz, 953) * CHUNK_SIZE,
         z = oz + hash2D(cx, cz * 29 + i, 967) * CHUNK_SIZE;
       const h = getTerrainHeight(x, z),
@@ -1508,9 +1554,9 @@
       if (h < WATER_LEVEL + 0.7 || h > 13.0 || n[1] < 0.82) continue;
       const v = getNearestVillage(x, z);
       if (v && v.dist < v.radius * 0.85) continue;
-      const sc = 0.7 + hash2D(cx + i, cz, 977) * 0.68;
+      const sc = 0.68 + hash2D(cx + i, cz, 977) * 0.75;
       pushInst(
-        i < 10 ? "ferns" : "grasses",
+        i < 12 ? "ferns" : "grasses",
         x,
         h,
         z,

@@ -179,8 +179,8 @@
       zenith: [0.17, 0.31, 0.56],
       horizon: [0.96, 0.63, 0.38],
       fog: [0.76, 0.58, 0.44],
-      fogDensity: 0.0085,
-      exp: 1.05,
+      fogDensity: 0.0048,
+      exp: 1.02,
     },
     morning: {
       sunElev: 0.36,
@@ -189,8 +189,8 @@
       zenith: [0.22, 0.44, 0.78],
       horizon: [0.74, 0.85, 0.96],
       fog: [0.66, 0.76, 0.84],
-      fogDensity: 0.0072,
-      exp: 1.02,
+      fogDensity: 0.0044,
+      exp: 1.0,
     },
     noon: {
       sunElev: 1.05,
@@ -199,8 +199,8 @@
       zenith: [0.16, 0.41, 0.82],
       horizon: [0.66, 0.82, 0.96],
       fog: [0.62, 0.74, 0.86],
-      fogDensity: 0.0046,
-      exp: 0.96,
+      fogDensity: 0.003,
+      exp: 0.92,
     },
     overcast: {
       sunElev: 0.58,
@@ -209,7 +209,7 @@
       zenith: [0.34, 0.39, 0.45],
       horizon: [0.58, 0.62, 0.66],
       fog: [0.5, 0.54, 0.58],
-      fogDensity: 0.0115,
+      fogDensity: 0.0072,
       exp: 1.04,
     },
     blue: {
@@ -219,7 +219,7 @@
       zenith: [0.03, 0.06, 0.14],
       horizon: [0.13, 0.22, 0.38],
       fog: [0.09, 0.15, 0.25],
-      fogDensity: 0.0102,
+      fogDensity: 0.0064,
       exp: 1.18,
     },
   };
