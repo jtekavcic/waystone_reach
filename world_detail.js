@@ -141,7 +141,9 @@
         0.72,
         vnoise2D(x * 0.009, z * 0.009, 353),
       );
-      const beachFactor = (1.0 - cliffMask) * (1.0 - Math.abs(h - 0.15) / 2.65);
+      const hMask =
+        smoothstep(-2.5, -0.3, h) * (1.0 - smoothstep(0.5, 2.2, h));
+      const beachFactor = (1.0 - cliffMask) * hMask;
       h = lerp(h, h * 0.62, clamp(beachFactor, 0, 0.65));
     }
     return h;
@@ -428,9 +430,13 @@
     return tex;
   }
 
-  function tileNoise(u, v, freq, salt) {
-    const x = u * freq,
-      y = v * freq;
+  function tileNoise(u, v, freqX, freqY, salt) {
+    if (salt === undefined) {
+      salt = freqY;
+      freqY = freqX;
+    }
+    const x = u * freqX,
+      y = v * freqY;
     const ix = Math.floor(x),
       iy = Math.floor(y);
     const fx = x - ix,
@@ -438,7 +444,7 @@
     const ux = fx * fx * (3 - 2 * fx),
       uy = fy * fy * (3 - 2 * fy);
     const m = (a, b) => ((a % b) + b) % b;
-    const h = (px, py) => hash2D(m(px, freq), m(py, freq), salt);
+    const h = (px, py) => hash2D(m(px, freqX), m(py, freqY), salt);
     return lerp(
       lerp(h(ix, iy), h(ix + 1, iy), ux),
       lerp(h(ix, iy + 1), h(ix + 1, iy + 1), ux),
@@ -447,9 +453,13 @@
   }
 
   // Tileable 2D Worley/Cellular noise for rock fractures and bark plates
-  function tileWorley(u, v, freq, salt) {
-    const x = u * freq,
-      y = v * freq;
+  function tileWorley(u, v, freqX, freqY, salt) {
+    if (salt === undefined) {
+      salt = freqY;
+      freqY = freqX;
+    }
+    const x = u * freqX,
+      y = v * freqY;
     const ix = Math.floor(x),
       iy = Math.floor(y);
     const m = (a, b) => ((a % b) + b) % b;
@@ -457,8 +467,8 @@
       d2 = 9.0;
     for (let dy = -1; dy <= 1; dy++)
       for (let dx = -1; dx <= 1; dx++) {
-        const cx = m(ix + dx, freq),
-          cy = m(iy + dy, freq);
+        const cx = m(ix + dx, freqX),
+          cy = m(iy + dy, freqY);
         const px = ix + dx + hash2D(cx, cy, salt);
         const py = iy + dy + hash2D(cx, cy, salt + 19);
         const d = Math.hypot(px - x, py - y);
@@ -570,10 +580,10 @@
     });
 
     textures.bark = genPBRTex(gl, 512, 5.8, (u, v) => {
-      const plate = tileWorley(u * 2.5, v * 0.65, 10, 37).edge;
+      const plate = tileWorley(u, v, 24, 6, 37).edge;
       const furrow =
-        tileNoise(u * 4.0, v * 0.8, 16, 41) * 0.6 +
-        tileNoise(u * 8.0, v * 2.0, 32, 43) * 0.4;
+        tileNoise(u, v, 64, 12, 41) * 0.6 +
+        tileNoise(u, v, 128, 32, 43) * 0.4;
       const h = furrow * 0.6 + smoothstep(0.04, 0.28, plate) * 0.4;
       return [
         0.15 + h * 0.16,
@@ -592,7 +602,7 @@
           : 1;
       const n = tileNoise(u, v, 16, 59) * 0.55 + tileNoise(u, v, 48, 61) * 0.45;
       if (!beam) {
-        const grain = tileNoise(u * 12, v * 2, 16, 67);
+        const grain = tileNoise(u, v, 192, 32, 67);
         return [
           0.18 + grain * 0.07,
           0.12 + grain * 0.05,
@@ -887,35 +897,30 @@
           hy = sy * 0.5;
         const faces = [
           [
-            [0, 0.1, 1],
             [-hx0, -hy, hz0],
             [hx0, -hy, hz0],
             [hx1, hy, hz1],
             [-hx1, hy, hz1],
           ],
           [
-            [0, 0.1, -1],
             [hx0, -hy, -hz0],
             [-hx0, -hy, -hz0],
             [-hx1, hy, -hz1],
             [hx1, hy, -hz1],
           ],
           [
-            [1, 0.1, 0],
             [hx0, -hy, hz0],
             [hx0, -hy, -hz0],
             [hx1, hy, -hz1],
             [hx1, hy, hz1],
           ],
           [
-            [-1, 0.1, 0],
             [-hx0, -hy, -hz0],
             [-hx0, -hy, hz0],
             [-hx1, hy, hz1],
             [-hx1, hy, -hz1],
           ],
           [
-            [0, 1, 0],
             [-hx1, hy, hz1],
             [hx1, hy, hz1],
             [hx1, hy, -hz1],
@@ -929,18 +934,29 @@
           [0, 0],
         ];
         for (const f of faces) {
-          const base = pos.length / 3,
-            n = f[0],
-            inv = 1 / Math.hypot(n[0], n[1], n[2]);
+          const base = pos.length / 3;
+          const p0 = f[0],
+            p1 = f[1],
+            p3 = f[3];
+          const ux = p1[0] - p0[0],
+            uy = p1[1] - p0[1],
+            uz = p1[2] - p0[2];
+          const vx = p3[0] - p0[0],
+            vy = p3[1] - p0[1],
+            vz = p3[2] - p0[2];
+          const nx = uy * vz - uz * vy,
+            ny = uz * vx - ux * vz,
+            nz = ux * vy - uy * vx;
+          const inv = 1 / (Math.hypot(nx, ny, nz) || 1);
           for (let i = 0; i < 4; i++) {
-            const p = f[i + 1];
+            const p = f[i];
             addV(
               cx + p[0],
               cy + p[1],
               cz + p[2],
-              n[0] * inv,
-              n[1] * inv,
-              n[2] * inv,
+              nx * inv,
+              ny * inv,
+              nz * inv,
               uvs[i][0],
               uvs[i][1],
               i < 2 ? ao0 : ao1,
@@ -1061,8 +1077,8 @@
               p10 = grid[j + 1][i],
               p01 = grid[j][i + 1],
               p11 = grid[j + 1][i + 1];
-            addFace(p00, p10, p01);
-            addFace(p01, p10, p11);
+            if (j > 0) addFace(p00, p01, p10);
+            if (j < rings - 1) addFace(p01, p11, p10);
           }
       },
       build() {

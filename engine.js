@@ -267,8 +267,7 @@
   let fogMultiplier = 1.0,
     windStrength = 1.0;
   let dofAmount = 0.0,
-    focusDist = 18.0,
-    autoDofActive = false;
+    focusDist = 18.0;
   let lanternOn = false,
     capturePhotoNextFrame = false,
     timeFrozen = false,
@@ -1007,7 +1006,10 @@
         userFov + Math.sin(u * Math.PI) * 14,
         clamp(dt * 5, 0, 1),
       );
-      if (swoop.t >= 1) swoop.active = false;
+      if (swoop.t >= 1) {
+        swoop.active = false;
+        player.vx = player.vy = player.vz = 0;
+      }
       updateAudio(dt, 24);
       return;
     }
@@ -1158,17 +1160,20 @@
     mmImg = mmTmpCtx.createImageData(MM_N, MM_N);
   let lastMmX = 1e9,
     lastMmZ = 1e9,
+    lastMmRange = 0,
     lastMmTime = 0;
 
   function drawMinimap(force = false, now = performance.now()) {
     const range = player.flying ? 185 : 105;
     if (
       force ||
+      range !== lastMmRange ||
       (now - lastMmTime >= 250 &&
         Math.hypot(player.x - lastMmX, player.z - lastMmZ) > 6.0)
     ) {
       lastMmX = player.x;
       lastMmZ = player.z;
+      lastMmRange = range;
       lastMmTime = now;
       const d = mmImg.data;
       const inv = 1 / (MM_N - 1);
@@ -1372,18 +1377,16 @@
       const fps = fpsFrames / fpsAccum;
       smoothFps = lerp(smoothFps, fps, 0.35);
       $("fps-val").textContent = Math.round(smoothFps);
-      if (smoothFps < 43 && adaptiveDpr > 0.75) {
+      const maxAllowedDpr = Math.min(window.devicePixelRatio || 1, qCfg.maxDpr);
+      if (smoothFps < 43 && (adaptiveDpr > 0.75 || fbos.shadowSize > 1024)) {
         adaptiveDpr = Math.max(0.75, adaptiveDpr - 0.12);
         if (fbos.shadowSize > 1024) rebuildShadowFBO(1024);
         resizeCanvas();
       } else if (
         smoothFps > 56 &&
-        adaptiveDpr < Math.min(window.devicePixelRatio || 1, qCfg.maxDpr)
+        (adaptiveDpr < maxAllowedDpr || fbos.shadowSize < qCfg.shadowSize)
       ) {
-        adaptiveDpr = Math.min(
-          Math.min(window.devicePixelRatio || 1, qCfg.maxDpr),
-          adaptiveDpr + 0.08,
-        );
+        adaptiveDpr = Math.min(maxAllowedDpr, adaptiveDpr + 0.08);
         if (fbos.shadowSize < qCfg.shadowSize)
           rebuildShadowFBO(qCfg.shadowSize);
         resizeCanvas();
@@ -1394,7 +1397,11 @@
     uiTimer += dt;
     if (uiTimer > 0.3) {
       uiTimer = 0;
-      $("biome-val").textContent = getBiomeName(player.x, player.z, player.y);
+      $("biome-val").textContent = getBiomeName(
+        player.x,
+        player.z,
+        getTerrainHeight(player.x, player.z),
+      );
       $("alt-val").textContent = `${Math.round(player.y)}m`;
     }
   }
@@ -1477,7 +1484,7 @@
           cR = Math.cos(rot),
           sR = Math.sin(rot);
         const x = ch.lists.cottages[j] + s * (1.35 * cR - 0.65 * sR);
-        const y = ch.lists.cottages[j + 1] + 5.15 * s;
+        const y = ch.lists.cottages[j + 1] + 5.38 * s;
         const z = ch.lists.cottages[j + 2] + s * (1.35 * sR + 0.65 * cR);
         const d2 = (x - camPos[0]) ** 2 + (z - camPos[2]) ** 2;
         if (d2 < 14400) chimneys.push([d2, x, y, z, s]);
@@ -2403,6 +2410,7 @@
     player.flying = !player.flying;
     if (player.flying) player.y += 1.2;
     $("flight-btn").classList.toggle("active", player.flying);
+    $("t-fly").classList.toggle("active", player.flying);
     showToast(
       player.flying
         ? "Flight Mode Engaged (Space/C to Climb/Dive)"
@@ -2418,6 +2426,7 @@
   function toggleTour() {
     tourMode = !tourMode;
     if (tourMode) swoop.active = false;
+    else player.vx = player.vy = player.vz = 0;
     $("tour-btn").classList.toggle("cyan-active", tourMode);
     showToast(tourMode ? "Auto Tour Engaged" : "Manual Control");
   }
@@ -2586,6 +2595,7 @@
     window.addEventListener("keydown", (e) => {
       if (document.activeElement && document.activeElement.tagName === "INPUT")
         return;
+      if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
       keys[e.code] = true;
       if (e.code === "KeyF") toggleFlight();
       else if (e.code === "KeyL") toggleLantern();

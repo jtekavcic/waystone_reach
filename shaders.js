@@ -124,16 +124,6 @@
     }
   `;
 
-  const locCache = new WeakMap();
-  function uLoc(prog, name) {
-    let m = locCache.get(prog);
-    if (!m) {
-      m = new Map();
-      locCache.set(prog, m);
-    }
-    if (!m.has(name)) m.set(name, gl.getUniformLocation(prog, name));
-    return m.get(name);
-  }
   function createProgram(gl, vsSrc, fsSrc, vsInc = "", fsInc = "") {
     const compile = (type, src) => {
       const sh = gl.createShader(type);
