@@ -385,18 +385,9 @@
 
         vec3 amb = evalAmbientIBL(N, V, alb, rough, vAO);
         vec3 pts = evalPointLights(vWorldPos, N, V, alb, rough);
-        vec3 extraEmit = vec3(0.0);
-        if(uPulseWave.w > 0.001 && uAlphaTest == 1 && uFadeDist > 1.0){
-          float pDist = length(vWorldPos.xz - uPulseWave.xy);
-          float ring = exp(-pow((pDist - uPulseWave.z) / 10.0, 2.0)) * uPulseWave.w;
-          extraEmit += vec3(1.65, 1.22, 0.44) * ring * 0.85;
-        }
-        if(conduitGlow > 0.001){
-          extraEmit += vec3(1.35, 0.98, 0.34) * conduitGlow;
-        }
-        vec3 col = applyAtmosphereFog(direct + amb + pts + extraEmit, vWorldPos, 1.0);
+        vec3 col = applyAtmosphereFog(direct + amb + pts, vWorldPos, 1.0);
         fragColor = vec4(col, 1.0);
-        fragOcc = vec4(extraEmit * 0.22, 1.0);
+        fragOcc = vec4(0.0, 0.0, 0.0, 1.0);
       }
     `,
       "",
