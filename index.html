@@ -21,6 +21,20 @@
 
     .hud-layer { transition: opacity 0.3s ease; }
     body.hud-hidden .hud-layer { opacity: 0 !important; pointer-events: none !important; }
+    .subsystem-offline { opacity: 0 !important; pointer-events: none !important; transition: opacity 0.6s ease; }
+
+    #diag-flash {
+      position: fixed; top: 24px; left: 50%; transform: translateX(-50%) translateY(-6px);
+      padding: 8px 16px; border-radius: 8px;
+      background: rgba(8, 13, 20, 0.92);
+      border: 1px solid rgba(94, 234, 212, 0.6);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11.5px; letter-spacing: 0.06em; color: var(--cyan);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+      opacity: 0; pointer-events: none; transition: opacity 0.14s ease, transform 0.14s ease; z-index: 45;
+      white-space: nowrap;
+    }
+    #diag-flash.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
     /* Top Telemetry Pill */
     #telemetry {
@@ -110,15 +124,16 @@
 
     #lore-banner {
       position: fixed; top: 64px; left: 50%; transform: translateX(-50%) translateY(-8px);
-      max-width: 420px; text-align: center; padding: 12px 22px; border-radius: 12px;
-      background: rgba(10, 15, 22, 0.84); border: 1px solid rgba(94, 234, 212, 0.42);
+      max-width: 520px; text-align: center; padding: 14px 24px; border-radius: 12px;
+      background: rgba(10, 15, 22, 0.88); border: 1px solid rgba(94, 234, 212, 0.42);
       backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
       opacity: 0; pointer-events: none; transition: opacity 0.45s ease, transform 0.45s ease; z-index: 32;
       box-shadow: 0 12px 32px rgba(0,0,0,0.45);
     }
     #lore-banner.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-    #lore-title { font-size: 13px; font-weight: 600; color: var(--cyan); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 4px; }
-    #lore-text { font-size: 12px; color: #dbe4ef; font-style: italic; line-height: 1.45; }
+    #lore-title { font-size: 13px; font-weight: 600; color: var(--cyan); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 2px; }
+    #lore-author { font-size: 10.5px; color: var(--accent); letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 6px; }
+    #lore-text { font-size: 12px; color: #dbe4ef; font-style: italic; line-height: 1.5; }
 
     /* Discovery Journal Modal */
     #journal-modal {
@@ -127,7 +142,7 @@
     }
     #journal-modal.open { display: flex; }
     #journal-card {
-      width: min(460px, 92vw); max-height: 78vh; display: flex; flex-direction: column;
+      width: min(540px, 92vw); max-height: 80vh; display: flex; flex-direction: column;
       background: rgba(13, 18, 25, 0.94); border: 1px solid var(--border); border-radius: 16px;
       box-shadow: 0 24px 60px rgba(0,0,0,0.65); overflow: hidden;
     }
@@ -136,13 +151,20 @@
       border-bottom: 1px solid var(--border);
     }
     #journal-head h2 { font-size: 14px; font-weight: 600; color: var(--cyan); letter-spacing: 0.05em; text-transform: uppercase; }
+    #journal-status { font-size: 11px; color: var(--muted); margin-top: 2px; }
     #journal-list { padding: 14px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
     .journal-entry {
-      padding: 11px 13px; border-radius: 10px; background: rgba(255,255,255,0.04);
-      border: 1px solid rgba(255,255,255,0.09); display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 12px 14px; border-radius: 10px; background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.09); display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
     }
     .journal-entry h3 { font-size: 12.5px; color: var(--text); margin-bottom: 3px; }
-    .journal-entry p { font-size: 11.5px; color: var(--muted); font-style: italic; line-height: 1.38; }
+    .journal-meta { font-size: 10.5px; color: var(--accent); letter-spacing: 0.05em; text-transform: uppercase; margin-bottom: 5px; }
+    .journal-diag {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px;
+      color: var(--cyan); background: rgba(94, 234, 212, 0.08); border: 1px solid rgba(94, 234, 212, 0.25);
+      padding: 4px 8px; border-radius: 6px; margin-bottom: 6px; display: inline-block;
+    }
+    .journal-entry p { font-size: 11.8px; color: #cbd5e1; font-style: normal; line-height: 1.55; }
     .journal-empty { text-align: center; color: var(--muted); font-size: 12.5px; padding: 26px 10px; line-height: 1.5; }
 
     /* Touch Controls */
@@ -190,22 +212,23 @@
   <div id="telemetry" class="hud-layer">
     <span>Biome <b id="biome-val">Wind-Step Terraces</b></span>
     <span>Alt <b id="alt-val">4m</b></span>
-    <span id="relic-pill" title="Open Discovery Journal (J)">Waystones <b id="relic-val">0</b></span>
+    <span id="relic-pill" title="Open Discovery Journal (J)">Journal <b id="relic-val">0/6</b></span>
     <span><b id="fps-val">60</b> FPS</span>
   </div>
 
-  <div id="compass-wrap" class="hud-layer"><canvas id="compass-canvas" width="300" height="34"></canvas></div>
+  <div id="compass-wrap" class="hud-layer subsystem-offline"><canvas id="compass-canvas" width="300" height="34"></canvas></div>
 
-  <aside id="hud" class="hud-layer">
+  <aside id="hud" class="hud-layer collapsed">
     <div id="hud-head">
       <h1>Waystone Reach</h1>
-      <button id="hud-toggle" type="button" title="Collapse Panel">−</button>
+      <button id="hud-toggle" type="button" title="Expand Panel">+</button>
     </div>
     <div id="hud-body">
       <div class="control-group">
         <div class="control-label"><span>Atmosphere</span></div>
         <div class="btn-grid">
-          <button class="btn active" data-atmo="golden">Sunlit Sanctuary</button>
+          <button class="btn active" data-atmo="quietMorning">Quiet Morning</button>
+          <button class="btn" data-atmo="golden">Sunlit Sanctuary</button>
           <button class="btn" data-atmo="morning">Crisp Morning</button>
           <button class="btn" data-atmo="noon">High Noon</button>
           <button class="btn" data-atmo="overcast">NW Overcast</button>
@@ -235,6 +258,7 @@
           <button id="region-btn" class="btn" type="button">Region (X)</button>
           <button id="tour-btn" class="btn" type="button">Auto Tour (V)</button>
           <button id="journal-btn" class="btn" type="button">Journal (J)</button>
+          <button id="story-mode-btn" class="btn cyan-active" type="button">Mode: Story</button>
           <button id="freeze-btn" class="btn" type="button">Time: Live (T)</button>
           <button id="photo-btn" class="btn" type="button">Snapshot (P)</button>
           <button id="lock-btn" class="btn" type="button">FPS Look</button>
@@ -283,15 +307,19 @@
     </div>
   </aside>
 
-  <div id="minimap-wrap" class="hud-layer" title="Click to swoop to nearest landmark"><canvas id="minimap" width="124" height="124"></canvas></div>
+  <div id="minimap-wrap" class="hud-layer subsystem-offline" title="Click to swoop to nearest landmark"><canvas id="minimap" width="124" height="124"></canvas></div>
+  <div id="diag-flash"></div>
   <div id="interact-prompt">Press [E] to Attune Ancient Waystone</div>
-  <div id="lore-banner"><div id="lore-title"></div><div id="lore-text"></div></div>
+  <div id="lore-banner"><div id="lore-title"></div><div id="lore-author"></div><div id="lore-text"></div></div>
   <div id="toast"></div>
 
   <div id="journal-modal">
     <div id="journal-card">
       <div id="journal-head">
-        <h2>Waystone Discovery Journal</h2>
+        <div>
+          <h2>Discovery Journal</h2>
+          <div id="journal-status">Act 1: The Wind-Step Terraces — The Quiet Morning</div>
+        </div>
         <button id="journal-close" class="btn" type="button">Close</button>
       </div>
       <div id="journal-list"></div>

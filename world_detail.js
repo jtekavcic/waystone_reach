@@ -12,7 +12,7 @@
   const CHUNK_SIZE = 32;
   const ISLAND = {
     radius: 420,
-    spawn: { x: -64, z: 206 },
+    spawn: { x: -118, z: 206 },
     regions: {
       terraces: { id: "terraces", name: "Wind-Step Terraces", x: -55, z: 185 },
       glade: { id: "glade", name: "Sun-Spring Glade", x: -10, z: -15 },
@@ -44,13 +44,77 @@
     "lighthouses",
     "docks",
     "boats",
+    "arbors",
+    "glasshouses",
+    "chalkWalls",
+    "aqueductArches",
+    "relays",
+    "conduits",
+    "signposts",
   ];
 
   W.seed = 4217;
   const discoveredWaystones = new Map();
+  const attunedRelays = new Set();
+  const discoveredJournal = new Map();
   let poiCache = null;
+  W.worldGraph = null;
   W.clearCaches = () => {
     poiCache = null;
+    W.worldGraph = null;
+  };
+
+  W.ACT1_TEMPLATES = {
+    spawn_0: {
+      act: 1, province: 0, author: 'Observation',
+      title: 'The Arbor Shelter',
+      body: 'The timber door was propped open with a smooth river stone, its brass latch green with three centuries of rain. Outside, pale morning mist drifts over stepped hillsides of tall wildgrass and ivy-draped stone walls. A narrow stone aqueduct curves away from the threshold, heading {bearing} toward a cluster of clay roofs. Nothing here looks broken—only waiting.'
+    },
+    village_0: {
+      act: 1, province: 0, author: 'Observation',
+      title: 'Terrace Hamlet',
+      body: 'Every cottage shutter is latched neatly from the outside. Through a dusty window I can see chairs tucked beneath a table and a copper kettle resting dry on a cold hearth. Looking up at the cedar eaves, I find myself calculating roughly 280 to 310 years of salt-wind desiccation—though I have no idea how I know that just by glancing at the grain. Beyond the courtyard, a weathered wooden signpost leans {bearing}, {elevation} toward the arched ribs of an old glasshouse.'
+    },
+    glasshouse_0: {
+      act: 1, province: 0, author: 'Maren Vance',
+      title: 'The Seed Conservatory',
+      body: 'Final harvest logged. The frost came three weeks earlier this autumn, and the terrace soil won\'t hold another season. Still, I scattered the late-blooming clover and white aster along the upper walls before we locked up. If the sun ever comes back to this valley, I want the hills to remember how to bloom. (Margin note: Check the chalk retaining wall {bearing}, {terrainHint}—Sera left something for Lark.)'
+    },
+    relay_0_1: {
+      act: 1, province: 0, author: 'Sera',
+      title: 'The Chalk Wall',
+      body: 'Lark, if you walk the steps while we\'re away, I hid my blue glass marble under the third flat stone. Mom says we have to sail before the bay freezes, and she says you never get cold in the fog—which is good, because I forgot to leave you a coat. Follow the little stone channel {bearing} {elevation} to the water arch; that\'s where the second singing stone sleeps.'
+    },
+    relay_0_2: {
+      act: 1, province: 0, author: 'Hollis Chen',
+      title: 'The Aqueduct Junction',
+      body: 'REACH LOGISTICS — SHUTDOWN ORDER #14. Terrace irrigation diverted; all cottages winterized and sealed. Primary Waystone decoupled {bearing}, {elevation} in the lower bowl. Note to Maren: stop clearing the terrace trails. Nobody is walking them anymore, and we launch at high tide.'
+    },
+    ws_0: {
+      act: 1, province: 0, author: 'Awakening',
+      title: 'Waystone I: Stride & Song',
+      diagnostic: 'SUBSYSTEM_01: LOCOMOTION_GOVERNOR [RELEASED] // AUDIO_SYNTH [ONLINE]',
+      body: 'As my hand rests on the weathered spire, a warm resonance travels up my arm and settles behind my ribs. Across the terraces, the silent wind-chimes stir all at once—not with a jolt, but with a soft, lingering chord woven into the breeze. My stride feels suddenly effortless and light. Far off {bearing}, {terrainHint}, the mist parts just enough to glimpse a canopy of silver-white trunks—and a faint, untuned note humming from the trees.'
+    }
+  };
+
+  W.resolveSpatialTokens = function (templateStr, fromNode, toNode) {
+    if (!toNode) return templateStr.replace(/\{bearing\}|\{elevation\}|\{terrainHint\}/g, 'ahead');
+    const dx = toNode.x - fromNode.x;
+    const dz = toNode.z - fromNode.z;
+    const dy = toNode.y - fromNode.y;
+
+    const dirs = ['east', 'southeast', 'south', 'southwest', 'west', 'northwest', 'north', 'northeast'];
+    const idx = Math.round(((Math.atan2(dz, dx) / (Math.PI * 2)) + 1) * 8) % 8;
+    const bearing = dirs[idx];
+
+    const elevation = dy > 6 ? 'higher up the terrace' : dy < -6 ? 'down in the valley bowl' : 'along the ridge';
+    const terrainHint = toNode.terrainHint || 'past the stone walls';
+
+    return templateStr
+      .replace(/\{bearing\}/g, bearing)
+      .replace(/\{elevation\}/g, elevation)
+      .replace(/\{terrainHint\}/g, terrainHint);
   };
 
   // ─── Noise & Terrain Geology ────────────────────────────────────────────────
@@ -384,11 +448,12 @@
     const waystones = [
       {
         id: "act1_terraces",
+        nodeId: "ws_0",
         cx: 1,
         cz: 0,
-        x: -45,
-        z: 176,
-        y: getRawHeight(-45, 176),
+        x: -48,
+        z: 112,
+        y: getRawHeight(-48, 112),
         rot: 0.4,
       },
       {
@@ -419,6 +484,177 @@
         rot: 0.0,
       },
     ];
+
+    // Act 1 World Graph & Deterministic Navigation Breadcrumbs
+    const rawNodes = [
+      {
+        id: "spawn_0",
+        order: 1,
+        role: "spawn",
+        x: -118,
+        z: 206,
+        nextId: "village_0",
+        terrainHint: "past the stone walls",
+        padR: 6.0,
+      },
+      {
+        id: "village_0",
+        order: 2,
+        role: "landmark",
+        x: -86,
+        z: 146,
+        nextId: "glasshouse_0",
+        terrainHint: "around the flagstone courtyard",
+        padR: 0,
+      },
+      {
+        id: "glasshouse_0",
+        order: 3,
+        role: "landmark",
+        x: -126,
+        z: 112,
+        nextId: "relay_0_1",
+        terrainHint: "along the lower retaining wall",
+        padR: 7.5,
+      },
+      {
+        id: "relay_0_1",
+        order: 4,
+        role: "relay",
+        x: -84,
+        z: 96,
+        nextId: "relay_0_2",
+        terrainHint: "along the terraced ridge",
+        padR: 5.5,
+      },
+      {
+        id: "relay_0_2",
+        order: 5,
+        role: "relay",
+        x: -18,
+        z: 168,
+        nextId: "ws_0",
+        terrainHint: "on the upper aqueduct ridge",
+        padR: 6.5,
+      },
+      {
+        id: "ws_0",
+        order: 6,
+        role: "waystone",
+        x: -48,
+        z: 112,
+        nextId: "act2_glade",
+        terrainHint: "beyond the northern terrace wall",
+        padR: 0,
+      },
+      {
+        id: "act2_glade",
+        order: 7,
+        role: "waystone",
+        x: 5,
+        z: -18,
+        nextId: null,
+        terrainHint: "beyond the northern terrace wall",
+        padR: 0,
+      },
+    ];
+
+    const nodes = rawNodes.map((n) => ({
+      ...n,
+      y: getRawHeight(n.x, n.z),
+    }));
+    const nodeById = Object.fromEntries(nodes.map((n) => [n.id, n]));
+
+    for (const n of nodes) {
+      const tpl = W.ACT1_TEMPLATES && W.ACT1_TEMPLATES[n.id];
+      if (!tpl) continue;
+      const toNode = n.nextId ? nodeById[n.nextId] : null;
+      n.journal = {
+        id: n.id,
+        order: n.order,
+        act: tpl.act,
+        province: tpl.province,
+        author: tpl.author,
+        title: tpl.title,
+        diagnostic: tpl.diagnostic || null,
+        body: W.resolveSpatialTokens(tpl.body, n, toNode),
+        x: n.x,
+        y: n.y,
+        z: n.z,
+      };
+    }
+
+    const mkCurve = (aId, bId, bend, width, conduit, relayId = null) => {
+      const a = nodeById[aId],
+        b = nodeById[bId];
+      const dx = b.x - a.x,
+        dz = b.z - a.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const nx = -dz / len,
+        nz = dx / len;
+      const mx = (a.x + b.x) * 0.5 + nx * bend;
+      const mz = (a.z + b.z) * 0.5 + nz * bend;
+      const steps = Math.max(4, Math.ceil(len / 9));
+      const pts = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const it = 1 - t;
+        pts.push({
+          x: it * it * a.x + 2 * it * t * mx + t * t * b.x,
+          z: it * it * a.z + 2 * it * t * mz + t * t * b.z,
+        });
+      }
+      return { from: aId, to: bId, width, conduit, relayId, pts };
+    };
+
+    const paths = [
+      mkCurve("spawn_0", "village_0", -9.0, 2.8, true, null),
+      mkCurve("village_0", "glasshouse_0", 7.5, 2.5, false, null),
+      mkCurve("glasshouse_0", "relay_0_1", -5.5, 2.3, true, null),
+      mkCurve("relay_0_1", "relay_0_2", 14.0, 2.2, true, "relay_0_1"),
+      mkCurve("relay_0_1", "ws_0", -4.5, 2.0, true, "relay_0_1"),
+      mkCurve("relay_0_2", "ws_0", 6.5, 2.2, true, "relay_0_2"),
+    ];
+
+    const conduitSegments = [];
+    for (const path of paths) {
+      if (!path.conduit) continue;
+      // Compute cumulative arc length and place conduit stones every ~3.4m away from endpoint structures
+      const pts = path.pts;
+      let totalLen = 0;
+      const cum = [0];
+      for (let i = 1; i < pts.length; i++) {
+        totalLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+        cum.push(totalLen);
+      }
+      const startPad = 4.6,
+        endPad = totalLen - 4.6;
+      for (let s = startPad; s <= endPad; s += 3.4) {
+        let idx = 0;
+        while (idx < cum.length - 2 && cum[idx + 1] < s) idx++;
+        const segLen = cum[idx + 1] - cum[idx] || 1;
+        const u = clamp((s - cum[idx]) / segLen, 0, 1);
+        const sx = lerp(pts[idx].x, pts[idx + 1].x, u);
+        const sz = lerp(pts[idx].z, pts[idx + 1].z, u);
+        const ddx = pts[idx + 1].x - pts[idx].x;
+        const ddz = pts[idx + 1].z - pts[idx].z;
+        conduitSegments.push({
+          x: sx,
+          z: sz,
+          rot: Math.atan2(-ddx, ddz),
+          relayId: path.relayId,
+        });
+      }
+    }
+
+    W.worldGraph = {
+      nodes: nodes.filter((n) => n.order <= 6),
+      allNodes: nodes,
+      nodeById,
+      relays: nodes.filter((n) => n.role === "relay"),
+      paths,
+      conduitSegments,
+    };
 
     const lighthouses = [
       {
@@ -491,6 +727,47 @@
   const getIslandWaystones = () => getPOICache().waystones;
   const getIslandLighthouses = () => getPOICache().lighthouses;
   const getIslandDocks = () => getPOICache().docks;
+  const getWorldGraph = () => {
+    getPOICache();
+    return W.worldGraph;
+  };
+
+  function distToSegSq(px, pz, ax, az, bx, bz) {
+    const vx = bx - ax,
+      vz = bz - az;
+    const wx = px - ax,
+      wz = pz - az;
+    const lenSq = vx * vx + vz * vz || 1e-6;
+    const t = clamp((wx * vx + wz * vz) / lenSq, 0, 1);
+    const dx = px - (ax + vx * t),
+      dz = pz - (az + vz * t);
+    return dx * dx + dz * dz;
+  }
+
+  function getPathMask(x, z) {
+    if (x < -160 || x > 20 || z < 75 || z > 225) return 0;
+    const wg = getWorldGraph();
+    let best = 0;
+    for (const p of wg.paths) {
+      const pts = p.pts;
+      let minD2 = 1e9;
+      for (let i = 1; i < pts.length; i++) {
+        const d2 = distToSegSq(
+          x,
+          z,
+          pts[i - 1].x,
+          pts[i - 1].z,
+          pts[i].x,
+          pts[i].z,
+        );
+        if (d2 < minD2) minD2 = d2;
+      }
+      const d = Math.sqrt(minD2);
+      const m = 1.0 - smoothstep(p.width * 0.45, p.width, d);
+      if (m > best) best = m;
+    }
+    return best;
+  }
 
   const getNearestVillage = (x, z) =>
     findNearestFromList(x, z, getIslandVillages());
@@ -503,6 +780,13 @@
     );
   const getNearestLighthouse = (x, z) =>
     findNearestFromList(x, z, getIslandLighthouses());
+  const getNearestRelay = (x, z, onlyUndiscovered = false) =>
+    findNearestFromList(
+      x,
+      z,
+      getWorldGraph().relays,
+      (r) => !onlyUndiscovered || !attunedRelays.has(r.id),
+    );
 
   function getWaystoneLore(w) {
     return (
@@ -524,6 +808,16 @@
     if (w && w.dist < 6.5) {
       const wb = 1.0 - smoothstep(2.5, 6.5, w.dist);
       h = lerp(h, w.y, wb);
+    }
+    if (x >= -150 && x <= 10 && z >= 80 && z <= 225) {
+      for (const n of getWorldGraph().nodes) {
+        if (!n.padR) continue;
+        const d = Math.hypot(x - n.x, z - n.z);
+        if (d < n.padR) {
+          const nb = 1.0 - smoothstep(n.padR * 0.45, n.padR, d);
+          h = lerp(h, n.y, nb);
+        }
+      }
     }
     return h;
   }
@@ -1703,6 +1997,116 @@
     b.taperedBox(0, 0.08, 0, 0.24, 2.5, 0.15, 0.15, 0.2, 0.55, 0.85);
     b.taperedBox(0.16, 0.1, 0.85, 0.14, 1.1, 0.07, 0.07, 0.13, 0.58, 0.86);
     meshes.driftwood = b.build();
+
+    // Act 1: The Arbor Shelter (Open-Front Stone Shed, Swung Timber Door & River Stone Prop)
+    b = makeBuilder(gl);
+    b.box(0, 0.16, 0, 4.1, 0.36, 3.6, 0.48, 0.72, -2); // Stone plinth
+    b.box(0, 1.48, -1.65, 3.8, 2.35, 0.28, 0.64, 0.94, 0); // Back wall
+    b.box(-1.76, 1.48, 0, 0.28, 2.35, 3.3, 0.64, 0.94, 0); // Left wall
+    b.box(1.76, 1.48, 0, 0.28, 2.35, 3.3, 0.64, 0.94, 0); // Right wall
+    b.box(-1.05, 1.48, 1.56, 1.45, 2.35, 0.24, 0.64, 0.94, 0); // Front left wall
+    b.box(1.18, 1.48, 1.56, 1.18, 2.35, 0.24, 0.64, 0.94, 0); // Front right wall
+    b.box(0.06, 2.35, 1.56, 1.35, 0.6, 0.26, 0.64, 0.94, 0); // Door lintel wall
+    for (const sx of [-1.8, 1.8])
+      for (const sz of [-1.62, 1.62])
+        b.box(sx, 1.48, sz, 0.18, 2.4, 0.18, 0.55, 0.82, -3); // Timber corner posts
+    b.box(0.08, 1.25, 1.62, 1.12, 1.9, 0.12, 0.52, 0.76, -3); // Door frame
+    b.box(0.88, 1.18, 2.02, 0.12, 1.78, 0.95, 0.58, 0.82, -3); // Door swung open outward
+    b.box(0.74, 0.22, 2.42, 0.34, 0.26, 0.34, 0.55, 0.78, -2); // Smooth river stone doorstop
+    b.roof(0, 2.66, 0, 4.55, 1.45, 4.15, -1); // Terracotta gable roof
+    meshes.arborShelter = b.build();
+
+    // Act 1: The Old Glasshouse (Open Timber Conservatory Ribs, Stone Seed-Bed & Brass Tin)
+    b = makeBuilder(gl);
+    b.box(-2.7, 0.35, 0, 0.36, 0.72, 5.4, 0.5, 0.74, -2); // Left low stone wall
+    b.box(2.7, 0.35, 0, 0.36, 0.72, 5.4, 0.5, 0.74, -2); // Right low stone wall
+    b.box(0, 0.35, -2.55, 5.4, 0.72, 0.36, 0.5, 0.74, -2); // Back low stone wall
+    b.box(-1.6, 0.35, 2.55, 2.2, 0.72, 0.36, 0.5, 0.74, -2); // Front left stone curb
+    b.box(1.6, 0.35, 2.55, 2.2, 0.72, 0.36, 0.5, 0.74, -2); // Front right stone curb
+    for (let z = -2.4; z <= 2.45; z += 1.2) {
+      b.box(-2.7, 1.85, z, 0.16, 2.45, 0.16, 0.56, 0.84, -3);
+      b.box(2.7, 1.85, z, 0.16, 2.45, 0.16, 0.56, 0.84, -3);
+      b.taperedBox(-1.45, 3.45, z, 0.16, 0.16, 0.14, 0.14, 2.7, 0.78, 0.94, -3);
+      b.taperedBox(1.45, 3.45, z, 0.16, 0.16, 0.14, 0.14, 2.7, 0.78, 0.94, -3);
+      b.box(0, 4.18, z, 2.6, 0.14, 0.14, 0.84, 0.98, -3);
+      b.box(0, 3.05, z, 5.4, 0.12, 0.12, 0.74, 0.9, -3);
+    }
+    b.box(0, 4.22, 0, 0.16, 0.16, 5.1, 0.88, 1.0, -3); // Ridge beam
+    b.box(0, 0.42, -0.35, 1.8, 0.84, 2.6, 0.52, 0.78, -2); // Central stone seed bed
+    b.box(0.28, 0.92, 0.25, 0.44, 0.2, 0.32, 0.82, 0.96, -1); // Waterproof brass tin
+    meshes.glasshouse = b.build();
+
+    // Act 1: Relay I — The Chalk Wall (Curved Retaining Wall, Tally Face, Cairn & Painted Stones)
+    b = makeBuilder(gl);
+    for (let i = -2; i <= 2; i++) {
+      const x = i * 1.42;
+      const z = -Math.abs(i) * 0.28;
+      b.box(x, 0.92, z, 1.48, 1.85, 0.58, 0.5, 0.82, -2); // Dry-stone retaining wall segment
+      b.box(x, 1.88, z, 1.54, 0.16, 0.68, 0.78, 0.94, -2); // Coping cap
+    }
+    b.box(0, 1.05, 0.31, 4.1, 1.35, 0.05, 0.65, 0.92, 0); // Chalk-marked wall face
+    // Stacked 4-tier stone cairn beside the wall
+    for (let tier = 0; tier < 4; tier++) {
+      const sz = 0.74 - tier * 0.14;
+      b.box(2.55, 0.18 + tier * 0.25, 0.95, sz, 0.24, sz * 0.9, 0.55 + tier * 0.1, 0.85, -2);
+    }
+    // Ring of painted stones around the base
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      b.box(
+        Math.cos(a) * 1.55,
+        0.1,
+        1.55 + Math.sin(a) * 1.15,
+        0.28,
+        0.18,
+        0.24,
+        0.55,
+        0.75,
+        -3,
+      );
+    }
+    meshes.chalkWall = b.build();
+
+    // Act 1: Relay II — The Aqueduct Arch (Elevated Stone Channel Junction Framing Waystone I)
+    b = makeBuilder(gl);
+    b.box(-2.2, 1.9, 0, 1.1, 3.85, 1.35, 0.48, 0.82, -2); // Left stone pier
+    b.box(2.2, 1.9, 0, 1.1, 3.85, 1.35, 0.48, 0.82, -2); // Right stone pier
+    b.box(-2.2, 0.22, 0, 1.45, 0.44, 1.7, 0.44, 0.68, -2); // Left pier plinth
+    b.box(2.2, 0.22, 0, 1.45, 0.44, 1.7, 0.44, 0.68, -2); // Right pier plinth
+    b.box(-1.35, 3.72, 0, 1.25, 0.75, 1.25, 0.72, 0.88, -2); // Left arch haunch
+    b.box(1.35, 3.72, 0, 1.25, 0.75, 1.25, 0.72, 0.88, -2); // Right arch haunch
+    b.box(0, 4.18, 0, 2.4, 0.78, 1.28, 0.78, 0.94, -2); // Keystone crown
+    b.box(0, 4.72, 0, 6.2, 0.32, 1.48, 0.82, 0.96, -2); // Elevated aqueduct floor
+    b.box(0, 5.05, -0.58, 6.2, 0.48, 0.28, 0.86, 1.0, -2); // North channel parapet
+    b.box(0, 5.05, 0.58, 6.2, 0.48, 0.28, 0.86, 1.0, -2); // South channel parapet
+    meshes.aqueductArch = b.build();
+
+    // Act 1: Relay Singing Stone & Rune Band
+    b = makeBuilder(gl);
+    b.box(0, 0.16, 0, 1.45, 0.34, 1.35, 0.5, 0.76);
+    b.taperedBox(0, 1.62, 0, 0.82, 0.68, 0.48, 0.4, 2.75, 0.64, 0.96);
+    meshes.relayBody = b.build();
+    b = makeBuilder(gl);
+    b.box(0, 1.55, 0, 0.74, 0.18, 0.6, 1, 1);
+    b.box(0, 3.12, 0, 0.26, 0.4, 0.26, 1, 1);
+    meshes.relayRune = b.build();
+
+    // Act 1: Dry-Stone Irrigation Conduit Segment (extends along +Z)
+    b = makeBuilder(gl);
+    b.box(-0.38, 0.18, 0, 0.24, 0.38, 3.35, 0.52, 0.82, -2); // Left dry-stone wall
+    b.box(0.38, 0.18, 0, 0.24, 0.38, 3.35, 0.52, 0.82, -2); // Right dry-stone wall
+    b.box(0, 0.08, 0, 0.58, 0.16, 3.35, 0.48, 0.72, 0); // Recessed conduit channel trough
+    meshes.conduit = b.build();
+
+    // Act 1: Leaning Wooden Signpost & Silent Wind-Chimes (points along +Z)
+    b = makeBuilder(gl);
+    b.taperedBox(0, 1.15, 0, 0.18, 0.18, 0.14, 0.14, 2.35, 0.45, 0.9, -3); // Main timber post
+    b.box(0, 1.95, 0.25, 0.12, 0.24, 0.95, 0.85, 0.96, -3); // Directional arrow board (+Z)
+    b.box(0, 1.72, -0.18, 0.78, 0.08, 0.08, 0.82, 0.92, -3); // Chime crossbeam
+    for (const cxOff of [-0.26, -0.09, 0.09, 0.26]) {
+      b.box(cxOff, 1.42, -0.18, 0.04, 0.48, 0.04, 0.72, 0.84, -3); // Hanging wooden chime rod
+    }
+    meshes.signpost = b.build();
   }
 
   // ─── Ecological Chunk Population ────────────────────────────────────────────
@@ -1719,7 +2123,7 @@
         Math.abs(v.z - chunkMidZ) > CHUNK_SIZE + v.radius + 8
       )
         continue;
-      if (inChunk(v.x, v.z)) {
+      if (inChunk(v.x, v.z) && v.id !== "terrace_hamlet") {
         pushInst(
           "campfires",
           v.x,
@@ -1732,7 +2136,7 @@
         );
         colliders.push({ x: v.x, z: v.z, r: 1.05 });
       }
-      const count = v.radius < 20 ? 3 : 6;
+      const count = v.radius < 20 ? 3 : v.id === "terrace_hamlet" ? 5 : 6;
       for (let i = 0; i < count; i++) {
         const a =
           (i / count) * Math.PI * 2 +
@@ -1762,10 +2166,176 @@
         const lx = v.x + Math.cos(a + 0.32) * 7.4,
           lz = v.z + Math.sin(a + 0.32) * 7.4;
         if (inChunk(lx, lz)) {
-          pushInst("lamps", lx, getTerrainHeight(lx, lz), lz, 1.0, a, 0, 0.5);
+          pushInst(
+            "lamps",
+            lx,
+            getTerrainHeight(lx, lz),
+            lz,
+            1.0,
+            a,
+            0,
+            0.5,
+            v.id === "terrace_hamlet" ? -1.0 : 0.0,
+          );
           colliders.push({ x: lx, z: lz, r: 0.35 });
         }
       }
+    }
+
+    // Act 1 Landmarks, Relays, Signpost & Dry-Stone Conduits
+    const wg = getWorldGraph();
+    const nSpawn = wg.nodeById.spawn_0,
+      nVillage = wg.nodeById.village_0,
+      nGlass = wg.nodeById.glasshouse_0,
+      nRelay1 = wg.nodeById.relay_0_1,
+      nRelay2 = wg.nodeById.relay_0_2,
+      nWs0 = wg.nodeById.ws_0;
+
+    if (inChunk(nSpawn.x, nSpawn.z)) {
+      const rot = Math.atan2(-(nVillage.x - nSpawn.x), nVillage.z - nSpawn.z);
+      pushInst(
+        "arbors",
+        nSpawn.x,
+        getTerrainHeight(nSpawn.x, nSpawn.z),
+        nSpawn.z,
+        1.0,
+        rot,
+        0,
+        0.31,
+      );
+      colliders.push({ x: nSpawn.x, z: nSpawn.z, r: 1.9 });
+    }
+
+    {
+      const spX = nVillage.x - 5.2,
+        spZ = nVillage.z - 4.4;
+      if (inChunk(spX, spZ)) {
+        const rot = Math.atan2(-(nGlass.x - spX), nGlass.z - spZ);
+        pushInst(
+          "signposts",
+          spX,
+          getTerrainHeight(spX, spZ),
+          spZ,
+          1.0,
+          rot,
+          0,
+          0.42,
+        );
+        colliders.push({ x: spX, z: spZ, r: 0.35 });
+      }
+    }
+
+    if (inChunk(nGlass.x, nGlass.z)) {
+      const rot = Math.atan2(-(nRelay1.x - nGlass.x), nRelay1.z - nGlass.z);
+      pushInst(
+        "glasshouses",
+        nGlass.x,
+        getTerrainHeight(nGlass.x, nGlass.z),
+        nGlass.z,
+        1.0,
+        rot,
+        0,
+        0.67,
+      );
+      colliders.push({ x: nGlass.x - 2.6, z: nGlass.z, r: 0.65 });
+      colliders.push({ x: nGlass.x + 2.6, z: nGlass.z, r: 0.65 });
+      colliders.push({ x: nGlass.x, z: nGlass.z - 2.4, r: 0.8 });
+    }
+    // Overflowing wildflowers inside & spilling out of the Old Glasshouse
+    if (
+      Math.abs(nGlass.x - chunkMidX) < CHUNK_SIZE &&
+      Math.abs(nGlass.z - chunkMidZ) < CHUNK_SIZE
+    ) {
+      for (let i = 0; i < 18; i++) {
+        const fa = hash2D(i, 77, 613) * Math.PI * 2;
+        const fr = 1.2 + hash2D(i, 89, 617) * 4.4;
+        const fx = nGlass.x + Math.cos(fa) * fr,
+          fz = nGlass.z + Math.sin(fa) * fr;
+        if (!inChunk(fx, fz)) continue;
+        const kind = i % 3 === 0 ? "ferns" : "wildflowers";
+        pushInst(
+          kind,
+          fx,
+          getTerrainHeight(fx, fz),
+          fz,
+          0.85 + hash2D(i, 91, 619) * 0.45,
+          fa,
+          0.55,
+          hash2D(i, 97, 621),
+        );
+      }
+    }
+
+    if (inChunk(nRelay1.x, nRelay1.z)) {
+      const rot = Math.atan2(-(nWs0.x - nRelay1.x), nWs0.z - nRelay1.z);
+      const ry = getTerrainHeight(nRelay1.x, nRelay1.z);
+      pushInst("chalkWalls", nRelay1.x, ry, nRelay1.z, 1.0, rot, 0.85, 0.51);
+      colliders.push({ x: nRelay1.x, z: nRelay1.z, r: 1.5 });
+      const rx = nRelay1.x - Math.cos(rot) * 1.4 - Math.sin(rot) * 1.9,
+        rz = nRelay1.z - Math.sin(rot) * 1.4 + Math.cos(rot) * 1.9;
+      if (inChunk(rx, rz)) {
+        pushInst(
+          "relays",
+          rx,
+          getTerrainHeight(rx, rz),
+          rz,
+          1.0,
+          rot,
+          0,
+          0.5,
+          attunedRelays.has("relay_0_1") ? 1.0 : 0.0,
+        );
+        colliders.push({ x: rx, z: rz, r: 0.9 });
+      }
+    }
+
+    if (inChunk(nRelay2.x, nRelay2.z)) {
+      const rot = Math.atan2(-(nWs0.x - nRelay2.x), nWs0.z - nRelay2.z);
+      const ay = getTerrainHeight(nRelay2.x, nRelay2.z);
+      pushInst("aqueductArches", nRelay2.x, ay, nRelay2.z, 1.0, rot, 0, 0.63);
+      // Collide only with the two piers so the player can walk straight through the arch!
+      const cR = Math.cos(rot),
+        sR = Math.sin(rot);
+      colliders.push({ x: nRelay2.x - 2.2 * cR, z: nRelay2.z - 2.2 * sR, r: 0.9 });
+      colliders.push({ x: nRelay2.x + 2.2 * cR, z: nRelay2.z + 2.2 * sR, r: 0.9 });
+      const rx = nRelay2.x + cR * 3.6,
+        rz = nRelay2.z + sR * 3.6;
+      if (inChunk(rx, rz)) {
+        pushInst(
+          "relays",
+          rx,
+          getTerrainHeight(rx, rz),
+          rz,
+          1.0,
+          rot,
+          0,
+          0.6,
+          attunedRelays.has("relay_0_2") ? 1.0 : 0.0,
+        );
+        colliders.push({ x: rx, z: rz, r: 0.9 });
+      }
+    }
+
+    for (const seg of wg.conduitSegments) {
+      if (!inChunk(seg.x, seg.z)) continue;
+      const em = seg.relayId && attunedRelays.has(seg.relayId) ? 1.0 : 0.0;
+      const tint =
+        seg.relayId === "relay_0_1"
+          ? 0.25
+          : seg.relayId === "relay_0_2"
+            ? 0.75
+            : 0.0;
+      pushInst(
+        "conduits",
+        seg.x,
+        getTerrainHeight(seg.x, seg.z) - 0.04,
+        seg.z,
+        1.0,
+        seg.rot,
+        tint,
+        0.5,
+        em,
+      );
     }
 
     // 4 Canonical Sanctuary Waystones, Sea-Stack Lighthouse, Harbor Dock & Sailboat
@@ -1814,6 +2384,14 @@
     const midClim = getClimate(chunkMidX, chunkMidZ);
     if (midClim.islandMask < 0.03) return;
 
+    const nearAct1Landmark = (x, z, r = 6.5) => {
+      if (x < -150 || x > 10 || z < 80 || z > 225) return false;
+      for (const n of wg.nodes) {
+        if (Math.hypot(x - n.x, z - n.z) < r) return true;
+      }
+      return false;
+    };
+
     // Organic Flora: Cathedral Silver-White Glade Groves, Open Terraces & Alpine Pines
     for (let i = 0; i < 30; i++) {
       const rx = hash2D(cx * 31 + i, cz * 17, 811),
@@ -1832,6 +2410,7 @@
       if (w && w.dist < 6.0) continue;
       const lh = getNearestLighthouse(x, z);
       if (lh && lh.dist < 8.0) continue;
+      if (nearAct1Landmark(x, z, 7.5) || getPathMask(x, z) > 0.35) continue;
 
       const rawForest = fbm2D(x * 0.018, z * 0.018, 2, 809);
       const isGlade = c.wGlade > 0.35;
@@ -1921,6 +2500,7 @@
       if (h < WATER_LEVEL + 0.12) continue;
       const v = getNearestVillage(x, z);
       if (v && v.dist < v.radius) continue;
+      if (nearAct1Landmark(x, z, 6.5) || getPathMask(x, z) > 0.35) continue;
       const isCoastal = h < WATER_LEVEL + 1.8;
       const isSteep = n[1] < 0.88;
       const rockChance = c.wBay > 0.4 || c.wSpires > 0.4 ? 0.52 : 0.28;
@@ -2000,6 +2580,7 @@
       if (v && v.dist < v.radius * 0.85) continue;
       const w = getNearestWaystone(x, z);
       if (w && w.dist < 3.6) continue;
+      if (nearAct1Landmark(x, z, 5.2) || getPathMask(x, z) > 0.42) continue;
 
       const isTerrace = c.wTerraces > 0.35;
       const isGlade = c.wGlade > 0.35;
@@ -2066,7 +2647,9 @@
           bn[1] >= 0.9 &&
           (!bv || bv.dist > bv.radius + 14.0) &&
           (!bw || bw.dist > 8.5) &&
-          (!blh || blh.dist > 10.0)
+          (!blh || blh.dist > 10.0) &&
+          !nearAct1Landmark(bx, bz, 20.0) &&
+          getPathMask(bx, bz) < 0.2
         ) {
           const bsc = 0.72 + hash2D(cx, cz, 751) * 0.22;
           const brot = hash2D(cx + 5, cz - 5, 757) * Math.PI * 2;
@@ -2095,6 +2678,8 @@
     ISLAND,
     PROP_TYPES,
     discoveredWaystones,
+    attunedRelays,
+    discoveredJournal,
     hash2D,
     vnoise2D,
     fbm2D,
@@ -2106,9 +2691,12 @@
     getIslandWaystones,
     getIslandLighthouses,
     getIslandDocks,
+    getWorldGraph,
+    getPathMask,
     getNearestVillage,
     getNearestWaystone,
     getNearestLighthouse,
+    getNearestRelay,
     getWaystoneLore,
     getTerrainHeight,
     getTerrainNormal,

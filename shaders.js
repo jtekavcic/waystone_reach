@@ -249,6 +249,7 @@
       `
       uniform sampler2D uSoilAlb, uSoilNR, uRockAlb, uRockNR;
       uniform float uWetness, uRain, uTime;
+      uniform vec4 uProvincePower, uPulseWave;
       in vec3 vWorldPos, vNorm; in vec4 vBiome; in float vAO, vBay, vSpires;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
 
@@ -291,7 +292,9 @@
         float sandM = 1.0 - smoothstep(-0.2, 1.35, vWorldPos.y);
         float snowM = smoothstep(0.45, 0.85, vBiome.z) * (1.0 - smoothstep(0.32, 0.58, slope));
 
-        vec3 terraceTint = vec3(1.22, 1.02, 0.56);
+        vec3 terraceQuiet = vec3(0.84, 0.89, 0.77);
+        vec3 terraceGold = vec3(1.22, 1.02, 0.56);
+        vec3 terraceTint = mix(terraceQuiet, terraceGold, uProvincePower.x);
         vec3 gladeTint = vec3(0.68, 1.08, 0.66);
         vec3 defaultTint = vec3(0.88, 1.04, 0.72);
         vec3 grassTint = mix(defaultTint, terraceTint, clamp(vBiome.x, 0.0, 1.0));
@@ -365,8 +368,14 @@
         float sh = sampleShadow(vWorldPos, N) * evalCloudShadow(vWorldPos, uTime);
         float sunHit = clamp(max(dot(N, uSunDir), 0.0) * sh, 0.0, 1.0);
         float grassMask = (1.0 - rockM) * (1.0 - sandM) * (1.0 - snowM) * (1.0 - vBiome.w * 0.85);
-        alb = mix(alb, alb * mix(vec3(0.68, 0.92, 0.78), vec3(1.28, 1.16, 0.56), smoothstep(0.08, 0.62, sunHit)), grassMask);
+        vec3 warmGrassHi = mix(vec3(0.95, 1.00, 0.90), vec3(1.28, 1.16, 0.56), mix(1.0, uProvincePower.x, clamp(vBiome.x, 0.0, 1.0)));
+        alb = mix(alb, alb * mix(vec3(0.68, 0.92, 0.78), warmGrassHi, smoothstep(0.08, 0.62, sunHit)), grassMask);
         vec3 direct = evalPBR(N, V, uSunDir, alb, rough, uSunCol * sh);
+        if(uPulseWave.w > 0.001){
+          float pDist = length(vWorldPos.xz - uPulseWave.xy);
+          float ring = exp(-pow((pDist - uPulseWave.z) / 10.0, 2.0)) * uPulseWave.w * clamp(vBiome.x + 0.2, 0.0, 1.0);
+          direct += vec3(1.55, 1.15, 0.42) * ring * 0.75;
+        }
 
         // Subtle Snow Glint
         if(snowM > 0.4 && dist < 38.0 && sh > 0.2){
@@ -376,9 +385,18 @@
 
         vec3 amb = evalAmbientIBL(N, V, alb, rough, vAO);
         vec3 pts = evalPointLights(vWorldPos, N, V, alb, rough);
-        vec3 col = applyAtmosphereFog(direct + amb + pts, vWorldPos, 1.0);
+        vec3 extraEmit = vec3(0.0);
+        if(uPulseWave.w > 0.001 && uAlphaTest == 1 && uFadeDist > 1.0){
+          float pDist = length(vWorldPos.xz - uPulseWave.xy);
+          float ring = exp(-pow((pDist - uPulseWave.z) / 10.0, 2.0)) * uPulseWave.w;
+          extraEmit += vec3(1.65, 1.22, 0.44) * ring * 0.85;
+        }
+        if(conduitGlow > 0.001){
+          extraEmit += vec3(1.35, 0.98, 0.34) * conduitGlow;
+        }
+        vec3 col = applyAtmosphereFog(direct + amb + pts + extraEmit, vWorldPos, 1.0);
         fragColor = vec4(col, 1.0);
-        fragOcc = vec4(0.0, 0.0, 0.0, 1.0);
+        fragOcc = vec4(extraEmit * 0.22, 1.0);
       }
     `,
       "",
@@ -426,6 +444,7 @@
       uniform sampler2D uAlbTex, uNRTex;
       uniform int uAlphaTest, uHasNR, uMatType;
       uniform float uFadeDist, uGlowIntensity, uWetness, uTime;
+      uniform vec4 uProvincePower, uPulseWave;
       in vec3 vWorldPos, vNorm; in vec2 vUV; in float vAO, vTint, vPartId, vEmissive, vSeed, vLocalY;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
       vec3 perturbNormal(vec3 N, vec3 p, vec2 uv, vec3 mapN, float str){
@@ -470,7 +489,9 @@
           if(vEmissive > 0.5){
             alb *= mix(vec3(0.76, 1.16, 0.78), vec3(1.38, 1.18, 0.56), clamp(vTint, 0.0, 1.0));
           } else if(uFadeDist > 1.0 && vTint > 0.75){
-            alb *= mix(vec3(1.05, 1.02, 0.68), vec3(1.42, 1.12, 0.44), smoothstep(0.75, 0.98, vTint));
+            vec3 gGold = mix(vec3(1.05, 1.02, 0.68), vec3(1.42, 1.12, 0.44), smoothstep(0.75, 0.98, vTint));
+            vec3 gQuiet = vec3(0.82, 0.87, 0.75);
+            alb *= mix(gQuiet, gGold, uProvincePower.x);
           } else {
             vec3 warmGold = vec3(1.42, 0.96, 0.42);
             if(vTint > 0.58) alb *= mix(vec3(1.0), warmGold, (vTint - 0.58) * 1.9);
@@ -538,6 +559,32 @@
             alb = mix(vec3(0.92, 0.90, 0.85), vec3(0.84, 0.74, 0.54), band * 0.45); rough = 0.76;
           }
         }
+        float conduitGlow = 0.0;
+        if(uMatType == 9){
+          if(vPartId < -2.5){
+            float stonePick = fract(sin(dot(floor(vWorldPos.xz * 3.0), vec2(12.9898, 78.233))) * 43758.5453);
+            vec3 pCol = stonePick < 0.34 ? vec3(0.38, 0.54, 0.66) : stonePick < 0.68 ? vec3(0.76, 0.64, 0.40) : vec3(0.86, 0.85, 0.80);
+            alb = pCol; rough = 0.74; nStr = 0.35;
+          } else if(vPartId < -1.5){
+            float course = 0.86 + 0.14 * smoothstep(0.0, 0.18, abs(fract(vWorldPos.y * 2.6 + vnoise(vWorldPos.xz * 0.8) * 0.14) - 0.5));
+            float block = 0.88 + 0.22 * vnoise(vWorldPos.xz * 2.1 + vWorldPos.y * 1.5);
+            alb = vec3(0.68, 0.64, 0.56) * course * block;
+            float moss = smoothstep(0.58, 0.84, vnoise(vWorldPos.xz * 0.75)) * 0.32;
+            alb = mix(alb, vec3(0.30, 0.44, 0.22), moss);
+            rough = 0.84; nStr = 0.85;
+          } else if(vEmissive > 0.05){
+            float flow = 0.5 + 0.5 * sin(vWorldPos.x * 0.55 + vWorldPos.z * 0.55 - uTime * 3.4);
+            alb = mix(vec3(0.54, 0.48, 0.34), vec3(1.18, 0.92, 0.42), 0.35 + 0.65 * flow);
+            conduitGlow = 0.45 + 0.75 * flow;
+            rough = 0.28; nStr = 0.2;
+          } else if(vTint > 0.5){
+            float chalkMark = smoothstep(0.72, 0.88, sin(vUV.x * 94.0)) * smoothstep(0.22, 0.42, vUV.y) * (1.0 - smoothstep(0.66, 0.84, vUV.y));
+            alb = mix(vec3(0.66, 0.63, 0.56), vec3(0.92, 0.93, 0.90), chalkMark * 0.78);
+            rough = 0.86; nStr = 0.45;
+          } else {
+            alb = vec3(0.46, 0.45, 0.41); rough = 0.74; nStr = 0.45;
+          }
+        }
 
         vec3 N = normalize(gl_FrontFacing ? vNorm : -vNorm);
         if(uHasNR == 1 && dist < 56.0){
@@ -589,9 +636,18 @@
 
         vec3 amb = evalAmbientIBL(N, V, alb, rough, vAO);
         vec3 pts = evalPointLights(vWorldPos, N, V, alb, rough);
-        vec3 col = applyAtmosphereFog(direct + amb + pts, vWorldPos, 1.0);
+        vec3 extraEmit = vec3(0.0);
+        if(uPulseWave.w > 0.001 && uAlphaTest == 1 && uFadeDist > 1.0){
+          float pDist = length(vWorldPos.xz - uPulseWave.xy);
+          float ring = exp(-pow((pDist - uPulseWave.z) / 10.0, 2.0)) * uPulseWave.w;
+          extraEmit += vec3(1.65, 1.22, 0.44) * ring * 0.85;
+        }
+        if(conduitGlow > 0.001){
+          extraEmit += vec3(1.35, 0.98, 0.34) * conduitGlow;
+        }
+        vec3 col = applyAtmosphereFog(direct + amb + pts + extraEmit, vWorldPos, 1.0);
         fragColor = vec4(col, 1.0);
-        fragOcc = vec4(0.0, 0.0, 0.0, 1.0);
+        fragOcc = vec4(extraEmit * 0.22, 1.0);
       }
     `,
       GLSL_INST,
