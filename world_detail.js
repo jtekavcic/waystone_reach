@@ -10,10 +10,24 @@
 
   const WATER_LEVEL = 0.0;
   const CHUNK_SIZE = 32;
-  const VILLAGE_CELL = 300;
-  const WAYSTONE_CELL = 230;
-  const LIGHTHOUSE_CELL = 360;
-  const DOCK_CELL = 260;
+  const ISLAND = {
+    radius: 420,
+    spawn: { x: -64, z: 206 },
+    regions: {
+      terraces: { id: "terraces", name: "Wind-Step Terraces", x: -55, z: 185 },
+      glade: { id: "glade", name: "Sun-Spring Glade", x: -10, z: -15 },
+      bay: { id: "bay", name: "Mirror-Tide Bay", x: 215, z: 80 },
+      spires: { id: "spires", name: "Cloud-Crowned Spires", x: -24, z: -215 },
+    },
+    gladeCenter: { x: -10, z: -15, r: 128 },
+    bayCenter: { x: 228, z: 86, r: 148 },
+    seaStack: { x: 326, z: 108, r: 22 },
+    pools: [
+      { x: -18, z: -22, r: 21 },
+      { x: 26, z: 4, r: 16 },
+      { x: -42, z: 16, r: 14 },
+    ],
+  };
   const PROP_TYPES = [
     "conifers",
     "decids",
@@ -34,15 +48,9 @@
 
   W.seed = 4217;
   const discoveredWaystones = new Map();
-  const villageCache = new Map(),
-    waystoneCache = new Map(),
-    lighthouseCache = new Map(),
-    dockCache = new Map();
+  let poiCache = null;
   W.clearCaches = () => {
-    villageCache.clear();
-    waystoneCache.clear();
-    lighthouseCache.clear();
-    dockCache.clear();
+    poiCache = null;
   };
 
   // ─── Noise & Terrain Geology ────────────────────────────────────────────────
@@ -90,378 +98,419 @@
   }
 
   function getClimate(x, z) {
+    const warpX =
+      (fbm2D(x * 0.0042 + 4.1, z * 0.0042 - 2.7, 2, 131) - 0.5) * 38.0;
+    const warpZ =
+      (fbm2D(x * 0.0042 - 8.3, z * 0.0042 + 6.9, 2, 149) - 0.5) * 38.0;
+    const wx = x + warpX,
+      wz = z + warpZ;
+
     const cont = fbm2D(x * 0.0024, z * 0.0024, 3, 17);
-    const temp = fbm2D(x * 0.0031 + 19.2, z * 0.0031 - 11.4, 3, 53);
+    const temp = clamp(
+      0.52 + fbm2D(x * 0.0031 + 19.2, z * 0.0031 - 11.4, 3, 53) * 0.34,
+      0,
+      1,
+    );
     const moisture = fbm2D(x * 0.0035 - 7.8, z * 0.0035 + 23.1, 3, 89);
     const region = fbm2D(x * 0.0009 + 31.4, z * 0.0009 - 17.8, 3, 419);
 
-    let wCoast = 1.0 - smoothstep(0.32, 0.44, region);
-    let wWoodland =
-      smoothstep(0.32, 0.44, region) * (1.0 - smoothstep(0.47, 0.57, region));
-    let wMoorland =
-      smoothstep(0.47, 0.57, region) * (1.0 - smoothstep(0.58, 0.68, region));
-    let wDolomites = smoothstep(0.58, 0.68, region);
-    const wSum = wCoast + wWoodland + wMoorland + wDolomites || 1;
-    wCoast /= wSum;
-    wWoodland /= wSum;
-    wMoorland /= wSum;
-    wDolomites /= wSum;
+    const dGlade = Math.hypot(
+      wx - ISLAND.gladeCenter.x,
+      (wz - ISLAND.gladeCenter.z) * 1.05,
+    );
+    const wGladeRaw = 1.0 - smoothstep(72, 148, dGlade);
+
+    const dBay = Math.hypot(
+      (wx - ISLAND.bayCenter.x) * 0.92,
+      (wz - ISLAND.bayCenter.z) * 1.05,
+    );
+    const wBayRaw =
+      (1.0 - smoothstep(95, 195, dBay)) * smoothstep(55, 140, wx);
+
+    const dCaldera = Math.hypot((wx + 12) * 0.88, (wz + 28) * 1.05);
+    const northMask = smoothstep(-25, -115, wz);
+    const wSpiresRaw =
+      northMask *
+      smoothstep(105, 178, dCaldera) *
+      (1.0 - smoothstep(325, 420, dCaldera));
+
+    const dTerr = Math.hypot((wx + 55) * 0.85, (wz - 175) * 0.95);
+    const wTerracesRaw =
+      (1.0 - smoothstep(125, 255, dTerr)) *
+      smoothstep(15, 105, wz) *
+      (1.0 - wBayRaw * 0.85);
+
+    const baseGlade = 0.04 * (1.0 - smoothstep(0, 140, wz));
+    const baseTerr = 0.04 * smoothstep(-40, 120, wz);
+    let wTerraces = wTerracesRaw + baseTerr;
+    let wGlade = wGladeRaw + baseGlade;
+    let wBay = wBayRaw;
+    let wSpires = wSpiresRaw;
+    const wSum = wTerraces + wGlade + wBay + wSpires || 1;
+    wTerraces /= wSum;
+    wGlade /= wSum;
+    wBay /= wSum;
+    wSpires /= wSum;
+
+    const islandDist =
+      Math.hypot(wx * 0.96, wz * 1.02) +
+      (fbm2D(wx * 0.0055, wz * 0.0055, 3, 419) - 0.5) * 65.0;
+    const islandMask = 1.0 - smoothstep(295, 425, islandDist);
+
+    let poolMask = 0;
+    for (const p of ISLAND.pools) {
+      const pm =
+        1.0 -
+        smoothstep(p.r * 0.52, p.r * 1.15, Math.hypot(x - p.x, z - p.z));
+      if (pm > poolMask) poolMask = pm;
+    }
 
     return {
       cont,
       temp,
       moisture,
       region,
-      wCoast,
-      wWoodland,
-      wMoorland,
-      wDolomites,
+      wTerraces,
+      wGlade,
+      wBay,
+      wSpires,
+      islandMask,
+      poolMask,
     };
   }
 
   function getRegionInfo(x, z) {
     const c = getClimate(x, z);
     const weights = [
-      { id: "dolomites", name: "Dolomites Basin", w: c.wDolomites },
-      { id: "coast", name: "Tidebound Coast", w: c.wCoast },
-      { id: "woodland", name: "Whispering Woods", w: c.wWoodland },
-      { id: "moorland", name: "Amber Moorland", w: c.wMoorland },
+      { id: "terraces", name: "Wind-Step Terraces", w: c.wTerraces },
+      { id: "glade", name: "Sun-Spring Glade", w: c.wGlade },
+      { id: "bay", name: "Mirror-Tide Bay", w: c.wBay },
+      { id: "spires", name: "Cloud-Crowned Spires", w: c.wSpires },
     ];
     weights.sort((a, b) => b.w - a.w);
     return { ...weights[0], ...c };
   }
 
   function getBiomeName(x, z, h) {
-    if (h < WATER_LEVEL + 0.55) return "Coastal Bay";
+    const c = getClimate(x, z);
+    if (h < WATER_LEVEL + 0.45) {
+      if (c.poolMask > 0.25) return "Sun-Spring Pools";
+      if (c.wBay > 0.35) return "Mirror-Tide Flats";
+      return "Azure Sea";
+    }
     const reg = getRegionInfo(x, z);
-    if (reg.id === "dolomites" && h > 26.0) return "Dolomites Spires";
+    if (reg.id === "spires" && h > 55.0) return "Caldera Overlook";
     return reg.name;
   }
 
   function getRawHeight(x, z) {
-    // Low-frequency domain warp for natural curving valleys and peninsulas
     const warpX =
-      (fbm2D(x * 0.0038 + 4.1, z * 0.0038 - 2.7, 2, 131) - 0.5) * 46.0;
+      (fbm2D(x * 0.0038 + 4.1, z * 0.0038 - 2.7, 2, 131) - 0.5) * 34.0;
     const warpZ =
-      (fbm2D(x * 0.0038 - 8.3, z * 0.0038 + 6.9, 2, 149) - 0.5) * 46.0;
+      (fbm2D(x * 0.0038 - 8.3, z * 0.0038 + 6.9, 2, 149) - 0.5) * 34.0;
     const wx = x + warpX,
       wz = z + warpZ;
 
-    const c = getClimate(wx, wz);
-    const { wCoast, wWoodland, wMoorland, wDolomites } = c;
+    const c = getClimate(x, z);
+    const { wTerraces, wGlade, wBay, wSpires, islandMask } = c;
 
-    // 1. Dolomites Basin: sweeping meadows (2m..18m) + abrupt serrated limestone massifs (90m..140m)
-    let hDolomites = 0;
-    if (wDolomites > 0.001) {
-      const meadowWave =
-        Math.sin(wx * 0.0075) * Math.cos(wz * 0.0068) * 0.5 + 0.5;
-      const meadowFbm = fbm2D(wx * 0.0045, wz * 0.0045, 3, 101);
-      const dMeadows = 2.0 + meadowFbm * 10.5 + meadowWave * 5.5;
-      const massifMask = fbm2D(wx * 0.0026 + 13.7, wz * 0.0026 - 9.2, 3, 211);
-      const massifZone = smoothstep(0.62, 0.85, massifMask);
+    // 1. Wind-Step Terraces: sunlit amphitheater foothills with stepped dry-stone treads
+    let hTerraces = 0;
+    if (wTerraces > 0.001) {
+      const radialRise = smoothstep(
+        55,
+        215,
+        Math.hypot((wx + 45) * 0.85, wz - 35),
+      );
+      const rawSlopeH =
+        4.2 +
+        radialRise * 19.5 +
+        fbm2D(wx * 0.006, wz * 0.006, 3, 101) * 7.8;
+      const stepH = 2.6;
+      const tVal = rawSlopeH / stepH;
+      const ti = Math.floor(tVal);
+      const tf = tVal - ti;
+      const terraced = (ti + smoothstep(0.0, 0.26, tf)) * stepH;
+      hTerraces = lerp(
+        rawSlopeH,
+        terraced,
+        0.82 * smoothstep(4.0, 9.5, rawSlopeH),
+      );
+    }
+
+    // 2. Sun-Spring Glade: sheltered warm valley cradling mineral springs
+    let hGlade = 0;
+    if (wGlade > 0.001) {
+      hGlade = 3.6 + fbm2D(wx * 0.007, wz * 0.007, 3, 101) * 7.4;
+    }
+
+    // 3. Mirror-Tide Bay: basalt headland dropping onto shallow sky-mirror tidal flats
+    let hBay = 0;
+    if (wBay > 0.001) {
+      const dBay = Math.hypot(
+        (wx - ISLAND.bayCenter.x) * 0.92,
+        (wz - ISLAND.bayCenter.z) * 1.05,
+      );
+      const cliffDrop = smoothstep(96, 134, dBay);
+      const headlandH =
+        8.5 + fbm2D(wx * 0.011, wz * 0.011, 3, 179) * 9.5;
+      hBay = lerp(-0.34, headlandH, cliffDrop);
+    }
+
+    // 4. Cloud-Crowned Spires: northern volcanic caldera rim + pale serrated spires
+    let hSpires = 0;
+    if (wSpires > 0.001) {
+      const dCaldera = Math.hypot((wx + 12) * 0.88, (wz + 28) * 1.05);
+      const rimBand = Math.exp(-Math.pow((dCaldera - 225) / 68, 2.0));
+      const plateau =
+        11.0 +
+        rimBand * 37.0 +
+        fbm2D(wx * 0.005, wz * 0.005, 3, 101) * 8.0;
+      const massifMask = fbm2D(
+        wx * 0.0038 + 13.7,
+        wz * 0.0038 - 9.2,
+        3,
+        211,
+      );
+      const massifZone =
+        smoothstep(0.54, 0.78, massifMask) * smoothstep(0.45, 0.85, rimBand);
       const ridge =
-        1.0 - Math.abs(fbm2D(wx * 0.0075, wz * 0.0075, 3, 227) * 2.0 - 1.0);
+        1.0 -
+        Math.abs(fbm2D(wx * 0.0085, wz * 0.0085, 3, 227) * 2.0 - 1.0);
       const flute =
-        1.0 - Math.abs(vnoise2D(wx * 0.048, wz * 0.048, 251) * 2.0 - 1.0);
+        1.0 - Math.abs(vnoise2D(wx * 0.052, wz * 0.052, 251) * 2.0 - 1.0);
       const spire =
-        Math.pow(ridge, 1.35) * (0.76 + 0.24 * Math.pow(flute, 1.8));
-      const massifAmp = 90.0 + 50.0 * smoothstep(0.68, 0.92, massifMask);
-      hDolomites = dMeadows + massifZone * spire * massifAmp;
-    }
-
-    // 2. Coastal Archipelago & Fjords: lower continental baseline with coves & sea cliffs
-    let hCoast = 0;
-    if (wCoast > 0.001) {
-      const coastCont = (c.cont - 0.52) * 24.0;
-      const fjordRidge =
-        1.0 - Math.abs(fbm2D(wx * 0.009, wz * 0.009, 3, 193) * 2.0 - 1.0);
-      hCoast =
-        coastCont +
-        (fbm2D(wx * 0.012, wz * 0.012, 3, 179) - 0.45) * 9.0 +
-        Math.pow(fjordRidge, 2.0) * 10.5;
-    }
-
-    // 3. Ancient Woodland & Rolling Hills: original Waystone Reach terrain
-    let hWoodland = 0;
-    if (wWoodland > 0.001) {
-      const wCont = (c.cont - 0.41) * 24.0;
-      const wHigh = smoothstep(0.36, 0.72, c.cont);
-      const wHills =
-        (fbm2D(wx * 0.011, wz * 0.011, 4, 101) - 0.45) *
-        (10.5 + wHigh * 6.5);
-      const wR1 =
-        1.0 - Math.abs(fbm2D(wx * 0.0085, wz * 0.0085, 3, 211) * 2.0 - 1.0);
-      const wR2 =
-        1.0 - Math.abs(vnoise2D(wx * 0.022, wz * 0.022, 227) * 2.0 - 1.0);
-      const wPeaks =
-        (Math.pow(wR1, 2.2) * 0.8 + Math.pow(wR2, 2.6) * 0.2) *
-        smoothstep(0.45, 0.78, c.cont) *
-        21.5;
-      hWoodland = wCont + wHills + wPeaks;
-    }
-
-    // 4. Autumn Highlands / Moorland: broad windswept ridges & granite tors
-    let hMoorland = 0;
-    if (wMoorland > 0.001) {
-      const mBroad =
-        (fbm2D(wx * 0.0042, wz * 0.0042, 3, 263) - 0.35) * 24.0 + 4.5;
-      const mRidge =
-        1.0 - Math.abs(fbm2D(wx * 0.0068, wz * 0.0068, 3, 277) * 2.0 - 1.0);
-      hMoorland = mBroad + Math.pow(mRidge, 1.7) * 14.5;
+        Math.pow(ridge, 1.32) * (0.76 + 0.24 * Math.pow(flute, 1.8));
+      hSpires = plateau + massifZone * spire * 76.0;
     }
 
     const detail =
-      (vnoise2D(x * 0.065, z * 0.065, 307) - 0.5) * (0.4 + wDolomites * 0.8);
+      (vnoise2D(x * 0.065, z * 0.065, 307) - 0.5) * (0.3 + wSpires * 0.75);
 
     let h =
-      hCoast * wCoast +
-      hWoodland * wWoodland +
-      hMoorland * wMoorland +
-      hDolomites * wDolomites +
+      hTerraces * wTerraces +
+      hGlade * wGlade +
+      hBay * wBay +
+      hSpires * wSpires +
       detail;
 
-    // Coastal shaping: gentle sandy beaches in sheltered areas, steeper headlands where cliffMask is high
-    if (h > -2.5 && h < 2.2) {
-      const cliffMask = smoothstep(
-        0.48,
-        0.72,
-        vnoise2D(x * 0.009, z * 0.009, 353),
-      );
-      const hMask = smoothstep(-2.5, -0.3, h) * (1.0 - smoothstep(0.5, 2.2, h));
-      const beachFactor = (1.0 - cliffMask) * hMask;
-      h = lerp(h, h * 0.62, clamp(beachFactor, 0, 0.65));
+    // Island ocean seabed falloff
+    h = lerp(-9.5, h, islandMask);
+
+    // Mirror-Tide Bay shallow crystal tidal flat, sand spit & basalt sea-stack
+    const dFlat = Math.hypot((x - 238) * 0.88, (z - 86) * 1.05);
+    const flatMask =
+      (1.0 - smoothstep(68, 118, dFlat)) * smoothstep(160, 198, x);
+    if (flatMask > 0.001) {
+      const ripple = (vnoise2D(x * 0.06, z * 0.06, 331) - 0.5) * 0.14;
+      h = lerp(h, -0.34 + ripple, flatMask);
     }
+
+    const dSpit = Math.hypot(x - 232, z - 86);
+    if (dSpit < 19.0) {
+      h = lerp(h, 0.95, 1.0 - smoothstep(7.5, 19.0, dSpit));
+    }
+
+    const dStack = Math.hypot(x - ISLAND.seaStack.x, z - ISLAND.seaStack.z);
+    if (dStack < ISLAND.seaStack.r + 2.0) {
+      const stackMask = 1.0 - smoothstep(10.0, ISLAND.seaStack.r, dStack);
+      h = Math.max(h, lerp(-9.5, 5.4, stackMask));
+    }
+
+    // Geothermal turquoise mineral pools with gentle travertine rims
+    for (const p of ISLAND.pools) {
+      const dp = Math.hypot(x - p.x, z - p.z);
+      if (dp < p.r * 1.35) {
+        const rim =
+          Math.exp(-Math.pow((dp - p.r * 0.96) / (p.r * 0.22), 2.0)) * 0.85;
+        const basin = 1.0 - smoothstep(p.r * 0.52, p.r * 0.95, dp);
+        h = lerp(h + rim, -1.42, basin);
+      }
+    }
+
+    // Cloud-Crowned Waystone scenic alpine overlook shelf
+    const dOv = Math.hypot(x + 24, z + 212);
+    if (dOv < 24.0) {
+      h = lerp(h, 44.0, 1.0 - smoothstep(9.0, 24.0, dOv));
+    }
+
     return h;
   }
 
-  // ─── Grid POIs & Caching ────────────────────────────────────────────────────
-  function getVillageAtCell(cx, cz) {
-    const key = `${cx},${cz}`;
-    if (villageCache.has(key)) return villageCache.get(key);
-    let res = null;
-    if (hash2D(cx, cz, 503) >= 0.36) {
-      const pad = 48;
-      const vx =
-        cx * VILLAGE_CELL +
-        pad +
-        hash2D(cx, cz, 509) * (VILLAGE_CELL - pad * 2);
-      const vz =
-        cz * VILLAGE_CELL +
-        pad +
-        hash2D(cx, cz, 521) * (VILLAGE_CELL - pad * 2);
-      const h = getRawHeight(vx, vz);
-      if (h >= 1.8 && h <= 11.5)
-        res = {
-          cx,
-          cz,
-          x: vx,
-          z: vz,
-          y: h,
-          radius: 22 + hash2D(cx, cz, 541) * 8,
+  // ─── Curated Sanctuary POIs & Caching ───────────────────────────────────────
+  const WAYSTONE_LORE = {
+    act1_terraces: {
+      title: "Wind-Step Waystone",
+      text: '"When the valley wind wakes, the terraced stones remember how to sing."',
+    },
+    act2_glade: {
+      title: "Sun-Spring Waystone",
+      text: '"Maren kept her pigments beside the warm springs, where light lingers longest."',
+    },
+    act3_bay: {
+      title: "Mirror-Tide Waystone",
+      text: '"At slack tide the bay forgets where the sea ends and the sky begins."',
+    },
+    act4_spires: {
+      title: "Cloud-Crowned Waystone",
+      text: '"Three hundred and twelve summers have turned the old watchtower into a garden."',
+    },
+  };
+
+  function getPOICache() {
+    if (poiCache) return poiCache;
+
+    const villages = [
+      {
+        id: "terrace_hamlet",
+        cx: 1,
+        cz: 1,
+        x: -86,
+        z: 146,
+        y: getRawHeight(-86, 146),
+        radius: 24,
+      },
+      {
+        id: "maren_workshop",
+        cx: 2,
+        cz: 2,
+        x: 34,
+        z: -44,
+        y: getRawHeight(34, -44),
+        radius: 16,
+      },
+    ];
+
+    const waystones = [
+      {
+        id: "act1_terraces",
+        cx: 1,
+        cz: 0,
+        x: -45,
+        z: 176,
+        y: getRawHeight(-45, 176),
+        rot: 0.4,
+      },
+      {
+        id: "act2_glade",
+        cx: 2,
+        cz: 0,
+        x: 5,
+        z: -18,
+        y: getRawHeight(5, -18),
+        rot: 1.2,
+      },
+      {
+        id: "act3_bay",
+        cx: 3,
+        cz: 0,
+        x: 232,
+        z: 86,
+        y: getRawHeight(232, 86),
+        rot: 2.35,
+      },
+      {
+        id: "act4_spires",
+        cx: 4,
+        cz: 0,
+        x: -24,
+        z: -212,
+        y: getRawHeight(-24, -212),
+        rot: 0.0,
+      },
+    ];
+
+    const lighthouses = [
+      {
+        id: "mirror_lighthouse",
+        cx: 1,
+        cz: 0,
+        x: ISLAND.seaStack.x,
+        z: ISLAND.seaStack.z,
+        y: getRawHeight(ISLAND.seaStack.x, ISLAND.seaStack.z),
+        rot: -0.95,
+      },
+    ];
+
+    // Place harbor dock cleanly along the inner Mirror-Tide shoreline facing east
+    let dock = null;
+    for (let t = 0; t <= 1; t += 0.015) {
+      const dx = lerp(155, 225, t);
+      const dz = lerp(74, 84, t);
+      const h = getRawHeight(dx, dz);
+      if (h >= 0.16 && h <= 0.65) {
+        dock = {
+          cx: 1,
+          cz: 0,
+          x: dx,
+          z: dz,
+          rot: 0.14,
+          seaAng: 0.14 + Math.PI * 0.5,
         };
+        // Ensure dock extends toward +Z in mesh local space rotated toward east (+X)
+        dock.seaAng = Math.atan2(86 - dz, 232 - dx);
+        dock.rot = dock.seaAng - Math.PI * 0.5;
+        break;
+      }
     }
-    villageCache.set(key, res);
-    return res;
+    if (!dock) {
+      dock = {
+        cx: 1,
+        cz: 0,
+        x: 184,
+        z: 78,
+        rot: -Math.PI * 0.5,
+        seaAng: 0.0,
+      };
+    }
+
+    poiCache = {
+      villages,
+      waystones,
+      lighthouses,
+      docks: [dock],
+    };
+    return poiCache;
   }
 
-  function findNearestInGrid(x, z, cellSize, range, getCell, filter) {
-    const cx = Math.floor(x / cellSize),
-      cz = Math.floor(z / cellSize);
+  function findNearestFromList(x, z, list, filter) {
     let best = null,
       bestD2 = 1e12;
-    for (let dx = -range; dx <= range; dx++)
-      for (let dz = -range; dz <= range; dz++) {
-        const item = getCell(cx + dx, cz + dz);
-        if (!item || (filter && !filter(item))) continue;
-        const d2 = (x - item.x) ** 2 + (z - item.z) ** 2;
-        if (d2 < bestD2) {
-          bestD2 = d2;
-          best = item;
-        }
+    for (const item of list) {
+      if (filter && !filter(item)) continue;
+      const d2 = (x - item.x) ** 2 + (z - item.z) ** 2;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = item;
       }
+    }
     return best ? { ...best, dist: Math.sqrt(bestD2) } : null;
   }
 
+  const getIslandVillages = () => getPOICache().villages;
+  const getIslandWaystones = () => getPOICache().waystones;
+  const getIslandLighthouses = () => getPOICache().lighthouses;
+  const getIslandDocks = () => getPOICache().docks;
+
   const getNearestVillage = (x, z) =>
-    findNearestInGrid(x, z, VILLAGE_CELL, 1, getVillageAtCell);
+    findNearestFromList(x, z, getIslandVillages());
   const getNearestWaystone = (x, z, onlyUndiscovered = false) =>
-    findNearestInGrid(
+    findNearestFromList(
       x,
       z,
-      WAYSTONE_CELL,
-      2,
-      getWaystoneAtCell,
+      getIslandWaystones(),
       (w) => !onlyUndiscovered || !discoveredWaystones.has(w.id),
     );
   const getNearestLighthouse = (x, z) =>
-    findNearestInGrid(x, z, LIGHTHOUSE_CELL, 2, getLighthouseAtCell);
+    findNearestFromList(x, z, getIslandLighthouses());
 
-  function getWaystoneAtCell(cx, cz) {
-    const key = `${cx},${cz}`;
-    if (waystoneCache.has(key)) return waystoneCache.get(key);
-    let res = null;
-    if (hash2D(cx, cz, 701) >= 0.25) {
-      const pad = 34;
-      const wx =
-        cx * WAYSTONE_CELL +
-        pad +
-        hash2D(cx, cz, 709) * (WAYSTONE_CELL - pad * 2);
-      const wz =
-        cz * WAYSTONE_CELL +
-        pad +
-        hash2D(cx, cz, 719) * (WAYSTONE_CELL - pad * 2);
-      const h = getRawHeight(wx, wz);
-      if (h >= 1.2 && h <= 19.0) {
-        const v = getNearestVillage(wx, wz);
-        if (!v || v.dist >= v.radius + 16)
-          res = {
-            id: key,
-            cx,
-            cz,
-            x: wx,
-            z: wz,
-            y: h,
-            rot: hash2D(cx, cz, 733) * Math.PI * 2,
-          };
-      }
-    }
-    waystoneCache.set(key, res);
-    return res;
-  }
-
-  function getLighthouseAtCell(cx, cz) {
-    const key = `${cx},${cz}`;
-    if (lighthouseCache.has(key)) return lighthouseCache.get(key);
-    let res = null;
-    if (hash2D(cx, cz, 1103) >= 0.28) {
-      const pad = 40;
-      const bx =
-        cx * LIGHTHOUSE_CELL +
-        pad +
-        hash2D(cx, cz, 1109) * (LIGHTHOUSE_CELL - pad * 2);
-      const bz =
-        cz * LIGHTHOUSE_CELL +
-        pad +
-        hash2D(cx, cz, 1117) * (LIGHTHOUSE_CELL - pad * 2);
-      for (let i = 0; i < 12; i++) {
-        const ang = (i / 12) * Math.PI * 2 + hash2D(cx, cz, 1123) * 6.28;
-        const r = (i % 3) * 32;
-        const lx = bx + Math.cos(ang) * r,
-          lz = bz + Math.sin(ang) * r;
-        const h = getRawHeight(lx, lz);
-        if (h < 0.9 || h > 5.8) continue;
-        const v = getNearestVillage(lx, lz);
-        if (v && v.dist < v.radius + 24) continue;
-        let oceanHits = 0;
-        for (let d = 0; d < 6; d++) {
-          const a = d * 1.0472;
-          if (
-            getRawHeight(lx + Math.cos(a) * 26, lz + Math.sin(a) * 26) <
-            WATER_LEVEL - 0.55
-          )
-            oceanHits++;
-        }
-        if (oceanHits >= 2) {
-          res = {
-            cx,
-            cz,
-            x: lx,
-            z: lz,
-            y: h,
-            rot: hash2D(cx, cz, 1129) * Math.PI * 2,
-          };
-          break;
-        }
-      }
-    }
-    lighthouseCache.set(key, res);
-    return res;
-  }
-
-  function getDockAtCell(cx, cz) {
-    const key = `${cx},${cz}`;
-    if (dockCache.has(key)) return dockCache.get(key);
-    let res = null;
-    if (hash2D(cx, cz, 1409) >= 0.32) {
-      const pad = 34;
-      const bx =
-        cx * DOCK_CELL + pad + hash2D(cx, cz, 1423) * (DOCK_CELL - pad * 2);
-      const bz =
-        cz * DOCK_CELL + pad + hash2D(cx, cz, 1433) * (DOCK_CELL - pad * 2);
-      for (let i = 0; i < 14; i++) {
-        const ang = (i / 14) * Math.PI * 2 + hash2D(cx, cz, 1447) * 6.28;
-        const r = (i % 4) * 22;
-        const dx = bx + Math.cos(ang) * r,
-          dz = bz + Math.sin(ang) * r;
-        const h = getRawHeight(dx, dz);
-        if (h < 0.12 || h > 0.72) continue;
-        let bestA = -1,
-          deepest = 0;
-        for (let d = 0; d < 8; d++) {
-          const a = d * Math.PI * 0.25;
-          const wh = getRawHeight(dx + Math.cos(a) * 14, dz + Math.sin(a) * 14);
-          if (wh < deepest) {
-            deepest = wh;
-            bestA = a;
-          }
-        }
-        if (bestA >= 0 && deepest < -0.75) {
-          res = {
-            cx,
-            cz,
-            x: dx,
-            z: dz,
-            rot: bestA - Math.PI * 0.5,
-            seaAng: bestA,
-          };
-          break;
-        }
-      }
-    }
-    dockCache.set(key, res);
-    return res;
-  }
-
-  const LORE_PREFIX = [
-    "Whispering",
-    "Ashen",
-    "Verdant",
-    "Tidebound",
-    "Starlit",
-    "Elder",
-    "Mistborn",
-    "Amber",
-    "Frost",
-    "Hollow",
-  ];
-  const LORE_NOUN = [
-    "Spire",
-    "Cairn",
-    "Monolith",
-    "Watch",
-    "Sanctum",
-    "Pillar",
-    "Reach",
-    "Vigil",
-    "Altar",
-    "Beacon",
-  ];
-  const LORE_LINES = [
-    "Where the canopy parts, the old mariners counted their seasons.",
-    "Carved when the shoreline lay a league further west.",
-    "A quiet resonance hums beneath the moss, warm to the touch.",
-    "The valley wind still carries the names of those who lit this stone.",
-    "Set upon the ridge to guide wanderers home through the blue hour.",
-    "Its runes remember storms that shaped these granite cliffs.",
-  ];
   function getWaystoneLore(w) {
-    const p = Math.floor(hash2D(w.cx, w.cz, 1201) * LORE_PREFIX.length);
-    const n = Math.floor(hash2D(w.cx, w.cz, 1213) * LORE_NOUN.length);
-    const l = Math.floor(hash2D(w.cx, w.cz, 1223) * LORE_LINES.length);
-    return {
-      title: `${LORE_PREFIX[p]} ${LORE_NOUN[n]}`,
-      text: `"${LORE_LINES[l]}"`,
-    };
+    return (
+      WAYSTONE_LORE[w.id] || {
+        title: "Ancient Waystone",
+        text: '"Warm limestone hums quietly beneath the sunlit moss."',
+      }
+    );
   }
 
   function getTerrainHeight(x, z) {
@@ -470,6 +519,11 @@
     if (v && v.dist < v.radius + 14) {
       const blend = 1.0 - smoothstep(v.radius * 0.58, v.radius + 14, v.dist);
       h = lerp(h, v.y, blend);
+    }
+    const w = getNearestWaystone(x, z);
+    if (w && w.dist < 6.5) {
+      const wb = 1.0 - smoothstep(2.5, 6.5, w.dist);
+      h = lerp(h, w.y, wb);
     }
     return h;
   }
@@ -640,10 +694,10 @@
       const pebble = smoothstep(0.08, 0.24, tileWorley(u, v, 18, 19).edge);
       const h = n * 0.8 + pebble * 0.2;
       return [
-        0.2 + h * 0.15,
-        0.23 + h * 0.18,
-        0.12 + h * 0.09,
-        0.9 - h * 0.14,
+        0.3 + h * 0.18,
+        0.34 + h * 0.2,
+        0.18 + h * 0.11,
+        0.88 - h * 0.14,
         h,
       ];
     });
@@ -681,8 +735,8 @@
     });
 
     textures.cottage = genPBRTex(gl, 512, 3.0, (u, v) => {
-      const warpU = (tileNoise(u, v, 8, 53) - 0.5) * 0.022;
-      const warpV = (tileNoise(u, v, 6, 55) - 0.5) * 0.016;
+      const warpU = (tileNoise(u, v, 8, 53) - 0.5) * 0.018;
+      const warpV = (tileNoise(u, v, 6, 55) - 0.5) * 0.014;
       const dU = Math.abs((((u + warpU) * 3) % 1) - 0.5);
       const dV = Math.abs(((v + warpV) % 1) - 0.5);
       const beam = dU > 0.445 || dV > 0.474 ? 0 : 1;
@@ -693,21 +747,20 @@
       if (!beam) {
         const grain = tileNoise(u, v, 64, 67);
         return [
-          0.16 + grain * 0.07,
-          0.11 + grain * 0.05,
-          0.07 + grain * 0.04,
-          0.86,
-          0.22 + grain * 0.18,
+          0.34 + grain * 0.1,
+          0.24 + grain * 0.08,
+          0.14 + grain * 0.05,
+          0.82,
+          0.26 + grain * 0.18,
         ];
       }
-      const grime = Math.max(0, 1 - (0.474 - dV) * 8.0) * 0.1;
-      const patch = 0.54 + weather * 0.24 - grime;
+      const patch = 0.74 + weather * 0.18;
       return [
-        patch * 1.04,
-        patch * 0.96,
-        patch * 0.83,
-        0.78 + weather * 0.14,
-        0.6 + weather * 0.24,
+        patch * 1.05,
+        patch * 0.99,
+        patch * 0.87,
+        0.74 + weather * 0.14,
+        0.64 + weather * 0.2,
       ];
     });
 
@@ -802,17 +855,17 @@
     textures.leaf = genCanvasTex(gl, 512, (ctx, s) => {
       const sc = s / 256;
       ctx.clearRect(0, 0, s, s);
-      for (let i = 0; i < 72; i++) {
+      for (let i = 0; i < 76; i++) {
         const a = i * 2.39996,
-          radNorm = Math.sqrt(i / 72),
+          radNorm = Math.sqrt(i / 76),
           r = radNorm * s * 0.42;
         const x = s * 0.5 + Math.cos(a) * r,
           y = s * 0.5 + Math.sin(a) * r;
-        const shade = 0.62 + radNorm * 0.48;
+        const shade = 0.76 + radNorm * 0.44;
         ctx.save();
         ctx.translate(x, y);
         ctx.rotate(a);
-        ctx.fillStyle = `rgb(${Math.round((52 + (i % 26)) * shade)},${Math.round((94 + (i % 32)) * shade)},${Math.round((38 + (i % 18)) * shade)})`;
+        ctx.fillStyle = `rgb(${Math.round((86 + (i % 34)) * shade)},${Math.round((136 + (i % 38)) * shade)},${Math.round((64 + (i % 24)) * shade)})`;
         ctx.beginPath();
         ctx.ellipse(0, 0, 21 * sc, 12 * sc, 0, 0, Math.PI * 2);
         ctx.fill();
@@ -822,7 +875,7 @@
 
     textures.fern = genCanvasTex(gl, 256, (ctx, s) => {
       ctx.clearRect(0, 0, s, s);
-      ctx.strokeStyle = "#325926";
+      ctx.strokeStyle = "#3e6e2e";
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.moveTo(s * 0.5, s * 0.96);
@@ -832,8 +885,8 @@
         const t = i / 18,
           y = s * (0.91 - t * 0.8),
           w = Math.sin(t * Math.PI) * s * 0.42 + 6;
-        const shade = 0.65 + t * 0.42;
-        ctx.fillStyle = `rgb(${Math.round((46 + (i % 16)) * shade)},${Math.round((98 + (i % 26)) * shade)},${Math.round((36 + (i % 14)) * shade)})`;
+        const shade = 0.72 + t * 0.42;
+        ctx.fillStyle = `rgb(${Math.round((58 + (i % 18)) * shade)},${Math.round((118 + (i % 28)) * shade)},${Math.round((46 + (i % 16)) * shade)})`;
         ctx.beginPath();
         ctx.ellipse(s * 0.5 - w * 0.48, y, w * 0.46, 3.8, -0.26, 0, Math.PI * 2);
         ctx.fill();
@@ -845,22 +898,22 @@
 
     textures.grass = genCanvasTex(gl, 256, (ctx, s) => {
       ctx.clearRect(0, 0, s, s);
-      for (let i = 0; i < 30; i++) {
-        const x = s * (0.1 + (i / 30) * 0.8),
+      for (let i = 0; i < 32; i++) {
+        const x = s * (0.08 + (i / 32) * 0.84),
           lean = (i % 2 ? 1 : -1) * (14 + (i % 5) * 9),
-          h = s * (0.55 + (i % 4) * 0.11);
+          h = s * (0.58 + (i % 4) * 0.1);
         const grad = ctx.createLinearGradient(x, s, x + lean, s - h);
         grad.addColorStop(
           0,
-          `rgb(${68 + (i % 12)},${74 + (i % 14)},${42 + (i % 8)})`,
+          `rgb(${92 + (i % 14)},${98 + (i % 16)},${50 + (i % 10)})`,
         );
         grad.addColorStop(
           0.35,
-          `rgb(${62 + (i % 16)},${88 + (i % 18)},${38 + (i % 12)})`,
+          `rgb(${108 + (i % 20)},${124 + (i % 20)},${54 + (i % 12)})`,
         );
         grad.addColorStop(
           1,
-          `rgb(${88 + (i % 24)},${124 + (i % 26)},${52 + (i % 16)})`,
+          `rgb(${156 + (i % 28)},${168 + (i % 26)},${74 + (i % 18)})`,
         );
         ctx.strokeStyle = grad;
         ctx.lineWidth = 5.5;
@@ -873,25 +926,23 @@
 
     textures.wildflower = genCanvasTex(gl, 256, (ctx, s) => {
       ctx.clearRect(0, 0, s, s);
-      // Slender meadow stems
-      for (let i = 0; i < 14; i++) {
-        const x = s * (0.14 + (i / 14) * 0.72),
+      for (let i = 0; i < 16; i++) {
+        const x = s * (0.12 + (i / 16) * 0.76),
           lean = (i % 2 ? 1 : -1) * (10 + (i % 4) * 8),
           h = s * (0.58 + (i % 3) * 0.12);
-        ctx.strokeStyle = `rgb(${48 + (i % 14)},${92 + (i % 22)},${34 + (i % 12)})`;
+        ctx.strokeStyle = `rgb(${70 + (i % 16)},${118 + (i % 22)},${52 + (i % 12)})`;
         ctx.lineWidth = 3.5;
         ctx.beginPath();
         ctx.moveTo(x, s);
         ctx.quadraticCurveTo(x + lean * 0.45, s - h * 0.5, x + lean, s - h);
         ctx.stroke();
-        // High-contrast wildflower blossoms at stem tips
         const bx = x + lean,
           by = s - h;
         const palette = [
-          ["#ffd83d", "#b87408"], // Buttercup gold
-          ["#f8f4e8", "#e5a922"], // Meadow daisy
-          ["#b68cff", "#5c369c"], // Highland heather
-          ["#78b4ff", "#2e5cb8"], // Cornflower blue
+          ["#fdfcf7", "#f2b830"], // White wildflower (dominant)
+          ["#fdfcf7", "#eab308"], // Crisp meadow daisy
+          ["#ffe268", "#c88612"], // Sunlit buttercup
+          ["#9fd3ff", "#3b76cc"], // Sky alpine bellflower
         ];
         const [petal, center] = palette[i % palette.length];
         ctx.fillStyle = petal;
@@ -899,10 +950,10 @@
           const a = (p / 5) * Math.PI * 2 + i * 0.4;
           ctx.beginPath();
           ctx.ellipse(
-            bx + Math.cos(a) * 6.2,
-            by + Math.sin(a) * 6.2,
-            5.2,
-            3.4,
+            bx + Math.cos(a) * 6.4,
+            by + Math.sin(a) * 6.4,
+            5.4,
+            3.5,
             a,
             0,
             Math.PI * 2,
@@ -911,7 +962,7 @@
         }
         ctx.fillStyle = center;
         ctx.beginPath();
-        ctx.arc(bx, by, 3.3, 0, Math.PI * 2);
+        ctx.arc(bx, by, 3.4, 0, Math.PI * 2);
         ctx.fill();
       }
     });
@@ -936,14 +987,14 @@
 
     textures.decidImp = genCanvasTex(gl, 128, (ctx, s) => {
       ctx.clearRect(0, 0, s, s);
-      ctx.fillStyle = "#442c1c";
-      ctx.fillRect(s * 0.45, s * 0.44, s * 0.1, s * 0.56);
+      ctx.fillStyle = "#c8cec8";
+      ctx.fillRect(s * 0.455, s * 0.36, s * 0.09, s * 0.64);
       const blobs = [
-        [0.5, 0.34, 0.26, "#3b682c"],
-        [0.32, 0.42, 0.2, "#325824"],
-        [0.68, 0.42, 0.2, "#467634"],
-        [0.42, 0.24, 0.19, "#4c7e38"],
-        [0.58, 0.26, 0.18, "#3e6c2e"],
+        [0.5, 0.28, 0.25, "#74aa62"],
+        [0.32, 0.36, 0.19, "#609652"],
+        [0.68, 0.36, 0.19, "#88bd6c"],
+        [0.42, 0.18, 0.18, "#9ec96e"],
+        [0.58, 0.2, 0.17, "#7eb464"],
       ];
       for (const [bx, by, br, col] of blobs) {
         ctx.fillStyle = col;
@@ -1446,26 +1497,26 @@
     }
     meshes.coniferFoliage = b.build();
 
-    // Deciduous Trunk (slimmer trunk + 4 primary branches) & Cupped Leaf Clusters
+    // Cathedral Silver-Birch Deciduous Trunk & Elevated Luminous Canopy Clusters
     b = makeBuilder(gl);
-    b.tube(8, 6, 0.26, 0.1, 5.6, 0.2, 0.14, -0.35, 0.22, 1.32);
-    b.tube(6, 3, 0.11, 0.04, 2.9, 1.35, 0.45, 3.8, 0.42, 1.12);
-    b.tube(6, 3, 0.1, 0.04, 2.7, -1.15, -0.78, 4.1, 0.45, 1.12);
-    b.tube(6, 3, 0.09, 0.03, 2.5, -0.62, 1.22, 4.3, 0.48, 1.1);
-    b.tube(6, 3, 0.09, 0.03, 2.4, 0.72, -1.12, 4.5, 0.48, 1.1);
+    b.tube(8, 7, 0.25, 0.085, 7.8, 0.16, 0.12, -0.35, 0.24, 1.32);
+    b.tube(6, 3, 0.1, 0.035, 3.1, 1.4, 0.45, 5.4, 0.44, 1.12);
+    b.tube(6, 3, 0.095, 0.035, 2.9, -1.2, -0.78, 5.7, 0.46, 1.12);
+    b.tube(6, 3, 0.085, 0.03, 2.7, -0.62, 1.25, 5.9, 0.5, 1.1);
+    b.tube(6, 3, 0.085, 0.03, 2.6, 0.72, -1.15, 6.2, 0.5, 1.1);
     meshes.decidTrunk = b.build();
 
     b = makeBuilder(gl);
     for (let i = 0; i < 16; i++) {
       const a = i * 2.39996,
-        r = 0.55 + (i % 4) * 0.65,
-        y = 4.6 + (i % 3) * 1.18;
+        r = 0.6 + (i % 4) * 0.72,
+        y = 6.3 + (i % 3) * 1.28;
       b.curvedCard(
         Math.cos(a) * r,
         y,
         Math.sin(a) * r,
-        3.1,
-        2.8,
+        3.25,
+        2.9,
         a,
         0.38,
         0.16,
@@ -1519,8 +1570,8 @@
         0,
         0,
         0,
-        0.92,
-        0.78,
+        1.05,
+        1.08,
         (i * Math.PI) / 3 + 0.25,
         0.14,
         0.82,
@@ -1540,7 +1591,7 @@
       return ib.build();
     };
     meshes.coniferImpostor = buildImpostor(3.4, 12.6);
-    meshes.decidImpostor = buildImpostor(6.4, 9.8);
+    meshes.decidImpostor = buildImpostor(6.8, 11.4);
 
     // Cottage Body (Stone Plinth, Walls, Corner Timbers, Overhanging Roof, Chimney Cap, Door Frame)
     b = makeBuilder(gl);
@@ -1658,72 +1709,68 @@
   function populateChunkProps(cx, cz, ox, oz, pushInst, colliders) {
     const inChunk = (x, z) =>
       x >= ox && x < ox + CHUNK_SIZE && z >= oz && z < oz + CHUNK_SIZE;
-    const forEachInChunk = (cellSize, getCell, fn, checkBounds = true) => {
-      const ccx = Math.floor((ox + CHUNK_SIZE * 0.5) / cellSize),
-        ccz = Math.floor((oz + CHUNK_SIZE * 0.5) / cellSize);
-      for (let dx = -1; dx <= 1; dx++)
-        for (let dz = -1; dz <= 1; dz++) {
-          const item = getCell(ccx + dx, ccz + dz);
-          if (item && (!checkBounds || inChunk(item.x, item.z))) fn(item);
-        }
-    };
+    const chunkMidX = ox + CHUNK_SIZE * 0.5;
+    const chunkMidZ = oz + CHUNK_SIZE * 0.5;
 
-    // Villages (Organic Ring Layout with Jitter & Slope Check)
-    forEachInChunk(
-      VILLAGE_CELL,
-      getVillageAtCell,
-      (v) => {
-        if (inChunk(v.x, v.z)) {
-          pushInst(
-            "campfires",
-            v.x,
-            getTerrainHeight(v.x, v.z),
-            v.z,
-            1.0,
-            0,
-            0,
-            0.5,
-          );
-          colliders.push({ x: v.x, z: v.z, r: 1.05 });
-        }
-        for (let i = 0; i < 6; i++) {
-          const a =
-            (i / 6) * Math.PI * 2 + (hash2D(v.cx, v.cz, 601 + i) - 0.5) * 0.52;
-          const rad = 10.8 + hash2D(v.cx, v.cz, 619 + i) * (v.radius - 11.5);
-          const hx = v.x + Math.cos(a) * rad,
-            hz = v.z + Math.sin(a) * rad;
-          if (inChunk(hx, hz)) {
-            const hy = getTerrainHeight(hx, hz),
-              hn = getTerrainNormal(hx, hz);
-            if (hy > WATER_LEVEL + 0.8 && hn[1] >= 0.82) {
-              const sc = 0.88 + hash2D(v.cx, v.cz, 641 + i) * 0.3;
-              const rotJitter = (hash2D(v.cx, v.cz, 647 + i) - 0.5) * 0.28;
-              pushInst(
-                "cottages",
-                hx,
-                hy,
-                hz,
-                sc,
-                a + Math.PI * 0.5 + rotJitter,
-                0,
-                hash2D(v.cx, v.cz, 653 + i),
-              );
-              colliders.push({ x: hx, z: hz, r: 2.8 * sc });
-            }
-          }
-          const lx = v.x + Math.cos(a + 0.32) * 7.8,
-            lz = v.z + Math.sin(a + 0.32) * 7.8;
-          if (inChunk(lx, lz)) {
-            pushInst("lamps", lx, getTerrainHeight(lx, lz), lz, 1.0, a, 0, 0.5);
-            colliders.push({ x: lx, z: lz, r: 0.35 });
+    // Villages (Curated Sanctuary Settlements)
+    for (const v of getIslandVillages()) {
+      if (
+        Math.abs(v.x - chunkMidX) > CHUNK_SIZE + v.radius + 8 ||
+        Math.abs(v.z - chunkMidZ) > CHUNK_SIZE + v.radius + 8
+      )
+        continue;
+      if (inChunk(v.x, v.z)) {
+        pushInst(
+          "campfires",
+          v.x,
+          getTerrainHeight(v.x, v.z),
+          v.z,
+          1.0,
+          0,
+          0,
+          0.5,
+        );
+        colliders.push({ x: v.x, z: v.z, r: 1.05 });
+      }
+      const count = v.radius < 20 ? 3 : 6;
+      for (let i = 0; i < count; i++) {
+        const a =
+          (i / count) * Math.PI * 2 +
+          (hash2D(v.cx, v.cz, 601 + i) - 0.5) * 0.45;
+        const rad = 9.5 + hash2D(v.cx, v.cz, 619 + i) * (v.radius - 10.5);
+        const hx = v.x + Math.cos(a) * rad,
+          hz = v.z + Math.sin(a) * rad;
+        if (inChunk(hx, hz)) {
+          const hy = getTerrainHeight(hx, hz),
+            hn = getTerrainNormal(hx, hz);
+          if (hy > WATER_LEVEL + 0.8 && hn[1] >= 0.82) {
+            const sc = 0.88 + hash2D(v.cx, v.cz, 641 + i) * 0.28;
+            const rotJitter = (hash2D(v.cx, v.cz, 647 + i) - 0.5) * 0.28;
+            pushInst(
+              "cottages",
+              hx,
+              hy,
+              hz,
+              sc,
+              a + Math.PI * 0.5 + rotJitter,
+              0,
+              hash2D(v.cx, v.cz, 653 + i),
+            );
+            colliders.push({ x: hx, z: hz, r: 2.8 * sc });
           }
         }
-      },
-      false,
-    );
+        const lx = v.x + Math.cos(a + 0.32) * 7.4,
+          lz = v.z + Math.sin(a + 0.32) * 7.4;
+        if (inChunk(lx, lz)) {
+          pushInst("lamps", lx, getTerrainHeight(lx, lz), lz, 1.0, a, 0, 0.5);
+          colliders.push({ x: lx, z: lz, r: 0.35 });
+        }
+      }
+    }
 
-    // Ancient Waystones, Coastal Lighthouses, Wooden Docks & Sailboats
-    forEachInChunk(WAYSTONE_CELL, getWaystoneAtCell, (w) => {
+    // 4 Canonical Sanctuary Waystones, Sea-Stack Lighthouse, Harbor Dock & Sailboat
+    for (const w of getIslandWaystones()) {
+      if (!inChunk(w.x, w.z)) continue;
       pushInst(
         "waystones",
         w.x,
@@ -1736,8 +1783,9 @@
         discoveredWaystones.has(w.id) ? 1.0 : 0.0,
       );
       colliders.push({ x: w.x, z: w.z, r: 1.25 });
-    });
-    forEachInChunk(LIGHTHOUSE_CELL, getLighthouseAtCell, (lh) => {
+    }
+    for (const lh of getIslandLighthouses()) {
+      if (!inChunk(lh.x, lh.z)) continue;
       pushInst(
         "lighthouses",
         lh.x,
@@ -1749,97 +1797,125 @@
         0.5,
       );
       colliders.push({ x: lh.x, z: lh.z, r: 2.55 });
-    });
-    forEachInChunk(DOCK_CELL, getDockAtCell, (dk) => {
-      pushInst("docks", dk.x, WATER_LEVEL, dk.z, 1.0, dk.rot, 0, 0.5);
+    }
+    for (const dk of getIslandDocks()) {
+      if (inChunk(dk.x, dk.z)) {
+        pushInst("docks", dk.x, WATER_LEVEL, dk.z, 1.0, dk.rot, 0, 0.5);
+      }
       const bx =
         dk.x + Math.cos(dk.seaAng) * 14.2 + Math.cos(dk.seaAng + 1.57) * 3.4;
       const bz =
         dk.z + Math.sin(dk.seaAng) * 14.2 + Math.sin(dk.seaAng + 1.57) * 3.4;
-      pushInst("boats", bx, WATER_LEVEL, bz, 1.05, dk.rot + 0.45, 0, 0.7);
-    });
+      if (inChunk(bx, bz)) {
+        pushInst("boats", bx, WATER_LEVEL, bz, 1.05, dk.rot + 0.45, 0, 0.7);
+      }
+    }
 
-    // Organic Flora: Grove Clustering + Tree-Base Micro-Clustering
-    for (let i = 0; i < 28; i++) {
+    const midClim = getClimate(chunkMidX, chunkMidZ);
+    if (midClim.islandMask < 0.03) return;
+
+    // Organic Flora: Cathedral Silver-White Glade Groves, Open Terraces & Alpine Pines
+    for (let i = 0; i < 30; i++) {
       const rx = hash2D(cx * 31 + i, cz * 17, 811),
         rz = hash2D(cx * 19, cz * 29 + i, 823);
       const x = ox + rx * CHUNK_SIZE,
         z = oz + rz * CHUNK_SIZE;
+      const c = getClimate(x, z);
+      if (c.islandMask < 0.08 || c.poolMask > 0.45) continue;
       const h = getTerrainHeight(x, z),
         n = getTerrainNormal(x, z);
       if (h < WATER_LEVEL + 0.85 || n[1] < 0.76) continue;
+      if (c.wSpires > 0.35 && h > 46.0) continue;
       const v = getNearestVillage(x, z);
       if (v && v.dist < v.radius + 3.5) continue;
       const w = getNearestWaystone(x, z);
-      if (w && w.dist < 5.2) continue;
+      if (w && w.dist < 6.0) continue;
       const lh = getNearestLighthouse(x, z);
-      if (lh && lh.dist < 7.5) continue;
+      if (lh && lh.dist < 8.0) continue;
 
-      const c = getClimate(x, z);
       const rawForest = fbm2D(x * 0.018, z * 0.018, 2, 809);
-      const sparseWeight = clamp(c.wDolomites + c.wMoorland, 0, 1);
-      const forestMask = lerp(
-        smoothstep(0.32, 0.68, rawForest),
-        smoothstep(0.56, 0.72, rawForest),
-        sparseWeight,
-      );
-      const woodDens = c.moisture * 0.75 + forestMask * 0.65;
-      const sparseDens = forestMask * (0.65 + c.moisture * 0.55);
-      const dens = lerp(woodDens, sparseDens, sparseWeight) - (h > 26.0 ? 0.75 : 0);
+      const isGlade = c.wGlade > 0.35;
+      const isTerrace = c.wTerraces > 0.35;
+      const isBay = c.wBay > 0.35;
+
+      let dens;
+      if (isGlade) {
+        dens = 0.62 + smoothstep(0.28, 0.68, rawForest) * 0.32;
+      } else if (isTerrace) {
+        // Keep central terrace amphitheater vistas open; cluster light groves near flanks/hamlet
+        const sightDist = Math.hypot(x + 54, z - 190);
+        const sightClear = smoothstep(32, 78, sightDist);
+        dens = smoothstep(0.56, 0.76, rawForest) * 0.42 * sightClear;
+      } else if (isBay) {
+        dens = h > 3.5 ? smoothstep(0.52, 0.74, rawForest) * 0.38 : 0.0;
+      } else {
+        dens =
+          smoothstep(0.54, 0.76, rawForest) *
+          0.45 *
+          (1.0 - smoothstep(34, 46, h));
+      }
       if (hash2D(cx * 7 + i, cz * 13 + i, 839) > dens) continue;
 
-      const sc = 0.72 + hash2D(cx + i, cz - i, 853) * 0.72;
-      const rot = hash2D(cx - i, cz + i, 863) * Math.PI * 2;
       const seed = hash2D(cx + i * 3, cz + i * 5, 877);
-      const isConifer =
-        c.wMoorland > 0.45
-          ? seed > 0.72
-          : c.wDolomites > 0.45
-            ? h > 5.5 || c.temp < 0.55 || seed > 0.25
-            : h > 8.5 || c.temp < 0.45 || seed > 0.46;
-      const tint =
-        c.wMoorland > 0.45 && !isConifer
-          ? 0.88
-          : h > 24.0 || c.temp < 0.34
-            ? 0.12
-            : c.temp < 0.52 && c.moisture < 0.58
-              ? 0.88
-              : 0.45;
-      const isDeadwood =
-        (dens > 0.62 || h > 11.2) &&
-        hash2D(cx + i * 7, cz - i * 3, 889) < (h > 11.2 ? 0.22 : 0.09);
-      if (isDeadwood) {
-        pushInst("snags", x, h, z, sc * 0.92, rot, -0.5, seed);
-      } else {
-        pushInst(isConifer ? "conifers" : "decids", x, h, z, sc, rot, tint, seed);
-      }
-      colliders.push({ x, z, r: 0.44 * sc });
+      const rot = hash2D(cx - i, cz + i, 863) * Math.PI * 2;
+      const isConifer = isGlade
+        ? seed > 0.84
+        : isBay || c.wSpires > 0.35
+          ? seed > 0.18
+          : seed > 0.56;
 
-      // Micro-cluster ferns around tree bases
-      if (h < 12.5 && hash2D(cx + i, cz + i, 881) < 0.55) {
+      if (isGlade && !isConifer) {
+        const sc = 1.05 + hash2D(cx + i, cz - i, 853) * 0.6;
+        const tint = 0.55 + seed * 0.4; // sage to sunlit gold
+        pushInst("decids", x, h, z, sc, rot, tint, seed, 1.0);
+        colliders.push({ x, z, r: 0.46 * sc });
+      } else {
+        const sc = 0.72 + hash2D(cx + i, cz - i, 853) * 0.68;
+        const tint = isConifer ? 0.35 + seed * 0.25 : 0.45 + seed * 0.42;
+        pushInst(
+          isConifer ? "conifers" : "decids",
+          x,
+          h,
+          z,
+          sc,
+          rot,
+          tint,
+          seed,
+          0.0,
+        );
+        colliders.push({ x, z, r: 0.44 * sc });
+      }
+
+      // Micro-cluster lush ferns around glade & woodland tree bases
+      if ((isGlade || h < 14.0) && hash2D(cx + i, cz + i, 881) < (isGlade ? 0.72 : 0.48)) {
         const fa = hash2D(cx * 5 + i, cz, 883) * Math.PI * 2;
         const fr = 1.1 + hash2D(cx, cz * 5 + i, 887) * 1.4;
         const fx = x + Math.cos(fa) * fr,
           fz = z + Math.sin(fa) * fr;
         if (inChunk(fx, fz)) {
-          pushInst(
-            "ferns",
-            fx,
-            getTerrainHeight(fx, fz),
-            fz,
-            0.75 + seed * 0.45,
-            fa,
-            0.46,
-            seed,
-          );
+          const fc = getClimate(fx, fz);
+          if (fc.poolMask <= 0.45) {
+            pushInst(
+              "ferns",
+              fx,
+              getTerrainHeight(fx, fz),
+              fz,
+              0.78 + seed * 0.48,
+              fa,
+              0.46,
+              seed,
+            );
+          }
         }
       }
     }
 
-    // Clustered Rock Outcrops (1 primary boulder + 2-3 smaller satellites)
+    // Clustered Rock Outcrops (Basalt on Bay Cliffs, Pale Limestone on Spires & Terraces)
     for (let i = 0; i < 10; i++) {
       const x = ox + hash2D(cx * 11 + i, cz, 907) * CHUNK_SIZE,
         z = oz + hash2D(cx, cz * 13 + i, 919) * CHUNK_SIZE;
+      const c = getClimate(x, z);
+      if (c.islandMask < 0.08 || c.poolMask > 0.45) continue;
       const h = getTerrainHeight(x, z),
         n = getTerrainNormal(x, z);
       if (h < WATER_LEVEL + 0.12) continue;
@@ -1847,10 +1923,11 @@
       if (v && v.dist < v.radius) continue;
       const isCoastal = h < WATER_LEVEL + 1.8;
       const isSteep = n[1] < 0.88;
-      const rockChance = getClimate(x, z).wMoorland > 0.4 ? 0.62 : 0.35;
+      const rockChance = c.wBay > 0.4 || c.wSpires > 0.4 ? 0.52 : 0.28;
       if (!isCoastal && !isSteep && hash2D(cx * 3 + i, cz * 7, 923) > rockChance)
         continue;
-      const sc = 0.68 + hash2D(cx + i, cz + i, 929) * 1.12;
+      const sc = 0.68 + hash2D(cx + i, cz + i, 929) * 1.08;
+      const rockTint = c.wBay > 0.45 ? 0.15 : c.wSpires > 0.4 ? 0.82 : 0.62;
       pushInst(
         "boulders",
         x,
@@ -1858,7 +1935,7 @@
         z,
         sc,
         hash2D(cx - i, cz, 937) * 6.28,
-        0.5,
+        rockTint,
         hash2D(cx, cz - i, 941),
       );
       colliders.push({ x, z, r: 0.88 * sc });
@@ -1879,16 +1956,18 @@
           sz,
           ssc,
           sa + 1.1,
-          0.5,
+          rockTint,
           hash2D(cx + k, cz - i, 951),
         );
       }
     }
 
-    // Shoreline High-Tide Driftwood Logs (WATER_LEVEL + 0.35m to 0.65m)
-    for (let i = 0; i < 10; i++) {
+    // Shoreline Driftwood (outside mirror-tide sand flats)
+    for (let i = 0; i < 6; i++) {
       const x = ox + hash2D(cx * 17 + i, cz + 3, 955) * CHUNK_SIZE,
         z = oz + hash2D(cx + 5, cz * 19 + i, 957) * CHUNK_SIZE;
+      const c = getClimate(x, z);
+      if (c.islandMask < 0.08 || c.wBay > 0.45 || c.poolMask > 0.35) continue;
       const h = getTerrainHeight(x, z),
         n = getTerrainNormal(x, z);
       if (h < WATER_LEVEL + 0.35 || h > WATER_LEVEL + 0.65 || n[1] < 0.88)
@@ -1900,41 +1979,63 @@
         x,
         h - 0.04,
         z,
-        0.75 + hash2D(cx + i, cz, 959) * 0.6,
+        0.75 + hash2D(cx + i, cz, 959) * 0.55,
         hash2D(cx, cz + i, 961) * Math.PI * 2,
         -0.5,
         hash2D(cx - i, cz + i, 963),
       );
     }
 
-    // Ground Cover (Dense Grass, Ferns & Open-Meadow Wildflowers)
-    for (let i = 0; i < 80; i++) {
+    // Ground Cover: Waist-High Golden Terrace Grass, White Wildflowers, Glade Ferns & Alpine Plateaus
+    const coverCount = midClim.wTerraces > 0.35 ? 110 : 80;
+    for (let i = 0; i < coverCount; i++) {
       const x = ox + hash2D(cx * 23 + i, cz, 953) * CHUNK_SIZE,
         z = oz + hash2D(cx, cz * 29 + i, 967) * CHUNK_SIZE;
+      const c = getClimate(x, z);
+      if (c.islandMask < 0.08 || c.poolMask > 0.45) continue;
       const h = getTerrainHeight(x, z),
         n = getTerrainNormal(x, z);
-      if (h < WATER_LEVEL + 0.7 || h > 26.0 || n[1] < 0.82) continue;
+      if (h < WATER_LEVEL + 0.55 || h > 56.0 || n[1] < 0.86) continue;
       const v = getNearestVillage(x, z);
       if (v && v.dist < v.radius * 0.85) continue;
       const w = getNearestWaystone(x, z);
-      if (w && w.dist < 3.5) continue;
-      const c = getClimate(x, z);
-      const rawForest = fbm2D(x * 0.018, z * 0.018, 2, 809);
-      const sparseWeight = clamp(c.wDolomites + c.wMoorland, 0, 1);
-      const forestMask = lerp(
-        smoothstep(0.32, 0.68, rawForest),
-        smoothstep(0.56, 0.72, rawForest),
-        sparseWeight,
-      );
-      const isMeadowClearing =
-        c.temp > 0.55 && c.moisture < 0.52 && forestMask < 0.38;
-      const sc = 0.68 + hash2D(cx + i, cz, 977) * 0.75;
-      const kind =
-        i < 12
-          ? "ferns"
-          : isMeadowClearing && i < 32
-            ? "wildflowers"
-            : "grasses";
+      if (w && w.dist < 3.6) continue;
+
+      const isTerrace = c.wTerraces > 0.35;
+      const isGlade = c.wGlade > 0.35;
+      const isSpires = c.wSpires > 0.35;
+      const seed = hash2D(cx + i, cz - i, 991);
+
+      let kind = "grasses";
+      let sc = 0.75 + hash2D(cx + i, cz, 977) * 0.72;
+      let tint = 0.48;
+
+      if (isTerrace) {
+        if (i % 5 === 0) {
+          kind = "wildflowers";
+          sc = 0.85 + hash2D(cx + i, cz, 977) * 0.55;
+        } else {
+          kind = "grasses";
+          sc = 1.15 + hash2D(cx + i, cz, 977) * 0.6;
+          tint = 0.85 + seed * 0.13;
+        }
+      } else if (isGlade) {
+        if (i < 22 || c.poolMask > 0.15) {
+          kind = i % 3 === 0 ? "wildflowers" : "ferns";
+          sc = 0.85 + hash2D(cx + i, cz, 977) * 0.5;
+        } else {
+          kind = "grasses";
+          tint = 0.42 + seed * 0.18;
+        }
+      } else if (isSpires) {
+        kind = i % 2 === 0 ? "wildflowers" : "grasses";
+        sc = 0.7 + hash2D(cx + i, cz, 977) * 0.55;
+        tint = 0.6 + seed * 0.2;
+      } else {
+        if (i < 10) kind = "ferns";
+        else if (i < 24) kind = "wildflowers";
+      }
+
       pushInst(
         kind,
         x,
@@ -1942,49 +2043,45 @@
         z,
         sc,
         hash2D(cx, cz + i, 983) * 6.28,
-        0.48,
-        hash2D(cx + i, cz - i, 991),
+        tint,
+        seed,
       );
     }
 
-    // Lone Alpine Barns / Cottages scattered across open meadows
-    if (hash2D(cx, cz, 733) < 0.14) {
+    // Lone Ivy-Draped Terracotta Cottages on Scenic Terrace & Alpine Overlooks
+    if (hash2D(cx, cz, 733) < 0.16) {
       const bx = ox + (0.2 + hash2D(cx * 3, cz * 7, 739) * 0.6) * CHUNK_SIZE;
       const bz = oz + (0.2 + hash2D(cx * 7, cz * 3, 743) * 0.6) * CHUNK_SIZE;
-      const bh = getTerrainHeight(bx, bz);
-      const bn = getTerrainNormal(bx, bz);
-      const bv = getNearestVillage(bx, bz);
-      const bw = getNearestWaystone(bx, bz);
-      const blh = getNearestLighthouse(bx, bz);
       const bc = getClimate(bx, bz);
-      const bForest = smoothstep(
-        0.56,
-        0.72,
-        fbm2D(bx * 0.018, bz * 0.018, 2, 809),
-      );
-      if (
-        (bc.wDolomites > 0.35 || bc.wMoorland > 0.35) &&
-        bh >= WATER_LEVEL + 1.5 &&
-        bh <= 24.0 &&
-        bn[1] >= 0.88 &&
-        bForest < 0.22 &&
-        (!bv || bv.dist > bv.radius + 14.0) &&
-        (!bw || bw.dist > 8.0) &&
-        (!blh || blh.dist > 10.0)
-      ) {
-        const bsc = 0.68 + hash2D(cx, cz, 751) * 0.22;
-        const brot = hash2D(cx + 5, cz - 5, 757) * Math.PI * 2;
-        pushInst(
-          "cottages",
-          bx,
-          bh,
-          bz,
-          bsc,
-          brot,
-          0,
-          hash2D(cx, cz, 761),
-        );
-        colliders.push({ x: bx, z: bz, r: 2.8 * bsc });
+      if (bc.islandMask >= 0.25 && bc.poolMask <= 0.2) {
+        const bh = getTerrainHeight(bx, bz);
+        const bn = getTerrainNormal(bx, bz);
+        const bv = getNearestVillage(bx, bz);
+        const bw = getNearestWaystone(bx, bz);
+        const blh = getNearestLighthouse(bx, bz);
+        if (
+          (bc.wTerraces > 0.45 || bc.wSpires > 0.45) &&
+          bh >= WATER_LEVEL + 2.0 &&
+          bh <= 48.0 &&
+          bn[1] >= 0.9 &&
+          (!bv || bv.dist > bv.radius + 14.0) &&
+          (!bw || bw.dist > 8.5) &&
+          (!blh || blh.dist > 10.0)
+        ) {
+          const bsc = 0.72 + hash2D(cx, cz, 751) * 0.22;
+          const brot = hash2D(cx + 5, cz - 5, 757) * Math.PI * 2;
+          pushInst(
+            "cottages",
+            bx,
+            bh,
+            bz,
+            bsc,
+            brot,
+            0,
+            hash2D(cx, cz, 761),
+          );
+          colliders.push({ x: bx, z: bz, r: 2.8 * bsc });
+        }
       }
     }
   }
@@ -1995,10 +2092,7 @@
     smoothstep,
     WATER_LEVEL,
     CHUNK_SIZE,
-    VILLAGE_CELL,
-    WAYSTONE_CELL,
-    LIGHTHOUSE_CELL,
-    DOCK_CELL,
+    ISLAND,
     PROP_TYPES,
     discoveredWaystones,
     hash2D,
@@ -2008,14 +2102,13 @@
     getRegionInfo,
     getBiomeName,
     getRawHeight,
-    getVillageAtCell,
-    findNearestInGrid,
+    getIslandVillages,
+    getIslandWaystones,
+    getIslandLighthouses,
+    getIslandDocks,
     getNearestVillage,
-    getWaystoneAtCell,
     getNearestWaystone,
-    getLighthouseAtCell,
     getNearestLighthouse,
-    getDockAtCell,
     getWaystoneLore,
     getTerrainHeight,
     getTerrainNormal,

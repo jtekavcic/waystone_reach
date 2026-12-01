@@ -8,6 +8,7 @@
     smoothstep,
     WATER_LEVEL,
     CHUNK_SIZE,
+    ISLAND,
     PROP_TYPES,
     discoveredWaystones,
     hash2D,
@@ -15,6 +16,7 @@
     getClimate,
     getRegionInfo,
     getBiomeName,
+    getIslandWaystones,
     getNearestVillage,
     getNearestWaystone,
     getNearestLighthouse,
@@ -175,54 +177,54 @@
   // ─── Presets & State ────────────────────────────────────────────────────
   const ATMOS = {
     golden: {
-      sunElev: 0.21,
-      sunAz: 0.85,
-      sunCol: [2.85, 1.72, 0.88],
-      zenith: [0.17, 0.31, 0.56],
-      horizon: [0.96, 0.63, 0.38],
-      fog: [0.76, 0.58, 0.44],
-      fogDensity: 0.0048,
-      exp: 1.02,
+      sunElev: 0.28,
+      sunAz: 0.92,
+      sunCol: [2.95, 2.22, 1.38],
+      zenith: [0.14, 0.42, 0.84],
+      horizon: [0.98, 0.78, 0.56],
+      fog: [0.80, 0.76, 0.68],
+      fogDensity: 0.0030,
+      exp: 1.04,
     },
     morning: {
-      sunElev: 0.36,
-      sunAz: 1.35,
-      sunCol: [2.55, 2.28, 1.95],
-      zenith: [0.22, 0.44, 0.78],
-      horizon: [0.74, 0.85, 0.96],
-      fog: [0.66, 0.76, 0.84],
-      fogDensity: 0.0044,
-      exp: 1.0,
+      sunElev: 0.42,
+      sunAz: 1.32,
+      sunCol: [2.72, 2.46, 2.08],
+      zenith: [0.18, 0.48, 0.88],
+      horizon: [0.80, 0.90, 0.98],
+      fog: [0.74, 0.84, 0.92],
+      fogDensity: 0.0032,
+      exp: 1.02,
     },
     noon: {
       sunElev: 1.05,
-      sunAz: 0.65,
-      sunCol: [2.65, 2.55, 2.38],
-      zenith: [0.16, 0.41, 0.82],
-      horizon: [0.66, 0.82, 0.96],
-      fog: [0.62, 0.74, 0.86],
-      fogDensity: 0.003,
-      exp: 0.92,
+      sunAz: 0.68,
+      sunCol: [2.85, 2.72, 2.48],
+      zenith: [0.12, 0.44, 0.90],
+      horizon: [0.72, 0.88, 0.98],
+      fog: [0.70, 0.82, 0.92],
+      fogDensity: 0.0022,
+      exp: 0.95,
     },
     overcast: {
       sunElev: 0.58,
       sunAz: 1.15,
-      sunCol: [1.25, 1.32, 1.4],
-      zenith: [0.34, 0.39, 0.45],
-      horizon: [0.58, 0.62, 0.66],
-      fog: [0.5, 0.54, 0.58],
-      fogDensity: 0.0072,
-      exp: 1.04,
+      sunCol: [1.52, 1.56, 1.62],
+      zenith: [0.38, 0.45, 0.56],
+      horizon: [0.68, 0.72, 0.78],
+      fog: [0.62, 0.66, 0.72],
+      fogDensity: 0.0056,
+      exp: 1.06,
     },
     blue: {
-      sunElev: 0.03,
+      sunElev: 0.05,
       sunAz: 0.55,
-      sunCol: [0.62, 0.76, 1.25],
-      zenith: [0.03, 0.06, 0.14],
-      horizon: [0.13, 0.22, 0.38],
-      fog: [0.09, 0.15, 0.25],
-      fogDensity: 0.0064,
-      exp: 1.18,
+      sunCol: [0.88, 0.94, 1.38],
+      zenith: [0.05, 0.11, 0.24],
+      horizon: [0.22, 0.34, 0.54],
+      fog: [0.16, 0.24, 0.38],
+      fogDensity: 0.0048,
+      exp: 1.16,
     },
   };
   const QUALITY = {
@@ -556,26 +558,13 @@
           v && v.dist < v.radius * 0.92
             ? 1.0 - smoothstep(v.radius * 0.45, v.radius * 0.92, v.dist)
             : 0;
-        const autumn = clamp(
-          smoothstep(0.56, 0.36, c.temp) * smoothstep(0.62, 0.35, c.moisture) +
-            c.wMoorland * 0.78,
-          0,
-          1,
-        );
-        const meadow = clamp(
-          smoothstep(0.55, 0.72, c.temp) * smoothstep(0.55, 0.32, c.moisture) +
-            c.wDolomites * 0.65,
-          0,
-          1,
-        );
         const snow = clamp(
-          smoothstep(0.36, 0.22, c.temp) * smoothstep(4.0, 10.0, h) +
-            smoothstep(48.0, 72.0, h) * smoothstep(0.45, 0.28, c.temp),
+          smoothstep(70.0, 96.0, h) * smoothstep(0.45, 0.72, nyNorm),
           0,
           1,
         );
         const rawForest = fbm2D(wx * 0.018, wz * 0.018, 2, 809);
-        const sparseWeight = clamp(c.wDolomites + c.wMoorland, 0, 1);
+        const sparseWeight = clamp(c.wTerraces + c.wSpires, 0, 1);
         const forestMask = lerp(
           smoothstep(0.32, 0.68, rawForest),
           smoothstep(0.56, 0.72, rawForest),
@@ -592,14 +581,14 @@
           1.0 -
           clamp(forestMask * (0.55 + c.moisture * 0.45), 0, 1) *
             canopyZone *
-            0.28;
-        vertAO = applyPropAO(lists.cottages, wx, wz, 4.2, 0.38, vertAO);
-        vertAO = applyPropAO(lists.lighthouses, wx, wz, 5.5, 0.35, vertAO);
-        vertAO = applyPropAO(lists.waystones, wx, wz, 2.8, 0.28, vertAO);
-        vertAO = applyPropAO(lists.conifers, wx, wz, 2.4, 0.24, vertAO);
-        vertAO = applyPropAO(lists.decids, wx, wz, 2.4, 0.24, vertAO);
-        vertAO = applyPropAO(lists.snags, wx, wz, 2.0, 0.2, vertAO);
-        vertAO = applyPropAO(lists.boulders, wx, wz, 1.8, 0.24, vertAO);
+            0.22;
+        vertAO = applyPropAO(lists.cottages, wx, wz, 4.2, 0.32, vertAO);
+        vertAO = applyPropAO(lists.lighthouses, wx, wz, 5.5, 0.3, vertAO);
+        vertAO = applyPropAO(lists.waystones, wx, wz, 2.8, 0.24, vertAO);
+        vertAO = applyPropAO(lists.conifers, wx, wz, 2.4, 0.2, vertAO);
+        vertAO = applyPropAO(lists.decids, wx, wz, 2.4, 0.2, vertAO);
+        vertAO = applyPropAO(lists.snags, wx, wz, 2.0, 0.16, vertAO);
+        vertAO = applyPropAO(lists.boulders, wx, wz, 1.8, 0.2, vertAO);
 
         const i2 = vi * 3,
           i3 = vi * 3,
@@ -610,13 +599,13 @@
         tNorm[i3] = nx * invN;
         tNorm[i3 + 1] = nyNorm;
         tNorm[i3 + 2] = nz * invN;
-        tBiome[i4] = autumn;
-        tBiome[i4 + 1] = meadow;
+        tBiome[i4] = c.wTerraces;
+        tBiome[i4 + 1] = c.wGlade;
         tBiome[i4 + 2] = snow;
         tBiome[i4 + 3] = vPath;
-        tGround[i2] = clamp(vertAO, 0.38, 1.0);
-        tGround[i2 + 1] = forestMask * canopyZone;
-        tGround[i2 + 2] = c.wDolomites;
+        tGround[i2] = clamp(vertAO, 0.46, 1.0);
+        tGround[i2 + 1] = c.wBay;
+        tGround[i2 + 2] = c.wSpires;
         const dep = WATER_LEVEL - h;
         if (dep > -0.35) hasWater = true;
         wPos[i3] = wx;
@@ -795,26 +784,13 @@
         const invN = 1 / Math.hypot(nx, ny, nz);
         const nyNorm = ny * invN;
         const c = getClimate(wx, wz);
-        const autumn = clamp(
-          smoothstep(0.56, 0.36, c.temp) * smoothstep(0.62, 0.35, c.moisture) +
-            c.wMoorland * 0.78,
-          0,
-          1,
-        );
-        const meadow = clamp(
-          smoothstep(0.55, 0.72, c.temp) * smoothstep(0.55, 0.32, c.moisture) +
-            c.wDolomites * 0.65,
-          0,
-          1,
-        );
         const snow = clamp(
-          smoothstep(0.36, 0.22, c.temp) * smoothstep(4.0, 10.0, hRaw) +
-            smoothstep(48.0, 72.0, hRaw) * smoothstep(0.45, 0.28, c.temp),
+          smoothstep(70.0, 96.0, hRaw) * smoothstep(0.45, 0.72, nyNorm),
           0,
           1,
         );
         const rawForest = fbm2D(wx * 0.018, wz * 0.018, 2, 809);
-        const sparseWeight = clamp(c.wDolomites + c.wMoorland, 0, 1);
+        const sparseWeight = clamp(c.wTerraces + c.wSpires, 0, 1);
         const forestMask = lerp(
           smoothstep(0.32, 0.68, rawForest),
           smoothstep(0.56, 0.72, rawForest),
@@ -834,13 +810,13 @@
         tNorm[i3] = nx * invN;
         tNorm[i3 + 1] = nyNorm;
         tNorm[i3 + 2] = nz * invN;
-        tBiome[i4] = autumn;
-        tBiome[i4 + 1] = meadow;
+        tBiome[i4] = c.wTerraces;
+        tBiome[i4 + 1] = c.wGlade;
         tBiome[i4 + 2] = snow;
         tBiome[i4 + 3] = 0;
-        tGround[i2] = 1.0 - forestMask * canopyZone * 0.25;
-        tGround[i2 + 1] = forestMask * canopyZone;
-        tGround[i2 + 2] = c.wDolomites;
+        tGround[i2] = 1.0 - forestMask * canopyZone * 0.22;
+        tGround[i2 + 1] = c.wBay;
+        tGround[i2 + 2] = c.wSpires;
 
         const dep = WATER_LEVEL - hRaw;
         wPos[i3] = wx;
@@ -1129,21 +1105,33 @@
     );
   }
   function findDrySpawn() {
-    for (let r = 0; r < 240; r += 8)
-      for (let a = 0; a < 8; a++) {
-        const x = Math.cos(a * 0.785) * r,
-          z = Math.sin(a * 0.785) * r;
-        const h = getTerrainHeight(x, z);
-        if (h > 2.2 && h < 10.5) {
-          player.x = x;
-          player.z = z;
-          player.y = h + 1.75;
-          return;
+    let sx = ISLAND.spawn.x,
+      sz = ISLAND.spawn.z,
+      sy = getTerrainHeight(sx, sz);
+    if (sy <= 6.0 || sy >= 34.0) {
+      let found = false;
+      for (let r = 4; r <= 40 && !found; r += 4)
+        for (let a = 0; a < 8; a++) {
+          const x = ISLAND.spawn.x + Math.cos(a * 0.785) * r,
+            z = ISLAND.spawn.z + Math.sin(a * 0.785) * r;
+          const h = getTerrainHeight(x, z);
+          if (h > 6.0 && h < 34.0) {
+            sx = x;
+            sz = z;
+            sy = h;
+            found = true;
+            break;
+          }
         }
-      }
-    player.x = 0;
-    player.z = 0;
-    player.y = Math.max(getTerrainHeight(0, 0), 1) + 1.75;
+    }
+    player.x = sx;
+    player.z = sz;
+    player.y = Math.max(sy, 1.0) + 1.75;
+    player.yaw = Math.atan2(
+      ISLAND.gladeCenter.x - player.x,
+      -(ISLAND.gladeCenter.z - player.z),
+    );
+    player.pitch = -0.05;
   }
 
   function swoopTo(name, tx, ty, tz) {
@@ -1205,30 +1193,19 @@
   }
   function startSwoopToRegion() {
     const cur = getRegionInfo(player.x, player.z);
-    let best = null;
-    for (let r = 240; r <= 1500 && !best; r += 160) {
-      for (let i = 0; i < 16; i++) {
-        const a = (i / 16) * Math.PI * 2;
-        const sx = player.x + Math.cos(a) * r;
-        const sz = player.z + Math.sin(a) * r;
-        const reg = getRegionInfo(sx, sz);
-        if (reg.id === cur.id) continue;
-        if (!discoveredRegions.has(reg.id)) {
-          best = { name: reg.name, x: sx, z: sz };
-          break;
-        }
-        if (!best) best = { name: reg.name, x: sx, z: sz };
-      }
-    }
-    if (!best) {
-      showToast("No other geological province in range");
-      return;
+    const list = Object.values(ISLAND.regions);
+    let target = list.find(
+      (r) => r.id !== cur.id && !discoveredRegions.has(r.id),
+    );
+    if (!target) {
+      const idx = list.findIndex((r) => r.id === cur.id);
+      target = list[(idx + 1) % list.length];
     }
     swoopTo(
-      best.name,
-      best.x,
-      Math.max(getTerrainHeight(best.x, best.z) + 14.0, 24.0),
-      best.z,
+      target.name,
+      target.x,
+      Math.max(getTerrainHeight(target.x, target.z) + 14.0, 20.0),
+      target.z,
     );
   }
 
@@ -1513,24 +1490,47 @@
           const wx = player.x + (px * inv * 2 - 1) * range;
           const wz = player.z + (py * inv * 2 - 1) * range;
           const h = getTerrainHeight(wx, wz);
+          const c = getClimate(wx, wz);
           let r, g, b;
           if (h < WATER_LEVEL) {
-            r = 20;
-            g = 58;
-            b = 82;
+            if (c.poolMask > 0.2) {
+              r = 45;
+              g = 212;
+              b = 191;
+            } else if (c.wBay > 0.35 && h > -0.75) {
+              r = 125;
+              g = 211;
+              b = 252;
+            } else {
+              r = 22;
+              g = 78;
+              b = 112;
+            }
+          } else if (h > 68.0) {
+            r = 232;
+            g = 238;
+            b = 246;
+          } else if (c.wBay > 0.45 && h > 1.2) {
+            r = 71;
+            g = 85;
+            b = 105;
+          } else if (c.wSpires > 0.45) {
+            const k = smoothstep(26.0, 52.0, h);
+            r = Math.round(lerp(132, 214, k));
+            g = Math.round(lerp(156, 222, k));
+            b = Math.round(lerp(116, 232, k));
+          } else if (c.wGlade > 0.4) {
+            r = 77;
+            g = 154;
+            b = 100;
           } else if (h < 1.1) {
-            r = 158;
-            g = 144;
-            b = 108;
-          } else if (h > 13.5) {
-            r = 208;
-            g = 216;
-            b = 226;
+            r = 216;
+            g = 204;
+            b = 166;
           } else {
-            const k = clamp((h - 1) / 13, 0, 1);
-            r = 36 + k * 46;
-            g = 74 + k * 48;
-            b = 42 + k * 24;
+            r = 200;
+            g = 169;
+            b = 86;
           }
           const idx = (py * MM_N + px) * 4;
           d[idx] = r;
@@ -1553,8 +1553,10 @@
     };
     const nv = getNearestVillage(player.x, player.z);
     if (nv) plot(nv.x, nv.z, "#f5b851", 4);
-    const nw = getNearestWaystone(player.x, player.z, true);
-    if (nw) plot(nw.x, nw.z, "#5eead4", 3.5);
+    for (const w of getIslandWaystones()) {
+      const disc = discoveredWaystones.has(w.id);
+      plot(w.x, w.z, disc ? "#fde68a" : "#5eead4", disc ? 2.6 : 3.5);
+    }
     const nl = getNearestLighthouse(player.x, player.z);
     if (nl) plot(nl.x, nl.z, "#ff7b72", 4.2);
     mmCtx.save();
@@ -1666,12 +1668,7 @@
       tStorm = 1.0;
     } else if (weatherMode === "snow") tSnow = 0.9;
     else if (weatherMode === "auto") {
-      if (h > 13.0 || c.temp < 0.32)
-        tSnow = smoothstep(0.45, 0.72, c.moisture) * 0.85;
-      else if (c.moisture > 0.64) {
-        tRain = smoothstep(0.64, 0.85, c.moisture) * 0.8;
-        if (c.moisture > 0.78) tStorm = 0.7;
-      }
+      tSnow = h > 78.0 ? smoothstep(78.0, 96.0, h) * 0.45 : 0;
     }
     weatherState.rain = lerp(weatherState.rain, tRain, clamp(dt * 0.9, 0, 1));
     weatherState.snow = lerp(weatherState.snow, tSnow, clamp(dt * 0.9, 0, 1));
@@ -2334,6 +2331,7 @@
       0,
       0,
       0.15,
+      8,
     );
     drawPropType(
       meshes.cottageBody,
@@ -2565,6 +2563,18 @@
       useCamProg(progs.water, vp, camPos, t);
       setAtmoUniforms(progs.water, camPos, sd, effFog, lC, cloudCover);
       gl.uniform1f(uLoc(progs.water, "uRain"), weatherState.rain);
+      gl.uniform3f(
+        uLoc(progs.water, "uGladeZone"),
+        ISLAND.gladeCenter.x,
+        ISLAND.gladeCenter.z,
+        ISLAND.gladeCenter.r,
+      );
+      gl.uniform3f(
+        uLoc(progs.water, "uBayZone"),
+        ISLAND.bayCenter.x,
+        ISLAND.bayCenter.z,
+        ISLAND.bayCenter.r,
+      );
       bindTex(progs.water, 0, "uWaterN", textures.waterN);
       bindTex(progs.water, 1, "uReflCol", fbos.reflCol);
       bindTex(progs.water, 2, "uReflDepth", fbos.reflDepth);
@@ -2583,10 +2593,17 @@
         );
       }
     }
-    const mistStrength =
+    const baseMist =
       smoothstep(0.0, 0.07, sd[1]) *
       (1 - smoothstep(0.18, 0.38, sd[1])) *
       (1 - smoothstep(0.55, 0.9, weatherState.rain));
+    const mistStrength = Math.max(
+      baseMist,
+      climNow.wGlade *
+        0.65 *
+        smoothstep(0.0, 0.12, sd[1]) *
+        (1 - weatherState.rain * 0.7),
+    );
     if (mistStrength > 0.02) {
       useCamProg(progs.mist, vp, camPos, t);
       setAtmoUniforms(progs.mist, camPos, sd, effFog, lC, cloudCover);
@@ -2617,12 +2634,9 @@
       gl.bindVertexArray(emptyVAO);
       gl.drawArrays(gl.POINTS, 0, cC * 12);
     }
-    const autumnStr =
-      climNow.temp < 0.52 && climNow.moisture < 0.58 && player.y < 11.5
-        ? smoothstep(11.5, 9.0, player.y) * (1 - weatherState.storm * 0.5)
-        : 0;
+    const autumnStr = 0;
     const spindriftStr =
-      smoothstep(10.0, 13.5, player.y) *
+      smoothstep(52.0, 68.0, player.y) *
       (0.45 + 0.55 * Math.min(1, Math.abs(windStrength)));
     if (autumnStr > 0.02 || spindriftStr > 0.02) {
       useCamProg(progs.particles, vp, camPos, t);
@@ -2658,11 +2672,17 @@
       gl.bindVertexArray(emptyVAO);
       gl.drawArrays(gl.TRIANGLES, 0, bC * 6);
     }
+    const pollenRegion = clamp(
+      climNow.wGlade * 1.15 + climNow.wTerraces * 0.72,
+      0,
+      1,
+    );
     const moteStr =
-      sd[1] > 0.08 && player.y < 11.5 && climNow.moisture > 0.35
+      sd[1] > 0.08 && player.y < 36.0 && pollenRegion > 0.1
         ? smoothstep(0.08, 0.35, sd[1]) *
           (1 - weatherState.storm * 0.8) *
-          smoothstep(11.5, 9.0, player.y)
+          smoothstep(36.0, 26.0, player.y) *
+          pollenRegion
         : 0;
     if (fC > 0 || fireflyInt > 0.02 || moteStr > 0.02) {
       useCamProg(progs.particles, vp, camPos, t);
