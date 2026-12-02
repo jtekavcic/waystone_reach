@@ -16,7 +16,7 @@
   `;
   const GLSL_ATMO_PBR = `
     uniform vec3 uCamPos, uSunDir, uSunCol, uSkyZenith, uSkyHorizon, uFogCol;
-    uniform float uFogDensity, uExposure, uLightning, uCloudCover;
+    uniform float uFogDensity, uExposure, uLightning, uCloudCover, uUnlockedStage, uBoundaryMist;
     uniform vec4 uPointLights[8]; uniform int uPointLightCount;
 
     float evalCloudShadow(vec3 wp, float t){
@@ -79,13 +79,37 @@
       vec3 dv = wp - uCamPos; float dist = length(dv);
       vec3 dir = dv / max(dist, 0.001);
       float hFog = exp(-max(wp.y, 0.0) * 0.052) * 0.72 + 0.28;
-      float f = 1.0 - exp(-dist * uFogDensity * fogScale * hFog);
+      float mistBoost = 1.0 + uBoundaryMist * 1.4;
+      float f = 1.0 - exp(-dist * uFogDensity * fogScale * hFog * mistBoost);
+      f = clamp(f + uBoundaryMist * smoothstep(6.0, 34.0, dist) * 0.36, 0.0, 0.94);
       float sunAlign = max(dot(dir, uSunDir), 0.0);
       float mie = pow(sunAlign, 6.0) * 0.50 + pow(sunAlign, 24.0) * 0.28;
       vec3 fCol = mix(uFogCol, uSunCol * 1.12, clamp(mie, 0.0, 0.68)) + vec3(0.45, 0.55, 0.72) * uLightning;
       float aerialFade = smoothstep(95.0, 720.0, dist) * 0.55;
       col = mix(col, mix(uSkyHorizon, uSkyZenith, 0.28) * vec3(0.92, 0.96, 1.04), aerialFade);
-      return mix(col, fCol, clamp(f, 0.0, 0.90));
+      return mix(col, fCol, clamp(f, 0.0, 0.94));
+    }
+
+    float evalTerritoryLockedMask(vec2 xz){
+      if(uUnlockedStage >= 2.999) return 0.0;
+      float lockG = 1.0 - smoothstep(0.0, 1.0, uUnlockedStage);
+      float lockB = 1.0 - smoothstep(1.0, 2.0, uUnlockedStage);
+      float lockS = 1.0 - smoothstep(2.0, 3.0, uUnlockedStage);
+      float dGlade = length(vec2(xz.x + 10.0, (xz.y + 15.0) * 1.05));
+      float wGlade = (1.0 - smoothstep(72.0, 148.0, dGlade)) + 0.04 * (1.0 - smoothstep(0.0, 140.0, xz.y));
+      float dBay = length(vec2((xz.x - 228.0) * 0.92, (xz.y - 86.0) * 1.05));
+      float wBay = (1.0 - smoothstep(95.0, 195.0, dBay)) * smoothstep(55.0, 140.0, xz.x);
+      float dCaldera = length(vec2((xz.x + 12.0) * 0.88, (xz.y + 28.0) * 1.05));
+      float wSpires = smoothstep(-25.0, -115.0, xz.y) * smoothstep(105.0, 178.0, dCaldera) * (1.0 - smoothstep(325.0, 420.0, dCaldera));
+      float dTerr = length(vec2((xz.x + 55.0) * 0.85, (xz.y - 175.0) * 0.95));
+      float wTerr = (1.0 - smoothstep(125.0, 255.0, dTerr)) * smoothstep(15.0, 105.0, xz.y) * (1.0 - wBay * 0.85) + 0.04 * smoothstep(-40.0, 120.0, xz.y);
+      float wSum = max(wTerr + wGlade + wBay + wSpires, 0.001);
+      float rawLocked = (wGlade * lockG + wBay * lockB + wSpires * lockS) / wSum;
+      return smoothstep(0.18, 0.52, rawLocked);
+    }
+
+    vec3 applyLockedMistVeil(vec3 col, float lockedMask){
+      return mix(col, uFogCol * 1.08, lockedMask * 0.88);
     }
   `;
   const GLSL_SHADOW = `
@@ -389,6 +413,14 @@
         vec3 amb = evalAmbientIBL(N, V, alb, rough, vAO);
         vec3 pts = evalPointLights(vWorldPos, N, V, alb, rough);
         vec3 col = applyAtmosphereFog(direct + amb + pts, vWorldPos, 1.0);
+        float lockedMask = 0.0;
+        if(uUnlockedStage < 2.999){
+          float lockG = 1.0 - smoothstep(0.0, 1.0, uUnlockedStage);
+          float lockB = 1.0 - smoothstep(1.0, 2.0, uUnlockedStage);
+          float lockS = 1.0 - smoothstep(2.0, 3.0, uUnlockedStage);
+          lockedMask = smoothstep(0.18, 0.52, vBiome.y * lockG + vBay * lockB + vSpires * lockS);
+        }
+        col = applyLockedMistVeil(col, lockedMask);
         fragColor = vec4(col, 1.0);
         fragOcc = vec4(0.0, 0.0, 0.0, 1.0);
       }
@@ -454,6 +486,7 @@
           float fade = 1.0 - smoothstep(uFadeDist * 0.72, uFadeDist, dist);
           if(fade < hash12(gl_FragCoord.xy)) discard;
         }
+        float lockedMask = evalTerritoryLockedMask(vWorldPos.xz);
         if(uMatType == 2){
           float awake = max(clamp(uSubsystems.w, 0.0, 1.0), step(0.5, vEmissive));
           vec3 N = normalize(vNorm);
@@ -461,14 +494,14 @@
           float fres = pow(1.0 - max(dot(N, V), 0.0), 4.0);
           vec3 darkGlass = vec3(0.08, 0.10, 0.13) + uSkyHorizon * (0.04 + 0.14 * fres);
           if(awake < 0.05){
-            fragColor = vec4(applyAtmosphereFog(darkGlass, vWorldPos, 0.85), 1.0);
+            fragColor = vec4(applyLockedMistVeil(applyAtmosphereFog(darkGlass, vWorldPos, 0.85), lockedMask), 1.0);
             fragOcc = vec4(0.0); return;
           }
           float fade = smoothstep(0.05, 1.0, awake);
           vec3 warmGlow = vec3(2.9, 1.72, 0.72) * uGlowIntensity;
           vec3 eCol = mix(darkGlass, warmGlow, fade);
-          fragColor = vec4(applyAtmosphereFog(eCol, vWorldPos, mix(0.85, 0.6, fade)), 1.0);
-          fragOcc = vec4(warmGlow * fade * 0.25, 1.0); return;
+          fragColor = vec4(applyLockedMistVeil(applyAtmosphereFog(eCol, vWorldPos, mix(0.85, 0.6, fade)), lockedMask), 1.0);
+          fragOcc = vec4(warmGlow * fade * 0.25 * (1.0 - lockedMask * 0.88), 1.0); return;
         }
         if(uMatType == 3){
           if(vEmissive <= 0.5){
@@ -477,12 +510,12 @@
             vec3 inertAlb = vec3(0.16, 0.19, 0.21);
             float sh = sampleShadow(vWorldPos, N) * evalCloudShadow(vWorldPos, uTime);
             vec3 lit = evalPBR(N, V, uSunDir, inertAlb, 0.88, uSunCol * sh) + evalAmbientIBL(N, V, inertAlb, 0.88, vAO * 0.75);
-            fragColor = vec4(applyAtmosphereFog(lit, vWorldPos, 1.0), 1.0);
+            fragColor = vec4(applyLockedMistVeil(applyAtmosphereFog(lit, vWorldPos, 1.0), lockedMask), 1.0);
             fragOcc = vec4(0.0); return;
           }
           vec3 eCol = vec3(3.1, 2.25, 0.72);
-          fragColor = vec4(applyAtmosphereFog(eCol, vWorldPos, 0.5), 1.0);
-          fragOcc = vec4(eCol * 0.3, 1.0); return;
+          fragColor = vec4(applyLockedMistVeil(applyAtmosphereFog(eCol, vWorldPos, 0.5), lockedMask), 1.0);
+          fragOcc = vec4(eCol * 0.3 * (1.0 - lockedMask * 0.88), 1.0); return;
         }
         if(uMatType == 5){
           float tele = clamp(uSubsystems.z, 0.0, 1.0);
@@ -491,14 +524,14 @@
           float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
           vec3 coldGlass = vec3(0.14, 0.17, 0.20) + mix(uSkyHorizon, uSkyZenith, 0.4) * (0.05 + 0.22 * fres);
           if(tele < 0.05){
-            fragColor = vec4(applyAtmosphereFog(coldGlass, vWorldPos, 0.85), 1.0);
+            fragColor = vec4(applyLockedMistVeil(applyAtmosphereFog(coldGlass, vWorldPos, 0.85), lockedMask), 1.0);
             fragOcc = vec4(0.0); return;
           }
           float fade = smoothstep(0.05, 1.0, tele);
           vec3 warmLamp = vec3(3.6, 2.85, 1.65) * max(uGlowIntensity, 1.1);
           vec3 eCol = mix(coldGlass, warmLamp, fade);
-          fragColor = vec4(applyAtmosphereFog(eCol, vWorldPos, mix(0.85, 0.42, fade)), 1.0);
-          fragOcc = vec4(warmLamp * fade * 0.4, 1.0); return;
+          fragColor = vec4(applyLockedMistVeil(applyAtmosphereFog(eCol, vWorldPos, mix(0.85, 0.42, fade)), lockedMask), 1.0);
+          fragOcc = vec4(warmLamp * fade * 0.4 * (1.0 - lockedMask * 0.88), 1.0); return;
         }
 
         vec3 V = normalize(uCamPos - vWorldPos);
@@ -691,8 +724,9 @@
           extraEmit += vec3(1.35, 0.98, 0.34) * conduitGlow;
         }
         vec3 col = applyAtmosphereFog(direct + amb + pts + extraEmit, vWorldPos, 1.0);
+        col = applyLockedMistVeil(col, lockedMask);
         fragColor = vec4(col, 1.0);
-        fragOcc = vec4(extraEmit * 0.22, 1.0);
+        fragOcc = vec4(extraEmit * 0.22 * (1.0 - lockedMask * 0.88), 1.0);
       }
     `,
       GLSL_INST,
@@ -826,6 +860,8 @@
         vec3 col = mix(bodyCol, envRefl, reflMix) + spec;
         col = mix(col, mix(vec3(0.88, 0.93, 0.97), vec3(0.84, 0.98, 0.96), gladeW), clamp(foam * 0.72, 0.0, 0.78));
         col = applyAtmosphereFog(col, vWorldPos, 0.95);
+        float lockedMask = evalTerritoryLockedMask(vWorldPos.xz);
+        col = applyLockedMistVeil(col, lockedMask);
         fragColor = vec4(col, smoothstep(0.0, 0.12, d));
         fragOcc = vec4(0.0, 0.0, 0.0, 1.0);
       }

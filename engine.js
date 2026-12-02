@@ -273,6 +273,92 @@
   const targetSubsystems = [0, 0, 0, 0];
   const provincePower = [0, 0, 0, 0];
   const targetProvincePower = [0, 0, 0, 0];
+  const PLACE_NAMES = [
+    "The Wind-Step Terraces",
+    "Sun-Spring Glade",
+    "Mirror-Tide Bay",
+    "Cloud-Crowned Spires",
+  ];
+  const REGION_STAGE = { terraces: 0, glade: 1, bay: 2, spires: 3 };
+  const REGION_ORDER = ["terraces", "glade", "bay", "spires"];
+  const MIST_TOASTS = [
+    "The mist ahead is too thick to see the path. Wake the tall stone in the Terraces first.",
+    "Sea-fog hides the slope below. Wake the Glade Waystone to clear the air.",
+    "Freezing clouds cover the mountain pass. Wake the Bay Waystone first.",
+  ];
+  const TASK_COMPLETE_TOASTS = [
+    "All three hearths lit — the terrace singing stones are ready!",
+    "Both sun-mirrors turned — the glade singing stones are ready!",
+    "Both channel lanterns lit — the bay singing stones are ready!",
+    "Both ridge wind-vanes cleared — the high ridge singing stone is ready!",
+  ];
+  const STONE_LOCKED_HINTS = [
+    "The singing stone is cold — light the three terrace hearths first",
+    "The singing stone is quiet — turn the two brass sun-mirrors first",
+    "The singing stone is dark — light the two channel lanterns first",
+    "The singing stone is frosted shut — clear rime ice from the wind-vanes first",
+  ];
+  const WAYSTONE_LOCKED_PROMPTS = [
+    "The spire is dark — light the hearths and wake the singing stones",
+    "The Glade Waystone is quiet — turn the sun-mirrors and wake the singing stones",
+    "The Bay Waystone is dark — light the channel lanterns and wake the singing stones",
+    "The Spires Waystone is silent — clear the wind-vanes and wake the singing stone",
+  ];
+  const WAYSTONE_LOCKED_TOASTS = [
+    "The spire is dark. Follow the stone lines from its base to light the hearths and wake the singing stones.",
+    "The Glade Waystone is quiet. Turn the two brass sun-mirrors and follow the stone lines to wake the singing stones.",
+    "The Bay Waystone is dark. Light the two channel lanterns and follow the stone lines to wake the singing stones.",
+    "The Spires Waystone is silent. Clear rime ice from the two wind-vanes and wake the ridge singing stone.",
+  ];
+  let visualUnlockedStage = 0.0;
+  let boundaryMist = 0.0;
+  let lastMistToast = -999;
+  function getUnlockedStage() {
+    if (!storyMode) return 3;
+    if (discoveredWaystones.has("act3_bay") || targetSubsystems[2] >= 0.5)
+      return 3;
+    if (discoveredWaystones.has("act2_glade") || targetSubsystems[1] >= 0.5)
+      return 2;
+    if (discoveredWaystones.has("act1_terraces") || targetSubsystems[0] >= 0.5)
+      return 1;
+    return 0;
+  }
+  function getLockedWeight(x, z, stage = getUnlockedStage()) {
+    if (stage >= 3) return 0;
+    const c = getClimate(x, z);
+    if (stage === 0) return c.wGlade + c.wBay + c.wSpires;
+    if (stage === 1) return c.wBay + c.wSpires;
+    return c.wSpires;
+  }
+  function getNearestUnlockedCenter(x, z, stage = getUnlockedStage()) {
+    let best = ISLAND.regions.terraces;
+    let bestD2 = Infinity;
+    for (let i = 0; i <= Math.min(stage, 3); i++) {
+      const reg = ISLAND.regions[REGION_ORDER[i]];
+      if (!reg) continue;
+      const d2 = (reg.x - x) * (reg.x - x) + (reg.z - z) * (reg.z - z);
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = reg;
+      }
+    }
+    return best;
+  }
+  function isRegionUnlocked(regionId) {
+    return !storyMode || (REGION_STAGE[regionId] ?? 0) <= getUnlockedStage();
+  }
+  function isPointUnlocked(x, z) {
+    if (!storyMode) return true;
+    const st = getUnlockedStage();
+    if (st >= 3) return true;
+    return getLockedWeight(x, z, st) <= 0.42;
+  }
+  W.getMistState = () => ({
+    storyMode,
+    unlockedStage: getUnlockedStage(),
+    visualUnlockedStage,
+    boundaryMist,
+  });
   let userPickedAtmo = false;
   let act2AtmoApplied = false;
   let introBannerTimer = null;
@@ -1289,13 +1375,14 @@
     const now = audioCtx.currentTime;
     const altBoost = clamp(player.y * 12, 0, 520);
     windFilter.frequency.setTargetAtTime(
-      260 + altBoost + speed * 22 + weatherState.storm * 280,
+      260 + altBoost + speed * 22 + weatherState.storm * 280 + boundaryMist * 180,
       now,
       0.15,
     );
     windGain.gain.setTargetAtTime(
       clamp(
-        (0.045 + speed * 0.0045 + weatherState.rain * 0.055) * windStrength,
+        (0.045 + speed * 0.0045 + weatherState.rain * 0.055) * windStrength +
+          boundaryMist * 0.065,
         0,
         0.24,
       ),
@@ -1658,6 +1745,8 @@
         }
       }
       bestStoneSkips = Number.isFinite(data.bestSkips) ? data.bestSkips : 0;
+      visualUnlockedStage = getUnlockedStage();
+      boundaryMist = 0.0;
       updateObjectivePill();
 
       syncSubsystemHUD();
@@ -1730,10 +1819,10 @@
     }
     const wg = getWorldGraph();
     const wsOrder = [
-      { prov: 0, wsId: "act1_terraces", assignId: "village_0", assignLabel: "Explore Terrace Hamlet", taskLabel: "Light Terrace Hearths", relayLabel: "Attune Terrace Relays", wsLabel: "Awaken Wind-Step Waystone" },
-      { prov: 1, wsId: "act2_glade", assignId: "maren_workshop", assignLabel: "Inspect Maren's Workshop in the Glade", taskLabel: "Align Sun-Prisms", relayLabel: "Attune Glade Relays", wsLabel: "Awaken Sun-Spring Waystone" },
-      { prov: 2, wsId: "act3_bay", assignId: "dock_2", assignLabel: "Visit Halcyon Dry-Dock on Mirror-Tide Bay", taskLabel: "Light Channel Lanterns", relayLabel: "Attune Bay Relays", wsLabel: "Awaken Mirror-Tide Waystone" },
-      { prov: 3, wsId: "act4_spires", assignId: "weather_3", assignLabel: "Climb to Weather Station Alpha", taskLabel: "Clear Ridge Anemometers", relayLabel: "Attune Caldera Relay", wsLabel: "Awaken Cloud-Crowned Waystone" },
+      { prov: 0, wsId: "act1_terraces", assignId: "village_0", assignLabel: "Follow the stone water-channel to Terrace Hamlet", taskLabel: "Light the Terrace Hearths", relayLabel: "Touch the Terrace Singing Stones", wsLabel: "Wake the Spire" },
+      { prov: 1, wsId: "act2_glade", assignId: "maren_workshop", assignLabel: "Visit Maren's Pigment Workshop in the Glade", taskLabel: "Turn the Brass Sun-Mirrors", relayLabel: "Touch the Glade Singing Stones", wsLabel: "Wake the Glade Waystone" },
+      { prov: 2, wsId: "act3_bay", assignId: "dock_2", assignLabel: "Visit the Halcyon Slipway on Mirror-Tide Bay", taskLabel: "Light the Channel Lanterns", relayLabel: "Touch the Bay Singing Stones", wsLabel: "Wake the Bay Waystone" },
+      { prov: 3, wsId: "act4_spires", assignId: "weather_3", assignLabel: "Climb to Weather Station Alpha", taskLabel: "Clear Rime Ice from the Wind-Vanes", relayLabel: "Touch the High Ridge Singing Stone", wsLabel: "Wake the Spires Waystone" },
     ];
     for (const act of wsOrder) {
       if (discoveredWaystones.has(act.wsId)) continue;
@@ -1757,7 +1846,7 @@
       el.innerHTML = `<b>Act ${actNum}:</b> Hold [E] to ${act.wsLabel}`;
       return;
     }
-    el.innerHTML = `<b>Reach Synchronized:</b> Fly ([F]) to find high-altitude caches or forage ([R])`;
+    el.innerHTML = `<b>Flight Unlocked:</b> Fly ([F]) to the Lantern Gallery &amp; Terrace Rim Overlook`;
   }
   function findDrySpawn(scheduleBanner = true) {
     const wg = getWorldGraph();
@@ -1782,6 +1871,10 @@
   }
 
   function swoopTo(name, tx, ty, tz) {
+    if (storyMode && !isPointUnlocked(tx, tz)) {
+      showToast(MIST_TOASTS[getUnlockedStage()] || MIST_TOASTS[0]);
+      return;
+    }
     tourMode = false;
     $("tour-btn").classList.remove("cyan-active");
     const ang = Math.atan2(player.x - tx, player.z - tz);
@@ -1804,35 +1897,42 @@
   }
   function startSwoopToLandmark() {
     const cand = [];
-    const nw = getNearestWaystone(player.x, player.z, true);
+    const unlockedWs = getIslandWaystones()
+      .filter((w) => !discoveredWaystones.has(w.id) && isPointUnlocked(w.x, w.z))
+      .map((w) => ({ ...w, dist: Math.hypot(player.x - w.x, player.z - w.z) }))
+      .sort((a, b) => a.dist - b.dist);
+    const nw = unlockedWs[0];
     if (nw)
       cand.push({
-        name: "Ancient Waystone",
+        name:
+          getUnlockedStage() === 0 && nw.id === "act1_terraces"
+            ? "Tall Stone Spire"
+            : "Waystone",
         x: nw.x,
         z: nw.z,
         y: getTerrainHeight(nw.x, nw.z) + 5.5,
         d: nw.dist * 0.85,
       });
     const nv = getNearestVillage(player.x, player.z);
-    if (nv)
+    if (nv && isPointUnlocked(nv.x, nv.z))
       cand.push({
-        name: "Village",
+        name: nv.id === "maren_workshop" ? "Maren's Pigment Workshop" : "Terrace Hamlet",
         x: nv.x,
         z: nv.z,
         y: getTerrainHeight(nv.x, nv.z) + 8.5,
         d: nv.dist,
       });
     const nl = getNearestLighthouse(player.x, player.z);
-    if (nl)
+    if (nl && isPointUnlocked(nl.x, nl.z))
       cand.push({
-        name: "Coastal Lighthouse",
+        name: "Mirror-Tide Lighthouse",
         x: nl.x,
         z: nl.z,
         y: getTerrainHeight(nl.x, nl.z) + 18.0,
         d: nl.dist * 0.9,
       });
     if (!cand.length) {
-      showToast("No nearby landmarks in range");
+      showToast("No nearby landmarks in open ground");
       return;
     }
     cand.sort((a, b) => a.d - b.d);
@@ -1840,13 +1940,21 @@
   }
   function startSwoopToRegion() {
     const cur = getRegionInfo(player.x, player.z);
-    const list = Object.values(ISLAND.regions);
-    let target = list.find(
+    const unlockedRegions = Object.values(ISLAND.regions).filter((r) =>
+      isRegionUnlocked(r.id),
+    );
+    if (unlockedRegions.length <= 1) {
+      showToast(
+        "Only Wind-Step Terraces is open right now. Wake the tall stone spire to part the mist.",
+      );
+      return;
+    }
+    let target = unlockedRegions.find(
       (r) => r.id !== cur.id && !discoveredRegions.has(r.id),
     );
     if (!target) {
-      const idx = list.findIndex((r) => r.id === cur.id);
-      target = list[(idx + 1) % list.length];
+      const idx = unlockedRegions.findIndex((r) => r.id === cur.id);
+      target = unlockedRegions[(idx + 1) % unlockedRegions.length];
     }
     swoopTo(
       target.name,
@@ -1860,10 +1968,19 @@
     const list = $("journal-list");
     const status = $("journal-status");
     const wg = getWorldGraph();
-    const totalJ = getTotalJournalCount();
-    const totalRelays = (wg.relays || []).length;
-    const totalWs = (wg.waystones || []).length;
-    status.textContent = `${discoveredJournal.size}/${totalJ} Discoveries · ${attunedRelays.size}/${totalRelays} Relays · ${discoveredWaystones.size}/${totalWs} Waystones`;
+    const curReg = getRegionInfo(player.x, player.z);
+    const regIdx = REGION_STAGE[curReg.id] ?? 0;
+    const regionNotes = (wg.nodes || []).filter(
+      (n) => !!n.journal && n.province === regIdx,
+    );
+    const foundNotes = regionNotes.filter((n) =>
+      discoveredJournal.has(n.id),
+    ).length;
+    const regionStones = getProvinceRelays(wg, regIdx);
+    const litStones = regionStones.filter((r) =>
+      attunedRelays.has(r.id),
+    ).length;
+    status.textContent = `${PLACE_NAMES[regIdx]} — ${foundNotes} of ${regionNotes.length} Notes · ${litStones} of ${regionStones.length} Stones Lit`;
     if ($("tab-journal")) $("tab-journal").classList.toggle("active", journalTab === "journal");
     if ($("tab-satchel")) $("tab-satchel").classList.toggle("active", journalTab === "satchel");
     if (journalTab === "satchel") {
@@ -1883,7 +2000,7 @@
       return;
     }
     if (!discoveredJournal.size && !discoveredWaystones.size) {
-      list.innerHTML = `<div class="journal-empty">No discoveries logged yet.<br>Explore the island paths and press <b>E</b> at landmarks, relays, and Waystones.</div>`;
+      list.innerHTML = `<div class="journal-empty">No notes found yet.<br>Follow the stone paths and press <b>E</b> at notes, singing stones, and Waystones.</div>`;
       return;
     }
     list.innerHTML = "";
@@ -1896,7 +2013,8 @@
       const diagHtml = j.diagnostic
         ? `<div class="journal-diag">${j.diagnostic}</div>`
         : "";
-      el.innerHTML = `<div><div class="journal-meta">Act ${j.act} · ${j.author}</div><h3>${String(j.order).padStart(2, "0")}. ${j.title}</h3>${diagHtml}<p>${j.body}</p></div>`;
+      const placeLabel = PLACE_NAMES[j.province ?? 0] || `Act ${j.act}`;
+      el.innerHTML = `<div><div class="journal-meta">${placeLabel} · ${j.author}</div><h3>${String(j.order).padStart(2, "0")}. ${j.title}</h3>${diagHtml}<p>${j.body}</p></div>`;
       const btn = document.createElement("button");
       btn.className = "btn";
       btn.textContent = "Swoop";
@@ -1959,6 +2077,12 @@
   function updatePlayer(dt) {
     const prevYaw = player.yaw;
     const wasTelemOnline = isTelemetryOnline();
+    const unlockedStage = getUnlockedStage();
+    if (visualUnlockedStage < unlockedStage) {
+      visualUnlockedStage = Math.min(unlockedStage, visualUnlockedStage + dt / 3.0);
+    } else if (visualUnlockedStage > unlockedStage) {
+      visualUnlockedStage = Math.max(unlockedStage, visualUnlockedStage - dt / 3.0);
+    }
     // Smooth 2.5s lerp for 4-act subsystems & province visual awakening
     const subAlpha = clamp(dt / 2.5, 0, 1);
     for (let i = 0; i < 4; i++) {
@@ -2017,8 +2141,15 @@
 
     if (tourMode) {
       tourTime += dt;
-      const steer =
+      let steer =
         Math.sin(tourTime * 0.14) * 0.28 + Math.cos(tourTime * 0.07) * 0.18;
+      if (storyMode && unlockedStage < 3 && getLockedWeight(player.x, player.z, unlockedStage) > 0.32) {
+        const ctr = getNearestUnlockedCenter(player.x, player.z, unlockedStage);
+        let dYaw = Math.atan2(ctr.x - player.x, -(ctr.z - player.z)) - player.yaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        steer = clamp(dYaw * 2.0, -1.6, 1.6);
+      }
       player.yaw += steer * dt;
       const spd = 11.5;
       player.x += Math.sin(player.yaw) * spd * dt;
@@ -2090,7 +2221,7 @@
       const canSprint = !storyMode || subsystems[0] >= 0.5;
       if (shiftHeld && !canSprint && simTime - lastGovToast > 12) {
         lastGovToast = simTime;
-        showToast("Locomotion governor active — explore the terraces");
+        showToast("Your stride feels heavy in the morning chill. Explore the terraces.");
       }
       const spd = shiftHeld && canSprint ? 10.5 : 5.4;
       const len = Math.max(1, Math.hypot(mx, mz));
@@ -2121,6 +2252,49 @@
         player.vy = 0;
         player.onGround = true;
       }
+    }
+
+    if (storyMode && unlockedStage < 3) {
+      const lw = getLockedWeight(player.x, player.z, unlockedStage);
+      const targetBMist = lw > 0.25 ? smoothstep(0.25, 0.55, lw) : 0.0;
+      boundaryMist = lerp(boundaryMist, targetBMist, clamp(dt * 4.0, 0, 1));
+      if (lw > 0.42) {
+        const ctr = getNearestUnlockedCenter(player.x, player.z, unlockedStage);
+        const dx = ctr.x - player.x;
+        const dz = ctr.z - player.z;
+        const inv = 1 / (Math.hypot(dx, dz) || 1);
+        const dirX = dx * inv;
+        const dirZ = dz * inv;
+        const pushFactor = smoothstep(0.42, 0.72, lw);
+        const outVel = -(player.vx * dirX + player.vz * dirZ);
+        if (outVel > 0) {
+          player.vx += dirX * outVel * (0.65 + 0.35 * pushFactor);
+          player.vz += dirZ * outVel * (0.65 + 0.35 * pushFactor);
+        }
+        const restoreSpd = 6.5 + pushFactor * 12.0;
+        player.vx = lerp(player.vx, dirX * restoreSpd, clamp(dt * (3.5 + pushFactor * 5.0), 0, 1));
+        player.vz = lerp(player.vz, dirZ * restoreSpd, clamp(dt * (3.5 + pushFactor * 5.0), 0, 1));
+        player.x += dirX * restoreSpd * pushFactor * dt * 0.65;
+        player.z += dirZ * restoreSpd * pushFactor * dt * 0.65;
+        if (!player.flying) {
+          resolveCollisions();
+          const gH2 =
+            Math.max(getTerrainHeight(player.x, player.z), WATER_LEVEL - 0.85) +
+            1.72;
+          if (player.y < gH2) {
+            player.y = gH2;
+            player.vy = 0;
+            player.onGround = true;
+          }
+        }
+        const nowSec = performance.now() * 0.001;
+        if (nowSec - lastMistToast >= 4.5) {
+          lastMistToast = nowSec;
+          showToast(MIST_TOASTS[unlockedStage] || MIST_TOASTS[0]);
+        }
+      }
+    } else {
+      boundaryMist = lerp(boundaryMist, 0.0, clamp(dt * 6.0, 0, 1));
     }
 
     const totalSpd = Math.hypot(player.vx, player.vy, player.vz);
@@ -2202,7 +2376,7 @@
           nextInteract = {
             kind: node.role,
             node,
-            prompt: `[E] Inspect ${title}`,
+            prompt: `[E] Read Note`,
           };
         }
       } else if (
@@ -2235,8 +2409,8 @@
             node,
             tasksDone,
             prompt: tasksDone
-              ? `[E] Attune ${title}`
-              : `${title} — Complete province task first`,
+              ? `[E] Touch Singing Stone`
+              : STONE_LOCKED_HINTS[node.province] || STONE_LOCKED_HINTS[0],
           };
         }
       } else if (node.role === "waystone" && dist < 6.2 && dy < 6.0) {
@@ -2253,9 +2427,13 @@
             (r) => !attunedRelays.has(r.id),
           ).length;
           const ready = !storyMode || unattuned === 0;
+          const wakeLabel =
+            node.province === 0 && !discoveredWaystones.has("act1_terraces")
+              ? "Hold [E] Wake the Spire"
+              : "Hold [E] Wake Waystone";
           const prompt = ready
-            ? `Hold [E] to Awaken ${title}`
-            : `${title} — ${unattuned} of ${reqRelays.length} province ${reqRelays.length === 1 ? "relay" : "relays"} still quiet`;
+            ? wakeLabel
+            : WAYSTONE_LOCKED_PROMPTS[node.province] || WAYSTONE_LOCKED_PROMPTS[0];
           nextInteract = { kind: "waystone", node, ready, prompt };
         }
       }
@@ -2482,8 +2660,8 @@
       const doneCount = tasks.filter((t) => completedTasks.has(t.id)).length;
       showToast(
         doneCount >= tasks.length
-          ? `${node.title} complete — province relays unlocked!`
-          : `${node.title} (${doneCount}/${tasks.length})`,
+          ? TASK_COMPLETE_TOASTS[node.province] || TASK_COMPLETE_TOASTS[0]
+          : `${node.title} (${doneCount} of ${tasks.length})`,
       );
       activeInteract = null;
       $("interact-prompt").classList.remove("show");
@@ -2497,7 +2675,7 @@
     if (kind === "relay") {
       if (storyMode && !activeInteract.tasksDone) {
         playTone(130.81, 0.2, 0.035, "sine");
-        showToast("Complete this province's task before attuning relays.");
+        showToast(STONE_LOCKED_HINTS[node.province] || STONE_LOCKED_HINTS[0]);
         return;
       }
       attunedRelays.add(node.id);
@@ -2519,12 +2697,16 @@
     if (storyMode && unattuned.length > 0) {
       playTone(130.81, 0.22, 0.04, "sine");
       showToast(
-        `${unattuned.length} province ${unattuned.length === 1 ? "conduit remains" : "conduits remain"} quiet.`,
+        WAYSTONE_LOCKED_TOASTS[node.province] || WAYSTONE_LOCKED_TOASTS[0],
       );
       return;
     }
     if (!fromHold) {
-      showToast("Hold [E] to awaken the Waystone");
+      showToast(
+        node.province === 0 && !discoveredWaystones.has("act1_terraces")
+          ? "Hold [E] to wake the spire"
+          : "Hold [E] to wake the Waystone",
+      );
       return;
     }
     const islandWs = getIslandWaystoneForNode(node);
@@ -2542,7 +2724,7 @@
     recordJournalNode(node.id, true);
     updateObjectivePill();
     if (node.journal && node.journal.diagnostic) {
-      showDiagFlash(node.journal.diagnostic, 1800);
+      showDiagFlash(node.journal.diagnostic, 400);
     }
     const prov = clamp(node.province ?? 0, 0, 3);
     targetSubsystems[prov] = 1.0;
@@ -3140,6 +3322,10 @@
     gl.uniform1f(uLoc(prog, "uCloudCover"), cloudCover);
     gl.uniform4fv(uLoc(prog, "uPointLights[0]"), pointLightBuf);
     gl.uniform1i(uLoc(prog, "uPointLightCount"), lC);
+    const locStage = uLoc(prog, "uUnlockedStage");
+    if (locStage) gl.uniform1f(locStage, visualUnlockedStage);
+    const locBMist = uLoc(prog, "uBoundaryMist");
+    if (locBMist) gl.uniform1f(locBMist, boundaryMist);
   }
 
   let lastTime = performance.now();
@@ -3399,6 +3585,7 @@
       0.34 *
       fogMultiplier *
       (1 + weatherState.rain * 0.42 + weatherState.snow * 0.35) *
+      (1 + boundaryMist * 1.8) *
       clamp(1 - Math.max(0, player.y - 16) * 0.0085, 0.42, 1);
     const glowInt = clamp(1.65 - sd[1] * 1.15, 0.55, 1.9);
     const { lC, cC, fC, bC, lhC } = gatherDynamicSources(
@@ -3947,6 +4134,7 @@
         0.65 *
         smoothstep(0.0, 0.12, sd[1]) *
         (1 - weatherState.rain * 0.7),
+      boundaryMist * 0.85,
     );
     if (mistStrength > 0.02) {
       useCamProg(progs.mist, vp, camPos, t);
@@ -4331,7 +4519,7 @@
   function toggleFlight() {
     if (!player.flying && storyMode && subsystems[3] < 0.5) {
       showToast(
-        "Aerial survey chassis offline — awaken the Cloud-Crowned Spire",
+        "Flight is locked — wake the Cloud-Crowned Spires Waystone first",
       );
       return;
     }
@@ -4368,16 +4556,19 @@
   }
   function toggleStoryMode() {
     storyMode = !storyMode;
+    visualUnlockedStage = getUnlockedStage();
+    boundaryMist = 0.0;
     syncSubsystemHUD();
+    updateObjectivePill();
     $("story-mode-btn").textContent = storyMode
       ? "Mode: Story"
-      : "Mode: Sandbox";
+      : "Mode: Free Explore";
     $("story-mode-btn").classList.toggle("cyan-active", storyMode);
     if (isTelemetryOnline()) drawMinimap(true);
     showToast(
       storyMode
-        ? "Story Mode: Quiet Morning progression active"
-        : "Sandbox Mode: Compass, Minimap, Beacons, Flight & Sprint online",
+        ? "Story Mode: Explore the island one territory at a time"
+        : "Free Explore: Full island open — The Painter's Eye, Compass, Map, Water Glide & Flight enabled",
     );
   }
   function resetWorldSeed(newSeed) {
@@ -4412,6 +4603,8 @@
     act2AtmoApplied = false;
     pulseWave.active = false;
     pulseWave.intensity = 0;
+    visualUnlockedStage = getUnlockedStage();
+    boundaryMist = 0.0;
     if (storyMode) {
       if (player.flying) {
         player.flying = false;

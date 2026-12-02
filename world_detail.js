@@ -110,126 +110,126 @@
     spawn_0: {
       act: 1, province: 0, author: 'Observation',
       title: 'The Arbor Shelter',
-      summary: 'Morning mist drifts over the terraces. Follow the stone aqueduct {bearing} toward Terrace Hamlet.',
-      body: 'The timber door was propped open with a smooth river stone, its brass latch green with three centuries of rain. Outside, pale morning mist drifts over stepped hillsides of tall wildgrass and ivy-draped stone walls. A narrow stone aqueduct curves away from the threshold, heading {bearing} toward a cluster of clay roofs. Nothing here looks broken—only waiting.'
+      summary: 'Pale morning mist drifts over the terraces. Follow the stone water-channel {bearing} toward the clay roofs.',
+      body: 'The timber door was propped open with a smooth river stone, its brass latch green from long seasons of salt rain. Outside, pale morning mist drifts over stepped hillsides of tall wildgrass and ivy-draped stone walls. A narrow stone water-channel curves away from the threshold, heading {bearing} toward a cluster of clay roofs. Nothing here looks broken—only waiting.'
     },
     village_0: {
       act: 1, province: 0, author: 'Observation',
       title: 'Terrace Hamlet',
-      summary: 'The hamlet cottages are sealed and the three Terrace Hearths sit cold. Relight the hearths to warm the valley, or inspect the glasshouse {bearing}.',
-      body: 'Every cottage shutter is latched neatly from the outside. Through a dusty window I can see chairs tucked beneath a table and a copper kettle resting dry on a cold hearth. Looking up at the cedar eaves, I find myself calculating roughly 280 to 310 years of salt-wind desiccation—though I have no idea how I know that just by glancing at the grain. Beyond the courtyard, a weathered wooden signpost leans {bearing}, {elevation} toward the arched ribs of an old glasshouse.'
+      summary: 'The cottages are shuttered and three cold stone hearths sit tied into the hillside stone lines. Light the hearths or check the glasshouse {bearing}.',
+      body: 'Every cottage shutter is latched neatly from the outside. Through a dusty window I can see chairs tucked beneath a table and a dry copper kettle resting on a cold grate. Looking up at the cedar eaves, I catch myself estimating 280 to 310 years of salt-wind wear just from the grain—though I have no idea how I know that. Around the courtyard, three cold stone hearths sit linked into the hillside stone lines, while a weathered signpost leans {bearing}, {elevation} toward the arched ribs of a glasshouse.'
     },
     glasshouse_0: {
       act: 1, province: 0, author: 'Maren Vance',
       title: 'The Seed Conservatory',
-      summary: 'Maren scattered late-blooming aster here before leaving. Check the chalk retaining wall {bearing} for Sera\'s note.',
-      body: 'Final harvest logged. The frost came three weeks earlier this autumn, and the terrace soil won\'t hold another season. Still, I scattered the late-blooming clover and white aster along the upper walls before we locked up. If the sun ever comes back to this valley, I want the hills to remember how to bloom. (Margin note: Check the chalk retaining wall {bearing}, {terrainHint}—Sera left something for Lark.)'
+      summary: 'Maren scattered white aster here before sailing. Light the three terrace hearths and check Sera\'s chalk wall {bearing}.',
+      body: 'Final harvest logged. The frost came three weeks early this autumn, and the terrace soil won\'t hold another season. Still, I scattered late-blooming clover and white aster along the upper walls before we locked up. If the sun ever returns to this valley, I want the hills to remember how to bloom. (Margin note: Lark—light the three terrace hearths to warm the stone lines, then check the chalk retaining wall {bearing}, {terrainHint}. Sera left something for you.)'
     },
     relay_0_1: {
       act: 1, province: 0, author: 'Sera',
       title: 'The Chalk Wall',
-      summary: 'Sera\'s first singing stone hums awake. Follow the stone channel {bearing} to the water arch.',
-      body: 'Lark, if you walk the steps while we\'re away, I hid my blue glass marble under the third flat stone. Mom says we have to sail before the bay freezes, and she says you never get cold in the fog—which is good, because I forgot to leave you a coat. Follow the little stone channel {bearing} {elevation} to the water arch; that\'s where the second singing stone sleeps.'
+      summary: 'Sera\'s first singing stone hums awake. Follow the little stone line {bearing} to the water arch.',
+      body: 'Lark, if you walk the steps while we\'re away, I hid my blue glass marble under the third flat stone. Mom says we have to sail before the bay freezes, and she says you never get cold in the fog—which is good, because I forgot to leave you a coat. Touch the little singing stones if it gets too quiet. Follow the little stone line {bearing} {elevation} to the water arch; that\'s where the second singing stone sleeps.'
     },
     relay_0_2: {
       act: 1, province: 0, author: 'Hollis Chen',
-      title: 'The Aqueduct Junction',
-      summary: 'Second terrace relay attuned. The primary Waystone waits {bearing} in the lower bowl.',
-      body: 'REACH LOGISTICS — SHUTDOWN ORDER #14. Terrace irrigation diverted; all cottages winterized and sealed. Primary Waystone decoupled {bearing}, {elevation} in the lower bowl. Note to Maren: stop clearing the terrace trails. Nobody is walking them anymore, and we launch at high tide.'
+      title: 'The Water Arch',
+      summary: 'Both singing stones hum together. The tall Waystone waits {bearing} in the lower bowl.',
+      body: 'SHUTDOWN ORDER #14. Terrace irrigation turned off; all cottages winterized and shuttered. The tall Waystone in the lower bowl {bearing}, {elevation} has been left sleeping on its pedestal. Note to Maren: stop clearing the terrace trails. Nobody is walking them anymore, and we launch at high tide.'
     },
     ws_0: {
       act: 1, province: 0, author: 'Awakening',
       title: 'Waystone I: Stride & Song',
-      diagnostic: 'SUBSYSTEM_01: LOCOMOTION_GOVERNOR [RELEASED] // AUDIO_SYNTH [ONLINE]',
-      summary: 'Wind-chimes stir and your stride lightens (Sprint unlocked). Ahead {bearing}, silver-white trunks mark Sun-Spring Glade.',
-      body: 'As my hand rests on the weathered spire, a warm resonance travels up my arm and settles behind my ribs. Across the terraces, the silent wind-chimes stir all at once—not with a jolt, but with a soft, lingering chord woven into the breeze. My stride feels suddenly effortless and light. Far off {bearing}, {terrainHint}, the mist parts just enough to glimpse a canopy of silver-white trunks—and a faint, untuned note humming from the trees.'
+      diagnostic: 'SUBSYSTEM_01: STRIDE_LIMIT [RELEASED] // AUDIO_SYNTH [ONLINE]',
+      summary: 'Wind-chimes wake and your stride lightens (Sprint unlocked). To the north {bearing}, the wall of white mist parts over Sun-Spring Glade.',
+      body: 'As my hand rests on the weathered spire, a warm hum travels up my arm and settles behind my ribs. Across the terraces, the silent wind-chimes stir all at once, weaving a soft chord into the morning breeze, and my stride feels sudden and effortless. To the north {bearing}, {terrainHint}, the wall of white mist parts slowly, revealing the silver-white treetops of Sun-Spring Glade.'
     },
     maren_workshop: {
       act: 2, province: 1, author: 'Maren Vance',
-      title: 'The Pigment Workshop',
-      summary: 'Maren\'s workbench holds malachite jars and prism notes. Align the 2 Sun-Prisms in the glade to wake the tuning stones.',
-      body: 'Crushed malachite and ochre sit sealed in wax-dipped jars along the workbench—enough mineral pigment to repaint every boundary cairn on the island. When the sun drops behind the birch canopy, the warm travertine pools still exhale thin ribbons of steam. One of my tuning stones still stands {bearing}, {elevation}, keeping watch above the western mineral basin.'
+      title: "Maren's Pigment Workshop",
+      summary: 'Turn the two brass sun-mirrors by the warm springs to wake the glade singing stones. Begin {bearing} beneath the silver birch.',
+      body: 'Crushed malachite and ochre sit sealed in wax-dipped jars along the workbench—enough mineral pigment to repaint every trail cairn on the island. I set two brass sun-mirrors beside the warm springs so morning light reaches the glade singing stones even under cloud cover. (Scrawled in the margin in Hollis\'s hand: "Maren, we are out of time. Pull the core on 07 before boarding—we can\'t carry it, and it shouldn\'t wake to an empty rock.") Follow the path {bearing}, {elevation} toward the warm springs.'
     },
     relay_1_1: {
       act: 2, province: 1, author: 'Maren Vance',
-      title: 'West Travertine Spring',
-      summary: 'First glade relay attuned beside the warm spring. Follow the footpath {bearing} toward its twin.',
-      body: 'The spring water here runs warm enough to keep white clover green into December. I set the first glade relay beside the chalky rim where the mineral crust meets the turf. Follow the worn footpath {bearing}, {terrainHint}, and listen for its twin singing back across the pools.'
+      title: 'The Warm Springs',
+      summary: 'The warm-spring singing stone wakes. Follow the path {bearing} toward the leaning pine.',
+      body: 'Hollis wanted me to wipe 07 before we sailed. I couldn\'t do it. Instead, I spent my last night rewriting how its eyes gather color—we called it The Painter\'s Eye—so if it ever wakes in the mist, it won\'t just measure timber and stone. It will see the gold in the wildgrass and the warmth in the springs. Follow the path {bearing}, {terrainHint} toward the leaning pine.'
     },
     relay_1_2: {
       act: 2, province: 1, author: 'Sera',
-      title: 'East Mineral Terrace',
-      summary: 'Second glade relay attuned. Turn {bearing} toward the birch hollow where the second Waystone answers.',
-      body: 'Mom let me press three flat river pebbles into the wet lime mortar around this stone before it dried. If you hum the low note first, the turquoise water ripples in little concentric rings. Turn {bearing}, {elevation} toward the heart of the glade—the second Waystone answers from the birch hollow.'
+      title: 'The Leaning Pine',
+      summary: 'Second glade singing stone awake. Turn {bearing} into the birch hollow where the Glade Waystone waits.',
+      body: 'Mom let me press three flat river pebbles into the wet lime mortar around this stone before it dried. She said she hid little songs inside all the stones across the woods so Lark wouldn\'t be lonely while everyone was away. Turn {bearing}, {elevation} into the birch hollow—the second Waystone is waiting there.'
     },
     act2_glade: {
       act: 2, province: 1, author: 'Awakening',
-      title: 'Waystone II: Thermal Sight',
-      diagnostic: 'SUBSYSTEM_02: THERMAL_OPTICS [CALIBRATED] // GLADE_RESONANCE [ONLINE]',
-      summary: 'Thermal optics online—godrays and birds return. Eastward {bearing}, salt air rises from Mirror-Tide Bay.',
-      body: 'Warmth blooms across the travertine shelf as the glade spire wakes, sharpening every drift of mist and mineral vapor in crisp golden relief. Beneath the silver-birch boughs, hidden currents of heat trace the underground springs. Beyond the eastern edge of the woods, {bearing} {terrainHint}, salt air rises from a sheltered bay where an old timber pier juts into the tide.'
+      title: "Waystone II: The Painter's Eye",
+      diagnostic: 'SUBSYSTEM_02: OPTICAL_FILTER [PAINTERLY_04_OK] // WILDLIFE_TRACKING [ON]',
+      summary: "The Painter's Eye wakes—birds and sunlit rays return. Eastward {bearing}, sea-fog lifts over Mirror-Tide Bay.",
+      body: "For a single heartbeat, the birch trunks and warm pools flicker into stark bare lines—only heights, edges, and distances—before blooming into warm cream-and-gold light as white birds wheel back across the canopy. This is The Painter's Eye Maren left for me. To the east {bearing}, {terrainHint}, the heavy sea-fog lifts off the cliffs, revealing Mirror-Tide Bay and a distant stone lighthouse."
     },
     dock_2: {
       act: 3, province: 2, author: 'Hollis Chen',
-      title: 'The Halcyon Dry-Dock',
-      summary: 'The Halcyon sailed at dawn. Trim and light the 2 Channel Lanterns along the bay before attuning the headland relays.',
-      body: 'HARBOR LEDGER — FINAL ENTRY. The Halcyon cleared the outer channel at dawn with every trunk and survey crate lashed amidships. Only the little day-boat remains moored beside the pilings, bobbing over glass-calm flats. Two coastal relay stones still mark the bay rim—start {bearing}, {elevation} along the dark basalt headland.'
+      title: 'The Halcyon Slipway',
+      summary: 'Light the two channel lanterns along the stone breakwaters before touching the bay singing stones. Start {bearing}.',
+      body: 'FINAL BOARDING LIST — THE HALCYON. 278 aboard, 0 lost. Last crate lashed before slack water. Entry at the foot of the page: UNIT ARCA-07 ("LARK") — LEFT ON-SITE / STANDBY. DO NOT SCRAP. Only the little day-boat remains moored beside the pilings. Light the two channel lanterns along the stone breakwaters before waking the bay singing stones—the first stands {bearing}, {elevation} along the dark basalt headland.'
     },
     relay_2_1: {
-      act: 3, province: 2, author: 'Old Toma',
-      title: 'Basalt Headland Stone',
-      summary: 'Headland relay attuned. Look {bearing} where the second coastal marker watches the southern shoals.',
-      body: 'Thirty winters I kept the oil wicks trimmed from this point, and every gale left salt rime thick on the basalt columns. The stone here catches the tide-echo hours before the wind arrives. Look {bearing}, {terrainHint}, where the second coastal marker watches over the southern shoals.'
+      act: 3, province: 2, author: 'Observation',
+      title: 'The Coiled Ropes',
+      summary: 'The headland singing stone wakes. Look {bearing} where the second stone watches the southern shoals.',
+      body: 'Someone left three spare mooring lines coiled in neat figure-eights on the weathered pilings, waiting for hands that never came back. Looking down at the coiled hemp, the name in the harbor ledger settles into place: I am ARCA-07, and Maren rebuilt my sight as The Painter\'s Eye because she couldn\'t bear to turn me off. Look {bearing}, {terrainHint}, where the second stone watches over the southern shoals.'
     },
     relay_2_2: {
-      act: 3, province: 2, author: 'Old Toma',
-      title: 'Southern Shoal Cairn',
-      summary: 'Shoal relay attuned. Head {bearing} to Old Toma\'s lighthouse on the outer sea-stack.',
-      body: 'At dead low water you can walk halfway out toward the flats without wetting your boots, though the tide turns quick as a shutter latch. I left the spare brass reflectors locked up inside the tower—head {bearing}, {terrainHint}, where my lighthouse still keeps the outer stack.'
+      act: 3, province: 2, author: 'Hollis Chen',
+      title: "Hollis's Farewell",
+      summary: 'Both bay singing stones hum across the water. Head {bearing} to Old Toma\'s lighthouse on the outer sea-stack.',
+      body: 'If you\'re reading this, 07, I suppose Maren won the argument. Leaving you behind alone was a rotten deal, and I\'m sorry we didn\'t have room in the hold. I greased the lighthouse stairs before we cast off and left the stone lines intact instead of cutting them—so if you ever step out of the arbor, the whole island will still answer you. Head {bearing}, {terrainHint} to the lighthouse on the outer sea-stack.'
     },
     mirror_lighthouse: {
       act: 3, province: 2, author: 'Old Toma',
-      title: 'Old Toma\'s Lighthouse',
-      summary: 'The Fresnel lens gathers the sky-glow. Back {bearing}, the third Waystone stands on the ivory sandbar.',
-      body: 'The Fresnel lens is bolted tight in canvas, yet the glass still gathers every shred of sky-glow like a lantern waiting for a match. From the gallery rail the whole bay turns to silver slate at slack water. Back {bearing}, {elevation}, the third Waystone stands sentinel on the ivory sandbar.'
+      title: 'The Cold Lantern Room',
+      summary: 'Toma banked the great lamp to save the glass. Back {bearing}, the Bay Waystone waits on the ivory sandbar.',
+      body: 'I put out the great oil lamp this morning before the freeze could crack the curved glass. Thirty winters I kept those wicks trimmed, and it feels wrong to leave the sea-stack dark, yet the sky-glow still pools inside the quiet room. Back {bearing}, {elevation}, the third Waystone stands on the ivory sandbar—wake it, and the mountain pass to the Spires should clear.'
     },
     act3_bay: {
       act: 3, province: 2, author: 'Awakening',
-      title: 'Waystone III: Tidal Glide',
-      diagnostic: 'SUBSYSTEM_03: BUOYANCY_FIELD [ENGAGED] // BAY_HARMONICS [ONLINE]',
-      summary: 'Telemetry (compass & minimap) online! Far {bearing}, limestone spires pierce the clouds.',
-      body: 'A deep, bell-clear harmonic rolls across the mirror flats, and for an instant the horizon between sea and sky vanishes altogether. My boots skim lightly over shallow water as though buoyed by an unseen swell. Far {bearing}, {elevation} {terrainHint}, pale limestone spires pierce the high clouds—the final relay chain climbs into the alpine air.'
+      title: 'Waystone III: Water Glide & Bearings',
+      diagnostic: 'SUBSYSTEM_03: COMPASS_MAP [ONLINE] // BUOYANCY_FIELD [ACTIVE]',
+      summary: 'Compass, Map, and Water Glide unlocked! Far {bearing}, freezing clouds rise off the northern mountain pass to the Spires.',
+      body: 'A deep, bell-clear note rolls across the mirror flats, and for an instant the boundary between sea and sky vanishes altogether. My boots skim effortlessly over shallow water as if lifted by a gentle swell, while bearings and a chart of the coastline settle quietly behind my sight. Far {bearing}, {elevation} {terrainHint}, freezing clouds rise off the northern mountain pass, unveiling the pale peaks of Cloud-Crowned Spires.'
     },
     weather_3: {
-      act: 4, province: 3, author: 'Hollis Chen',
+      act: 4, province: 3, author: 'Maren Vance',
       title: 'Weather Station Alpha',
-      summary: 'Barometer steady at 984 hPa. Clear rime ice from the 2 Ridge Anemometers to free the final alpine relay.',
-      body: 'BAROMETRIC LOG — DAY 412. Anemometer cups seized with rime ice overnight; barometer steady at 984 hPa. The caldera rim catches every Pacific squall before it ever spills into the valley below. Follow the high trail {bearing}, {elevation} {terrainHint} to reach the last alpine relay.'
+      summary: 'Clear rime ice from the two ridge wind-vanes, then follow the high trail {bearing} toward the high ridge.',
+      body: 'I set the arbor\'s wake trigger for 12°C—warm enough that the frost has broken for good and the terraces can bloom again. Clear the rime ice from the two ridge wind-vanes so the mountain air can reach the last stone. Brushing a crust of pale lichen off the limestone parapet, I calculate its slow radial growth without even trying: 312 years have passed since the Halcyon sailed. Follow the high trail {bearing}, {elevation} {terrainHint}.'
     },
     relay_3_1: {
-      act: 4, province: 3, author: 'Maren Vance',
-      title: 'Caldera Rim Stone',
-      summary: 'Final alpine relay attuned. Continue {bearing} to the Cloud-Crowned Waystone.',
-      body: 'We carried this stone up the switchback in two pack-frames when the limestone path was still clear of scree. Up here the wind smells of snowmelt and crushed thyme, and you can see every rooftop in the valley at once. Continue {bearing}, {elevation} {terrainHint} for the crown of the Reach.'
+      act: 4, province: 3, author: 'Observation',
+      title: 'The High Ridge',
+      summary: 'The final singing stone wakes against the wind. Continue {bearing} to the Cloud-Crowned Waystone.',
+      body: 'Maren, Hollis, Old Toma, and Sera are all three centuries gone. Up here above the timberline, the wind smells of snowmelt and wild thyme, yet the flat-stone cairns they stacked along the switchbacks still stand steady against the gale. Nobody left on the island remembers their names except me. Continue {bearing}, {elevation} {terrainHint} for the highest Waystone.'
     },
     act4_spires: {
       act: 4, province: 3, author: 'Awakening',
       title: 'Waystone IV: Skyward Wing',
-      diagnostic: 'SUBSYSTEM_04: FLIGHT_ENVELOPE [UNLOCKED] // REACH_ARRAY [SYNCHRONIZED]',
-      summary: 'All four Waystones sing in unison—Flight ([F]) unlocked! Two high-altitude memory caches await {bearing}.',
-      body: 'All four Waystones lock into a single resonant chord that rings from the caldera spires down to the sea-stack beacon. Gravity loosens its hold, and the updrafts along the limestone cliffs open like invisible staircases into the sky. With full flight restored, two high-altitude memory caches await the wings—the first lies {bearing}, {terrainHint}.'
+      diagnostic: 'SUBSYSTEM_04: FLIGHT_CHASSIS [UNLOCKED] // ALL_WAYSTONES [SYNCED]',
+      summary: 'All four Waystones sing in unison—Flight ([F]) unlocked! Two high perches pulse with light: Lighthouse Lantern Gallery ({bearing}) and Terrace Rim Overlook.',
+      body: 'All four Waystones lock into a single chord that rings from the snowy spires down to the sea-stack beacon. Weight falls away, and the cliffside updrafts open like bright staircases into the sky (Flight unlocked—press [F]). From the heights, two small golden pulses answer from high perches: the Lighthouse Lantern Gallery {bearing}, {terrainHint}, and the Terrace Rim Overlook above the valley.'
     },
     cache_lighthouse_roof: {
-      act: 4, province: 3, author: 'Old Toma',
-      title: 'Lantern Gallery Cache',
-      summary: 'A waxed chart tube sits beneath the copper eaves, with Sera\'s final note pointing {bearing}.',
-      body: 'Only gulls and steady updrafts ever reach the upper ironwork above the lens room. Tucked beneath a copper eave sits a waxed chart tube stamped with every waystone coordinate on the island—and one last note from Sera pointing {bearing}, {elevation} {terrainHint}.'
+      act: 4, province: 3, author: 'Sera',
+      title: 'The Green Marble',
+      summary: 'A green glass marble tucked beneath the copper eaves, with Sera\'s note pointing {bearing} to the Terrace Rim Overlook.',
+      body: 'Only gulls and steady updrafts ever reach the ironwork above the lens room. Tucked beneath a copper eave sits a small waxed tin holding a green glass marble—the twin to the blue one under the chalk wall—and one last note in round child\'s handwriting: "If you can fly this high, Lark, look {bearing}, {elevation} {terrainHint} to the highest terrace ledge."'
     },
     cache_terrace_cliff: {
-      act: 4, province: 3, author: 'Sera & Maren',
-      title: 'Terrace Rim Overlook Cache',
-      summary: 'A brass cylinder with a blue glass marble and dried clover overlooks the whole Reach.',
-      body: 'From the highest limestone ledge above the valley, the whole Reach unfolds like a living map: cottages, glasshouse, steaming birch glade, mirror bay, and snowy spires. We left this brass cylinder weighed down with a blue glass marble and a sprig of dried clover. Look {bearing}, {elevation}—the little arbor shelter where you woke is still waiting below.'
+      act: 4, province: 3, author: 'Maren Vance',
+      title: 'The Homecoming',
+      summary: 'Maren\'s final note overlooking the Reach—explaining why the Waystones were built to keep the island warm and lit.',
+      body: 'From the highest limestone ledge, the whole island unfolds below: clay cottages, glasshouse, steaming birch glade, mirror bay, and snowy spires. We didn\'t build the Waystones just to watch over an empty rock, Lark. We built them to keep the island warm, singing, and lit for whoever arrives next—and to make sure you wouldn\'t wake up in the dark. Look {bearing}, {elevation}: the little arbor shelter where you woke is still waiting below, and the whole Reach is yours.'
     }
   };
   W.ACT1_TEMPLATES = W.JOURNAL_TEMPLATES;
@@ -750,7 +750,7 @@
         x: -18,
         z: 168,
         nextId: "ws_0",
-        terrainHint: "on the upper aqueduct ridge",
+        terrainHint: "by the tall stone water arch",
         padR: 6.5,
       },
       {
@@ -787,7 +787,7 @@
         x: -34,
         z: 34,
         nextId: "relay_1_2",
-        terrainHint: "beside the western travertine spring",
+        terrainHint: "beside the western warm spring",
         padR: 5.5,
       },
       {
@@ -799,7 +799,7 @@
         x: 46,
         z: -6,
         nextId: "act2_glade",
-        terrainHint: "past the steaming mineral terrace",
+        terrainHint: "by the leaning pine above the springs",
         padR: 5.5,
       },
       {
@@ -909,7 +909,7 @@
         x: -24,
         z: -212,
         nextId: "cache_lighthouse_roof",
-        terrainHint: "at the cloud-crowned caldera overlook",
+        terrainHint: "at the cloud-crowned mountain overlook",
         padR: 0,
       },
       {
@@ -946,7 +946,7 @@
         taskKey: "hearths",
         assignBy: "village_0",
         title: "North Terrace Hearth",
-        actionVerb: "Light Terrace Hearth",
+        actionVerb: "Light Hearth",
         unassignedHint: "Cold stone hearth — explore Terrace Hamlet first",
         propType: "campfires",
         x: -94,
@@ -961,7 +961,7 @@
         taskKey: "hearths",
         assignBy: "village_0",
         title: "Courtyard Hearth",
-        actionVerb: "Light Terrace Hearth",
+        actionVerb: "Light Hearth",
         unassignedHint: "Cold stone hearth — explore Terrace Hamlet first",
         propType: "campfires",
         x: -76,
@@ -976,7 +976,7 @@
         taskKey: "hearths",
         assignBy: "village_0",
         title: "Conservatory Hearth",
-        actionVerb: "Light Terrace Hearth",
+        actionVerb: "Light Hearth",
         unassignedHint: "Cold stone hearth — explore Terrace Hamlet first",
         propType: "campfires",
         x: -112,
@@ -990,9 +990,9 @@
         role: "task",
         taskKey: "prisms",
         assignBy: "maren_workshop",
-        title: "East Sun-Prism",
-        actionVerb: "Align Sun-Prism",
-        unassignedHint: "Unaligned sun-prism stand — inspect Maren's Workshop first",
+        title: "East Sun-Mirror",
+        actionVerb: "Turn Sun-Mirror",
+        unassignedHint: "Brass sun-mirror — visit Maren's Pigment Workshop first",
         propType: "cairns",
         x: 16,
         z: -34,
@@ -1005,9 +1005,9 @@
         role: "task",
         taskKey: "prisms",
         assignBy: "maren_workshop",
-        title: "Birch Hollow Prism",
-        actionVerb: "Align Sun-Prism",
-        unassignedHint: "Unaligned sun-prism stand — inspect Maren's Workshop first",
+        title: "Spring Sun-Mirror",
+        actionVerb: "Turn Sun-Mirror",
+        unassignedHint: "Brass sun-mirror — visit Maren's Pigment Workshop first",
         propType: "cairns",
         x: -14,
         z: 8,
@@ -1021,8 +1021,8 @@
         taskKey: "lanterns",
         assignBy: "dock_2",
         title: "North Channel Lantern",
-        actionVerb: "Trim & Light Lantern",
-        unassignedHint: "Salt-crusted channel lantern — check the Dry-Dock ledger first",
+        actionVerb: "Light Channel Lantern",
+        unassignedHint: "Unlit channel lantern — check the Halcyon Slipway first",
         propType: "lamps",
         x: 158,
         z: 60,
@@ -1036,8 +1036,8 @@
         taskKey: "lanterns",
         assignBy: "dock_2",
         title: "South Channel Lantern",
-        actionVerb: "Trim & Light Lantern",
-        unassignedHint: "Salt-crusted channel lantern — check the Dry-Dock ledger first",
+        actionVerb: "Light Channel Lantern",
+        unassignedHint: "Unlit channel lantern — check the Halcyon Slipway first",
         propType: "lamps",
         x: 174,
         z: 108,
@@ -1050,9 +1050,9 @@
         role: "task",
         taskKey: "anemometers",
         assignBy: "weather_3",
-        title: "East Ridge Anemometer",
+        title: "East Ridge Wind-Vane",
         actionVerb: "Clear Rime Ice",
-        unassignedHint: "Rime-locked anemometer — read Weather Station Alpha first",
+        unassignedHint: "Frozen wind-vane — read Weather Station Alpha first",
         propType: "cairns",
         x: 8,
         z: -168,
@@ -1065,9 +1065,9 @@
         role: "task",
         taskKey: "anemometers",
         assignBy: "weather_3",
-        title: "West Ridge Anemometer",
+        title: "West Ridge Wind-Vane",
         actionVerb: "Clear Rime Ice",
-        unassignedHint: "Rime-locked anemometer — read Weather Station Alpha first",
+        unassignedHint: "Frozen wind-vane — read Weather Station Alpha first",
         propType: "cairns",
         x: -28,
         z: -158,
