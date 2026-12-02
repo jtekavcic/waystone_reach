@@ -293,22 +293,28 @@
     "Both ridge wind-vanes cleared — the high ridge singing stone is ready!",
   ];
   const STONE_LOCKED_HINTS = [
-    "The singing stone is cold — light the three terrace hearths first",
+    "The stone is numb with frost. Warmth from the terrace hearths has not reached it yet.",
     "The singing stone is quiet — turn the two brass sun-mirrors first",
     "The singing stone is dark — light the two channel lanterns first",
     "The singing stone is frosted shut — clear rime ice from the wind-vanes first",
   ];
   const WAYSTONE_LOCKED_PROMPTS = [
-    "The spire is dark — light the hearths and wake the singing stones",
+    "[E] Touch Tall Stone",
     "The Glade Waystone is quiet — turn the sun-mirrors and wake the singing stones",
     "The Bay Waystone is dark — light the channel lanterns and wake the singing stones",
-    "The Spires Waystone is silent — clear the wind-vanes and wake the singing stone",
+    "The Spires Waystone is silent — clear the wind-vanes and wake the ridge singing stone",
   ];
   const WAYSTONE_LOCKED_TOASTS = [
-    "The spire is dark. Follow the stone lines from its base to light the hearths and wake the singing stones.",
+    "The hearth channels run warm, though the singing stones along the ridge have yet to answer.",
     "The Glade Waystone is quiet. Turn the two brass sun-mirrors and follow the stone lines to wake the singing stones.",
     "The Bay Waystone is dark. Light the two channel lanterns and follow the stone lines to wake the singing stones.",
     "The Spires Waystone is silent. Clear rime ice from the two wind-vanes and wake the ridge singing stone.",
+  ];
+  const COTTAGE_DOOR_NOTES = [
+    "Latched neatly from the outside. Through the dusty glass, chairs are tucked beneath the table.",
+    "Barred tight against the frost. A copper kettle sits dry on a cold stove inside.",
+    "Sealed with waxed cord—whoever lived here expected to come back.",
+    "The shutters are bolted shut. Nothing inside is disturbed.",
   ];
   let visualUnlockedStage = 0.0;
   let boundaryMist = 0.0;
@@ -364,6 +370,17 @@
   let introBannerTimer = null;
   const completedTasks = new Set();
   const collectedForage = new Set();
+  const hearthStates = new Map();
+  let unlitChannelPulse = { timer: 0, dur: 2.0, mode: "hearths" };
+  let conduitAnimDirty = false;
+  const wakeUp = {
+    active: false,
+    elapsed: 0,
+    pitchDur: 1.8,
+    windDur: 2.0,
+    cancelledPitch: false,
+  };
+  let playerMoveSeconds = 0;
   W.completedTasks = completedTasks;
   W.collectedForage = collectedForage;
   const satchel = {
@@ -806,6 +823,29 @@
       );
       instBufs[k] = { buf: b, count: lists[k].length / 8 };
     }
+    const conduitMeta = [];
+    if (lists.conduits.length) {
+      const segs = getWorldGraph().conduitSegments;
+      for (let j = 0; j < lists.conduits.length; j += 8) {
+        const sx = lists.conduits[j],
+          sz = lists.conduits[j + 2];
+        let bestSeg = null,
+          bestD = 0.6;
+        for (let k = 0; k < segs.length; k++) {
+          const d = Math.hypot(sx - segs[k].x, sz - segs[k].z);
+          if (d < bestD) {
+            bestD = d;
+            bestSeg = segs[k];
+          }
+        }
+        conduitMeta.push({
+          idx: j,
+          relayId: bestSeg ? bestSeg.relayId : null,
+          hearthId: bestSeg ? bestSeg.hearthId : null,
+          tAlong: bestSeg ? bestSeg.tAlong : 0,
+        });
+      }
+    }
     return {
       cx,
       cz,
@@ -818,6 +858,7 @@
       bufs,
       lists,
       instBufs,
+      conduitMeta,
       colliders,
     };
   }
@@ -864,6 +905,13 @@
   }
   function refreshTaskVisual(tn) {
     const pType = tn.propType || "cairns";
+    const hs = tn.taskKey === "hearths" ? hearthStates.get(tn.id) : null;
+    const emVal =
+      tn.taskKey === "hearths"
+        ? hs && hs.lit
+          ? Math.max(0.02, smoothstep(0, 1, hs.igniteT / 0.6))
+          : 0.0
+        : 1.0;
     for (const ch of chunks.values()) {
       const list = ch.lists[pType];
       const ib = ch.instBufs[pType];
@@ -871,7 +919,7 @@
       let dirty = false;
       for (let j = 0; j < list.length; j += 8) {
         if (Math.hypot(list[j] - tn.x, list[j + 2] - tn.z) < 2.2) {
-          list[j + 7] = 1.0;
+          list[j + 7] = emVal;
           dirty = true;
         }
       }
@@ -1370,10 +1418,67 @@
     g.connect(audioCtx.destination);
     src.start();
   }
+  function playHearthIgniteSound() {
+    if (!audioOn || !audioCtx) return;
+    const t = audioCtx.currentTime;
+    const dur = 0.65;
+    const buf = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * dur), audioCtx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) {
+      const env = Math.sin(clamp(i / d.length, 0, 1) * Math.PI);
+      d[i] = (Math.random() * 2 - 1) * env;
+    }
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    const flt = audioCtx.createBiquadFilter();
+    flt.type = "bandpass";
+    flt.frequency.setValueAtTime(340, t);
+    flt.frequency.exponentialRampToValueAtTime(980, t + 0.45);
+    flt.Q.value = 1.1;
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.09, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(flt);
+    flt.connect(g);
+    g.connect(audioCtx.destination);
+    src.start(t);
+    for (let k = 0; k < 4; k++) {
+      setTimeout(() => playTone(1650 + Math.random() * 1400, 0.045, 0.022, "triangle"), 70 + k * 95);
+    }
+  }
+  function playStoneThud() {
+    if (!audioOn || !audioCtx) return;
+    const t = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const flt = audioCtx.createBiquadFilter();
+    const g = audioCtx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(92, t);
+    osc.frequency.exponentialRampToValueAtTime(46, t + 0.22);
+    flt.type = "lowpass";
+    flt.frequency.value = 165;
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.14, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+    osc.connect(flt);
+    flt.connect(g);
+    g.connect(audioCtx.destination);
+    osc.start(t);
+    osc.stop(t + 0.25);
+  }
+  function playDoorLatchRattle() {
+    if (!audioOn || !audioCtx) return;
+    playTone(190, 0.055, 0.035, "triangle");
+    setTimeout(() => playTone(142, 0.065, 0.032, "triangle"), 85);
+  }
   function updateAudio(dt, speed) {
     if (!audioOn || !audioCtx) return;
     const now = audioCtx.currentTime;
     const altBoost = clamp(player.y * 12, 0, 520);
+    const wakeWind = wakeUp.active
+      ? smoothstep(0.0, wakeUp.windDur, wakeUp.elapsed)
+      : 1.0;
     windFilter.frequency.setTargetAtTime(
       260 + altBoost + speed * 22 + weatherState.storm * 280 + boundaryMist * 180,
       now,
@@ -1385,7 +1490,7 @@
           boundaryMist * 0.065,
         0,
         0.24,
-      ),
+      ) * wakeWind,
       now,
       0.15,
     );
@@ -1543,11 +1648,11 @@
     diagTimer = null,
     lastGovToast = -999;
 
-  function showToast(msg) {
+  function showToast(msg, durMs = 2600) {
     $("toast").textContent = msg;
     $("toast").classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => $("toast").classList.remove("show"), 2200);
+    toastTimer = setTimeout(() => $("toast").classList.remove("show"), durMs);
   }
   function showDiagFlash(msg, durMs = 400) {
     $("diag-flash").textContent = msg;
@@ -1717,11 +1822,15 @@
       }
 
       completedTasks.clear();
+      hearthStates.clear();
       if (Array.isArray(data.tasks)) {
         for (const tId of data.tasks) {
           const tn = wg.nodeById[tId];
           if (tn) {
             completedTasks.add(tId);
+            if (tn.taskKey === "hearths") {
+              hearthStates.set(tId, { lit: true, igniteT: 0.6, channelWaveT: -1 });
+            }
             refreshTaskVisual(tn);
           }
         }
@@ -1781,18 +1890,13 @@
     }
     return isNew;
   }
-  function scheduleIntroLoreBanner(delayMs = 900) {
-    const wg = getWorldGraph();
-    const sp = wg.nodes.find((n) => n.role === "spawn") || wg.nodeById.spawn_0;
+  function scheduleIntroLoreBanner(delayMs = 1200) {
     clearTimeout(introBannerTimer);
     introBannerTimer = setTimeout(() => {
-      const j = sp && sp.journal;
-      if (j)
-        showLoreBanner(
-          `01. ${j.title}`,
-          j.summary || j.body,
-          `Act ${j.act} · ${j.author}`,
-        );
+      showToast(
+        "Everything is still. A worn stone path leads down toward the cottages.",
+        6200,
+      );
       updateObjectivePill();
     }, delayMs);
   }
@@ -1819,7 +1923,7 @@
     }
     const wg = getWorldGraph();
     const wsOrder = [
-      { prov: 0, wsId: "act1_terraces", assignId: "village_0", assignLabel: "Follow the stone water-channel to Terrace Hamlet", taskLabel: "Light the Terrace Hearths", relayLabel: "Touch the Terrace Singing Stones", wsLabel: "Wake the Spire" },
+      { prov: 0, wsId: "act1_terraces", assignId: "village_0", assignLabel: "Follow the worn stone path to Terrace Hamlet", taskLabel: "Light the Terrace Hearths", relayLabel: "Touch the Terrace Singing Stones", wsLabel: "Wake the Spire" },
       { prov: 1, wsId: "act2_glade", assignId: "maren_workshop", assignLabel: "Visit Maren's Pigment Workshop in the Glade", taskLabel: "Turn the Brass Sun-Mirrors", relayLabel: "Touch the Glade Singing Stones", wsLabel: "Wake the Glade Waystone" },
       { prov: 2, wsId: "act3_bay", assignId: "dock_2", assignLabel: "Visit the Halcyon Slipway on Mirror-Tide Bay", taskLabel: "Light the Channel Lanterns", relayLabel: "Touch the Bay Singing Stones", wsLabel: "Wake the Bay Waystone" },
       { prov: 3, wsId: "act4_spires", assignId: "weather_3", assignLabel: "Climb to Weather Station Alpha", taskLabel: "Clear Rime Ice from the Wind-Vanes", relayLabel: "Touch the High Ridge Singing Stone", wsLabel: "Wake the Spires Waystone" },
@@ -1863,11 +1967,19 @@
     player.z = sz;
     player.y = Math.max(sy, 1.0) + 1.72;
     player.yaw = Math.atan2(dirX, -dirZ);
-    player.pitch = -0.04;
+    player.pitch = -0.22;
     recordJournalNode(sp.id, false, false);
     clearTimeout(introBannerTimer);
     introBannerTimer = null;
-    if (scheduleBanner) scheduleIntroLoreBanner(900);
+    if (scheduleBanner) {
+      wakeUp.active = true;
+      wakeUp.elapsed = 0;
+      wakeUp.cancelledPitch = false;
+      playerMoveSeconds = 0;
+      const cp = $("controls-pill");
+      if (cp) cp.classList.remove("faded");
+      scheduleIntroLoreBanner(1200);
+    }
   }
 
   function swoopTo(name, tx, ty, tz) {
@@ -2055,27 +2167,136 @@
   function resolveCollisions() {
     const pcx = Math.floor(player.x / CHUNK_SIZE),
       pcz = Math.floor(player.z / CHUNK_SIZE);
-    for (let dz = -1; dz <= 1; dz++)
-      for (let dx = -1; dx <= 1; dx++) {
-        const ch = chunks.get(`${pcx + dx},${pcz + dz}`);
-        if (!ch) continue;
-        for (const col of ch.colliders) {
-          const ddx = player.x - col.x,
-            ddz = player.z - col.z;
-          const minR = col.r + 0.42,
-            d2 = ddx * ddx + ddz * ddz;
-          if (d2 < minR * minR && d2 > 1e-6) {
-            const d = Math.sqrt(d2),
-              push = minR - d;
-            player.x += (ddx / d) * push;
-            player.z += (ddz / d) * push;
+    for (let iter = 0; iter < 2; iter++) {
+      for (let dz = -1; dz <= 1; dz++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const ch = chunks.get(`${pcx + dx},${pcz + dz}`);
+          if (!ch) continue;
+          for (const col of ch.colliders) {
+            const ddx = player.x - col.x,
+              ddz = player.z - col.z;
+            const minR = col.r + 0.42,
+              d2 = ddx * ddx + ddz * ddz;
+            if (d2 < minR * minR && d2 > 1e-6) {
+              const d = Math.sqrt(d2),
+                nx = ddx / d,
+                nz = ddz / d,
+                push = minR - d;
+              player.x += nx * push;
+              player.z += nz * push;
+              const vn = player.vx * nx + player.vz * nz;
+              if (vn < 0) {
+                player.vx -= nx * vn;
+                player.vz -= nz * vn;
+              }
+            }
           }
         }
+    }
+  }
+
+  function updateConduitPulses(dt) {
+    let anyHearthActive = false;
+    const wg = getWorldGraph();
+    for (const [hId, hs] of hearthStates) {
+      if (!hs.lit) continue;
+      if (hs.igniteT < 0.6) {
+        hs.igniteT = Math.min(0.6, hs.igniteT + dt);
+        const tn = wg.nodeById[hId];
+        if (tn) refreshTaskVisual(tn);
       }
+      if (hs.channelWaveT >= 0) {
+        hs.channelWaveT += dt;
+        anyHearthActive = true;
+        if (hs.channelWaveT >= 1.4) hs.channelWaveT = -1;
+      }
+    }
+    const pulseActive = unlitChannelPulse.timer > 0;
+    if (pulseActive) {
+      unlitChannelPulse.timer = Math.max(0, unlitChannelPulse.timer - dt);
+    }
+    if (!anyHearthActive && !pulseActive && !conduitAnimDirty) return;
+
+    const pNorm = pulseActive
+      ? 1.0 - unlitChannelPulse.timer / unlitChannelPulse.dur
+      : 0;
+    const pEnv = pulseActive
+      ? Math.sin(clamp(unlitChannelPulse.timer / unlitChannelPulse.dur, 0, 1) * Math.PI)
+      : 0;
+
+    for (const ch of chunks.values()) {
+      const list = ch.lists.conduits;
+      const ib = ch.instBufs.conduits;
+      const metaList = ch.conduitMeta;
+      if (!list || !list.length || !ib || !metaList) continue;
+      let dirty = false;
+      for (let i = 0; i < metaList.length; i++) {
+        const m = metaList[i];
+        let targetEm =
+          m.relayId && attunedRelays.has(m.relayId)
+            ? 1.0
+            : m.hearthId && completedTasks.has(m.hearthId)
+              ? 0.65
+              : 0.0;
+        if (m.hearthId && hearthStates.has(m.hearthId)) {
+          const hs = hearthStates.get(m.hearthId);
+          if (hs.channelWaveT >= 0) {
+            const front = hs.channelWaveT / 1.1;
+            const wave =
+              Math.exp(-Math.pow((m.tAlong - front) * 5.0, 2.0)) * 0.65;
+            targetEm = Math.max(m.tAlong <= front ? 0.65 : 0.0, wave);
+          }
+        }
+        if (pulseActive) {
+          if (
+            unlitChannelPulse.mode === "hearths" &&
+            m.hearthId &&
+            !completedTasks.has(m.hearthId)
+          ) {
+            const wave =
+              (0.55 + 0.45 * Math.sin((1 - m.tAlong) * 10.0 - pNorm * 14.0)) *
+              pEnv *
+              0.95;
+            targetEm = Math.max(targetEm, wave);
+          } else if (
+            unlitChannelPulse.mode === "relays" &&
+            m.relayId &&
+            !attunedRelays.has(m.relayId)
+          ) {
+            const wave =
+              (0.55 + 0.45 * Math.sin((1 - m.tAlong) * 10.0 - pNorm * 14.0)) *
+              pEnv *
+              0.95;
+            targetEm = Math.max(targetEm, wave);
+          }
+        }
+        if (Math.abs(list[m.idx + 7] - targetEm) > 0.004) {
+          list[m.idx + 7] = targetEm;
+          dirty = true;
+        }
+      }
+      if (dirty) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, ib.buf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(list));
+      }
+    }
+    conduitAnimDirty = anyHearthActive || pulseActive;
   }
 
   function updatePlayer(dt) {
     const prevYaw = player.yaw;
+    if (wakeUp.active) {
+      wakeUp.elapsed += dt;
+      if (!wakeUp.cancelledPitch && wakeUp.elapsed <= wakeUp.pitchDur) {
+        const tPitch = clamp(wakeUp.elapsed / wakeUp.pitchDur, 0, 1);
+        const eased = 1 - Math.pow(1 - tPitch, 3);
+        player.pitch = lerp(-0.22, -0.04, eased);
+      }
+      if (wakeUp.elapsed >= Math.max(wakeUp.pitchDur, wakeUp.windDur) + 0.5) {
+        wakeUp.active = false;
+      }
+    }
+    updateConduitPulses(dt);
     const wasTelemOnline = isTelemetryOnline();
     const unlockedStage = getUnlockedStage();
     if (visualUnlockedStage < unlockedStage) {
@@ -2298,6 +2519,17 @@
     }
 
     const totalSpd = Math.hypot(player.vx, player.vy, player.vz);
+    if (
+      loaderDismissed &&
+      Math.hypot(player.vx, player.vz) > 0.35 &&
+      playerMoveSeconds < 4.0
+    ) {
+      playerMoveSeconds += dt;
+      if (playerMoveSeconds >= 4.0) {
+        const cp = $("controls-pill");
+        if (cp) cp.classList.add("faded");
+      }
+    }
     if (player.flying) {
       let fDyaw = player.yaw - prevYaw;
       while (fDyaw > Math.PI) fDyaw -= Math.PI * 2;
@@ -2439,6 +2671,25 @@
       }
     }
 
+    // Check Terrace Hamlet closed cottage doors
+    if (!nextInteract && wg.cottageDoors) {
+      for (const door of wg.cottageDoors) {
+        const dd = Math.hypot(player.x - door.x, player.z - door.z);
+        const dy = Math.abs(player.y - (door.y + 1.4));
+        if (dd < 3.2 && dy < 3.5) {
+          const d3 = Math.hypot(dd, player.y - (door.y + 1.4));
+          if (d3 < bestDist3) {
+            bestDist3 = d3;
+            nextInteract = {
+              kind: "door",
+              door,
+              prompt: "[E] Check Door",
+            };
+          }
+        }
+      }
+    }
+
     // Check nearby ground forageables (always available outside the main story)
     if (!nextInteract) {
       const pCx = Math.floor(player.x / CHUNK_SIZE);
@@ -2512,20 +2763,31 @@
   }
 
   function updateWorldPlay(dt) {
-    // Update skipping stones physics
+    // Update skipping & tossed river stones physics
     for (let i = skippingStones.length - 1; i >= 0; i--) {
       const s = skippingStones[i];
+      if (s.settled) {
+        s.settleTimer += dt;
+        if (s.settleTimer >= 1.2) skippingStones.splice(i, 1);
+        continue;
+      }
       s.x += s.vx * dt;
       s.z += s.vz * dt;
       s.vy -= 12.5 * dt;
       s.y += s.vy * dt;
       const th = getTerrainHeight(s.x, s.z);
       if (s.y <= WATER_LEVEL + 0.05 && th < WATER_LEVEL - 0.05) {
-        if (s.skips < 5 && Math.hypot(s.vx, s.vz) > 4.2) {
-          s.y = WATER_LEVEL + 0.08;
-          s.vy = Math.abs(s.vy) * 0.62 + 1.1;
-          s.vx *= 0.84;
-          s.vz *= 0.84;
+        const nextVy = Math.abs(s.vy) * 0.42;
+        if (
+          !s.landed &&
+          s.skips < 4 &&
+          Math.hypot(s.vx, s.vz) > 3.6 &&
+          nextVy >= 0.25
+        ) {
+          s.y = WATER_LEVEL + 0.06;
+          s.vy = Math.min(nextVy, 3.2);
+          s.vx *= 0.78;
+          s.vz *= 0.78;
           s.skips++;
           bestStoneSkips = Math.max(bestStoneSkips, s.skips);
           playTone(340 + s.skips * 75, 0.14, 0.035, "sine");
@@ -2536,7 +2798,24 @@
           saveProgress();
         }
       } else if (s.y <= th + 0.05) {
-        skippingStones.splice(i, 1);
+        s.y = th + 0.04;
+        s.vy = 0;
+        if (!s.landed) {
+          s.landed = true;
+          s.vx *= 0.25;
+          s.vz *= 0.25;
+          playTone(108 + Math.random() * 24, 0.07, 0.028, "triangle");
+        } else {
+          const damp = Math.pow(0.25, dt * 15);
+          s.vx *= damp;
+          s.vz *= damp;
+          if (Math.hypot(s.vx, s.vz) < 0.25) {
+            s.vx = 0;
+            s.vz = 0;
+            s.settled = true;
+            s.settleTimer = 0;
+          }
+        }
       }
     }
 
@@ -2548,7 +2827,7 @@
     const nearFire = (() => {
       for (const ch of chunks.values()) {
         for (let j = 0; j < ch.lists.campfires.length; j += 8) {
-          if (ch.lists.campfires[j + 7] < 0) continue;
+          if (ch.lists.campfires[j + 7] <= 0.01) continue;
           const d = Math.hypot(player.x - ch.lists.campfires[j], player.z - ch.lists.campfires[j + 2]);
           if (d < 4.5) return { x: ch.lists.campfires[j], z: ch.lists.campfires[j + 2] };
         }
@@ -2561,10 +2840,16 @@
     if (nearFire && alchemyItem) {
       const it = W.FORAGE_ITEMS[alchemyItem];
       nextWP = { kind: "alchemy", itemId: alchemyItem, fire: nearFire, prompt: `[R] Toss ${it.name} into Fire` };
-    } else if (satchel.river_stone > 0 && !player.flying && lookH < WATER_LEVEL - 0.15) {
-      nextWP = { kind: "skip", prompt: `[R] Skip River Stone (${satchel.river_stone})` };
-    } else if (satchel.river_stone >= 2 && player.onGround && !player.flying) {
+    } else if (satchel.river_stone >= 2 && player.onGround && !player.flying && player.pitch < -0.45 && lookH >= WATER_LEVEL - 0.15) {
       nextWP = { kind: "cairn", prompt: `[R] Stack Stone Cairn (2 Stones)` };
+    } else if (satchel.river_stone > 0 && !player.flying) {
+      const overWater = lookH < WATER_LEVEL - 0.15;
+      nextWP = {
+        kind: "skip",
+        prompt: overWater
+          ? `[R] Skip River Stone (${satchel.river_stone})`
+          : `[R] Toss River Stone (${satchel.river_stone})`,
+      };
     }
     activeWorldPlay = nextWP;
     const wpEl = $("world-play-prompt");
@@ -2579,15 +2864,19 @@
     ensureAudioStarted();
     if (activeWorldPlay.kind === "skip" && satchel.river_stone > 0) {
       satchel.river_stone--;
-      const spd = 16.5;
+      const spd = 15.5;
       skippingStones.push({
         x: player.x + Math.sin(player.yaw) * 1.1,
         y: player.y - 0.35,
         z: player.z - Math.cos(player.yaw) * 1.1,
         vx: Math.sin(player.yaw) * spd,
-        vy: -0.6,
+        vy: -0.65,
         vz: -Math.cos(player.yaw) * spd,
+        yaw: player.yaw,
         skips: 0,
+        landed: false,
+        settled: false,
+        settleTimer: 0,
       });
       playTone(480, 0.08, 0.025, "triangle");
       saveProgress();
@@ -2624,6 +2913,11 @@
     if (!activeInteract) return;
     ensureAudioStarted();
     const { kind, node } = activeInteract;
+    if (kind === "door") {
+      playDoorLatchRattle();
+      showToast(COTTAGE_DOOR_NOTES[activeInteract.door.msgIdx], 4800);
+      return;
+    }
     if (kind === "forage") {
       const { ch, idx, item } = activeInteract;
       const pCx = ch.cx, pCz = ch.cz;
@@ -2649,12 +2943,17 @@
         return;
       }
       completedTasks.add(node.id);
+      if (node.taskKey === "hearths") {
+        hearthStates.set(node.id, { lit: true, igniteT: 0, channelWaveT: 0 });
+        playHearthIgniteSound();
+      } else {
+        [329.63, 440.0, 523.25].forEach((f, i) =>
+          setTimeout(() => playTone(f, 0.45, 0.035, "triangle"), i * 70),
+        );
+      }
       refreshTaskVisual(node);
       updateObjectivePill();
       saveProgress();
-      [329.63, 440.0, 523.25].forEach((f, i) =>
-        setTimeout(() => playTone(f, 0.45, 0.035, "triangle"), i * 70),
-      );
       const wg = getWorldGraph();
       const tasks = getProvinceTasks(wg, node.province);
       const doneCount = tasks.filter((t) => completedTasks.has(t.id)).length;
@@ -2662,6 +2961,7 @@
         doneCount >= tasks.length
           ? TASK_COMPLETE_TOASTS[node.province] || TASK_COMPLETE_TOASTS[0]
           : `${node.title} (${doneCount} of ${tasks.length})`,
+        3600,
       );
       activeInteract = null;
       $("interact-prompt").classList.remove("show");
@@ -2695,9 +2995,28 @@
     const reqRelays = getProvinceRelays(wg, node.province);
     const unattuned = reqRelays.filter((r) => !attunedRelays.has(r.id));
     if (storyMode && unattuned.length > 0) {
+      if (node.province === 0) {
+        playStoneThud();
+        const hearths = getProvinceTasks(wg, 0);
+        const litCount = hearths.filter((h) => completedTasks.has(h.id)).length;
+        if (litCount < hearths.length) {
+          showToast(
+            litCount === 0
+              ? "The tall stone is ice-cold. Three stone channels run from its base toward the village hearths—warmth from the fires might thaw them."
+              : "Warmth is reaching the stone, but the remaining channels still run cold.",
+            5800,
+          );
+          unlitChannelPulse = { timer: 2.0, dur: 2.0, mode: "hearths" };
+        } else {
+          showToast(WAYSTONE_LOCKED_TOASTS[0], 5200);
+          unlitChannelPulse = { timer: 2.0, dur: 2.0, mode: "relays" };
+        }
+        return;
+      }
       playTone(130.81, 0.22, 0.04, "sine");
       showToast(
         WAYSTONE_LOCKED_TOASTS[node.province] || WAYSTONE_LOCKED_TOASTS[0],
+        4500,
       );
       return;
     }
@@ -3076,7 +3395,8 @@
     }
     for (const ch of visChunks) {
       for (let j = 0; j < ch.lists.campfires.length; j += 8) {
-        if (ch.lists.campfires[j + 7] < 0) continue;
+        const ignite = clamp(ch.lists.campfires[j + 7], 0, 1);
+        if (ignite <= 0.01) continue;
         const x = ch.lists.campfires[j],
           y = ch.lists.campfires[j + 1] + 0.65,
           z = ch.lists.campfires[j + 2];
@@ -3084,8 +3404,11 @@
         const d = Math.sqrt(d2);
         if (d < nearestFireDist) nearestFireDist = d;
         if (d2 < 10000) {
-          lights.push([d2 * 0.5, x, y, z, 4.6 + Math.sin(t * 9.2 + x) * 0.55]);
-          fires.push([d2, x, ch.lists.campfires[j + 1], z]);
+          const flicker =
+            0.85 +
+            0.15 * Math.sin(t * 9.3 + x * 0.7) * Math.cos(t * 5.7 + z * 0.7);
+          lights.push([d2 * 0.5, x, y, z, 4.6 * ignite * flicker]);
+          fires.push([d2, x, ch.lists.campfires[j + 1], z, ignite]);
         }
       }
       for (let j = 0; j < ch.lists.relays.length; j += 8) {
@@ -3158,7 +3481,9 @@
         const y = ch.lists.cottages[j + 1] + 5.38 * s;
         const z = ch.lists.cottages[j + 2] + s * (1.35 * sR + 0.65 * cR);
         const d2 = (x - camPos[0]) ** 2 + (z - camPos[2]) ** 2;
-        if (d2 < 14400) chimneys.push([d2, x, y, z, s]);
+        if (d2 < 14400 && (!storyMode || subsystems[3] >= 0.5)) {
+          chimneys.push([d2, x, y, z, s]);
+        }
         if (glowInt > 0.65 && d2 < 2500) {
           const wy = ch.lists.cottages[j + 1] + 1.55 * s;
           const winInt = (glowInt - 0.55) * 1.55;
@@ -3197,7 +3522,7 @@
       fireBuf[i * 4] = fires[i][1];
       fireBuf[i * 4 + 1] = fires[i][2];
       fireBuf[i * 4 + 2] = fires[i][3];
-      fireBuf[i * 4 + 3] = 1.0;
+      fireBuf[i * 4 + 3] = fires[i][4];
     }
     for (let i = 0; i < bC; i++) {
       beaconBuf[i * 4] = beacons[i][1];
@@ -3751,6 +4076,40 @@
       0.15,
       8,
     );
+    if (skippingStones.length > 0 && meshes.boulder) {
+      if (!render._stoneBuf) render._stoneBuf = gl.createBuffer();
+      const cnt = Math.min(32, skippingStones.length);
+      const arr = new Float32Array(cnt * 8);
+      for (let i = 0; i < cnt; i++) {
+        const s = skippingStones[i];
+        arr[i * 8] = s.x;
+        arr[i * 8 + 1] = s.y - 0.03;
+        arr[i * 8 + 2] = s.z;
+        arr[i * 8 + 3] = 0.11;
+        arr[i * 8 + 4] = s.yaw || 0;
+        arr[i * 8 + 5] = 0.25;
+        arr[i * 8 + 6] = 0.5;
+        arr[i * 8 + 7] = 0;
+      }
+      gl.bindVertexArray(meshes.boulder.vao);
+      bindTex(progs.prop, 0, "uAlbTex", textures.rock.alb);
+      bindTex(progs.prop, 1, "uNRTex", textures.rock.nr);
+      gl.uniform1i(uLoc(progs.prop, "uHasNR"), 1);
+      gl.uniform1i(uLoc(progs.prop, "uAlphaTest"), 0);
+      gl.uniform1f(uLoc(progs.prop, "uFadeDist"), 0);
+      gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), 0);
+      gl.uniform1i(uLoc(progs.prop, "uMatType"), 8);
+      gl.bindBuffer(gl.ARRAY_BUFFER, render._stoneBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW);
+      bindInstAttribs(render._stoneBuf);
+      gl.drawElementsInstanced(
+        gl.TRIANGLES,
+        meshes.boulder.count,
+        gl.UNSIGNED_SHORT,
+        0,
+        cnt,
+      );
+    }
     drawPropType(
       meshes.cottageBody,
       "cottages",
@@ -3803,6 +4162,7 @@
       0,
       0,
       0.0,
+      10,
     );
     drawPropType(
       meshes.waystoneBody,
@@ -3915,7 +4275,7 @@
       0,
       0,
       0.0,
-      9,
+      11,
     );
     drawPropType(
       meshes.relayBody,
@@ -4158,13 +4518,26 @@
         gl.drawArrays(gl.POINTS, 0, 1200);
       }
     }
+    const pScale = canvas.height * 0.82;
     if (cC > 0) {
       useCamProg(progs.particles, vp, camPos, t);
       gl.uniform1f(uLoc(progs.particles, "uWind"), windStrength);
+      gl.uniform1f(uLoc(progs.particles, "uPointScale"), pScale);
       gl.uniform4fv(uLoc(progs.particles, "uSources[0]"), chimneyBuf);
       gl.uniform1i(uLoc(progs.particles, "uKind"), 0);
       gl.bindVertexArray(emptyVAO);
       gl.drawArrays(gl.POINTS, 0, cC * 12);
+    }
+    if (fC > 0) {
+      useCamProg(progs.particles, vp, camPos, t);
+      gl.uniform1f(uLoc(progs.particles, "uWind"), windStrength);
+      gl.uniform1f(uLoc(progs.particles, "uPointScale"), pScale);
+      gl.uniform4fv(uLoc(progs.particles, "uSources[0]"), fireBuf);
+      gl.bindVertexArray(emptyVAO);
+      gl.uniform1i(uLoc(progs.particles, "uKind"), 6);
+      gl.drawArrays(gl.POINTS, 0, fC * 10);
+      gl.uniform1i(uLoc(progs.particles, "uKind"), 1);
+      gl.drawArrays(gl.POINTS, 0, fC * 20);
     }
     const autumnStr = 0;
     const spindriftStr =
@@ -4173,6 +4546,7 @@
     if (autumnStr > 0.02 || spindriftStr > 0.02) {
       useCamProg(progs.particles, vp, camPos, t);
       gl.uniform1f(uLoc(progs.particles, "uWind"), windStrength);
+      gl.uniform1f(uLoc(progs.particles, "uPointScale"), pScale);
       gl.bindVertexArray(emptyVAO);
       if (autumnStr > 0.02) {
         gl.uniform1f(uLoc(progs.particles, "uStrength"), autumnStr);
@@ -4186,7 +4560,7 @@
       }
     }
 
-    // 2g. Additive Beams, Campfires & Fireflies
+    // 2g. Additive Beams, Rising Sparks & Fireflies
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
     if (lhC > 0 && isTelemetryOnline()) {
       useCamProg(progs.lighthouseBeam, vp, camPos, t);
@@ -4222,11 +4596,12 @@
     if (fC > 0 || fireflyInt > 0.02 || moteStr > 0.02) {
       useCamProg(progs.particles, vp, camPos, t);
       gl.uniform1f(uLoc(progs.particles, "uWind"), windStrength);
+      gl.uniform1f(uLoc(progs.particles, "uPointScale"), pScale);
       gl.bindVertexArray(emptyVAO);
       if (fC > 0) {
         gl.uniform4fv(uLoc(progs.particles, "uSources[0]"), fireBuf);
-        gl.uniform1i(uLoc(progs.particles, "uKind"), 1);
-        gl.drawArrays(gl.POINTS, 0, fC * 28);
+        gl.uniform1i(uLoc(progs.particles, "uKind"), 7);
+        gl.drawArrays(gl.POINTS, 0, fC * 14);
       }
       if (fireflyInt > 0.02) {
         gl.uniform1f(uLoc(progs.particles, "uStrength"), fireflyInt);
@@ -4589,6 +4964,9 @@
     attunedRelays.clear();
     discoveredJournal.clear();
     completedTasks.clear();
+    hearthStates.clear();
+    unlitChannelPulse = { timer: 0, dur: 2.0, mode: "hearths" };
+    conduitAnimDirty = false;
     collectedForage.clear();
     for (const k in satchel) satchel[k] = 0;
     playerCairns.length = 0;
@@ -4824,9 +5202,11 @@
     });
     window.addEventListener("mousemove", (e) => {
       if (document.pointerLockElement === canvas) {
+        if (wakeUp.active) wakeUp.cancelledPitch = true;
         player.yaw += e.movementX * 0.0024;
         player.pitch = clamp(player.pitch - e.movementY * 0.0024, -1.45, 1.45);
       } else if (dragging) {
+        if (wakeUp.active) wakeUp.cancelledPitch = true;
         player.yaw += (e.clientX - lastMX) * 0.0042;
         player.pitch = clamp(
           player.pitch - (e.clientY - lastMY) * 0.0042,
@@ -4909,6 +5289,7 @@
         (e) => {
           for (const t of e.changedTouches)
             if (t.identifier === lookId) {
+              if (wakeUp.active) wakeUp.cancelledPitch = true;
               player.yaw += (t.clientX - lx) * 0.005;
               player.pitch = clamp(
                 player.pitch - (t.clientY - ly) * 0.005,
@@ -4947,8 +5328,16 @@
     const enterBtn = $("loader-enter-btn");
     if (enterBtn) enterBtn.blur();
     if (!hasLoadedSave) {
-      // 1100ms mist fade-out + 800ms after mist clears
-      scheduleIntroLoreBanner(1900);
+      wakeUp.active = true;
+      wakeUp.elapsed = 0;
+      wakeUp.cancelledPitch = false;
+      player.pitch = -0.22;
+      playerMoveSeconds = 0;
+      scheduleIntroLoreBanner(1200);
+    } else {
+      player.pitch = -0.04;
+      const cp = $("controls-pill");
+      if (cp) cp.classList.add("faded");
     }
   }
 

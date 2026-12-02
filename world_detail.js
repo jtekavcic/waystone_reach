@@ -14,9 +14,9 @@
   const PATH_MASK_BOUNDS = { minX: -450, minZ: -450, invSize: 1 / 900 };
   const ISLAND = {
     radius: 420,
-    spawn: { x: -118, z: 206 },
+    spawn: { x: -138, z: 266 },
     regions: {
-      terraces: { id: "terraces", name: "Wind-Step Terraces", x: -55, z: 185 },
+      terraces: { id: "terraces", name: "Wind-Step Terraces", x: -108, z: 186 },
       glade: { id: "glade", name: "Sun-Spring Glade", x: -10, z: -15 },
       bay: { id: "bay", name: "Mirror-Tide Bay", x: 215, z: 80 },
       spires: { id: "spires", name: "Cloud-Crowned Spires", x: -24, z: -215 },
@@ -116,8 +116,8 @@
     village_0: {
       act: 1, province: 0, author: 'Observation',
       title: 'Terrace Hamlet',
-      summary: 'The cottages are shuttered and three cold stone hearths sit tied into the hillside stone lines. Light the hearths or check the glasshouse {bearing}.',
-      body: 'Every cottage shutter is latched neatly from the outside. Through a dusty window I can see chairs tucked beneath a table and a dry copper kettle resting on a cold grate. Looking up at the cedar eaves, I catch myself estimating 280 to 310 years of salt-wind wear just from the grain—though I have no idea how I know that. Around the courtyard, three cold stone hearths sit linked into the hillside stone lines, while a weathered signpost leans {bearing}, {elevation} toward the arched ribs of a glasshouse.'
+      summary: 'The cottages are shuttered, with one cold stone hearth in the courtyard and two more along the upper terrace and eastern ridge. Light the hearths or inspect the conservatory {bearing}.',
+      body: 'Every cottage shutter is latched neatly from the outside. Through a dusty window I can see chairs tucked beneath a table and a dry copper kettle resting on a cold grate. Looking up at the cedar eaves, I catch myself estimating 280 to 310 years of salt-wind wear just from the grain—though I have no idea how I know that. In the flagstone courtyard, a cold stone hearth sits tied into a sunken stone line leading toward the lower basin, while two more hearths wait along the upper terrace overlook and eastern ridge. A weathered signpost leans {bearing}, {elevation} toward the arched ribs of a glasshouse.'
     },
     glasshouse_0: {
       act: 1, province: 0, author: 'Maren Vance',
@@ -587,19 +587,19 @@
         id: "terrace_hamlet",
         cx: 1,
         cz: 1,
-        x: -86,
-        z: 146,
-        y: getRawHeight(-86, 146),
+        x: -108,
+        z: 186,
+        y: getRawHeight(-108, 186),
         radius: 24,
       },
       {
         id: "maren_workshop",
         cx: 2,
         cz: 2,
-        x: 34,
-        z: -44,
-        y: getRawHeight(34, -44),
-        radius: 16,
+        x: 68,
+        z: -74,
+        y: getRawHeight(68, -74),
+        radius: 14,
       },
     ];
 
@@ -609,9 +609,9 @@
         nodeId: "ws_0",
         cx: 1,
         cz: 0,
-        x: -48,
-        z: 112,
-        y: getRawHeight(-48, 112),
+        x: -60,
+        z: 126,
+        y: getRawHeight(-60, 126),
         rot: 0.4,
       },
       {
@@ -619,9 +619,9 @@
         nodeId: "act2_glade",
         cx: 2,
         cz: 0,
-        x: 5,
-        z: -18,
-        y: getRawHeight(5, -18),
+        x: -14,
+        z: -92,
+        y: getRawHeight(-14, -92),
         rot: 1.2,
       },
       {
@@ -692,18 +692,18 @@
 
     // Full 4-Act World Graph & Deterministic Navigation Breadcrumbs
     const rawNodes = [
-      // Act 1: Wind-Step Terraces
+      // Act 1: Wind-Step Terraces (spread across x: -210..+20, z: 95..275)
       {
         id: "spawn_0",
         order: 1,
         act: 1,
         province: 0,
         role: "spawn",
-        x: -118,
-        z: 206,
+        x: -138,
+        z: 266,
         nextId: "village_0",
         terrainHint: "past the stone walls",
-        padR: 6.0,
+        padR: 6.5,
       },
       {
         id: "village_0",
@@ -711,8 +711,9 @@
         act: 1,
         province: 0,
         role: "landmark",
-        x: -86,
-        z: 146,
+        autoDiscover: true,
+        x: -113,
+        z: 193,
         nextId: "glasshouse_0",
         terrainHint: "around the flagstone courtyard",
         padR: 0,
@@ -723,10 +724,10 @@
         act: 1,
         province: 0,
         role: "landmark",
-        x: -126,
-        z: 112,
+        x: -198,
+        z: 166,
         nextId: "relay_0_1",
-        terrainHint: "along the lower retaining wall",
+        terrainHint: "along the upper terrace wall",
         padR: 7.5,
       },
       {
@@ -735,10 +736,10 @@
         act: 1,
         province: 0,
         role: "relay",
-        x: -84,
-        z: 96,
+        x: -140,
+        z: 114,
         nextId: "relay_0_2",
-        terrainHint: "along the terraced ridge",
+        terrainHint: "along the lower terraced ridge",
         padR: 5.5,
       },
       {
@@ -747,10 +748,10 @@
         act: 1,
         province: 0,
         role: "relay",
-        x: -18,
-        z: 168,
+        x: 14,
+        z: 188,
         nextId: "ws_0",
-        terrainHint: "by the tall stone water arch",
+        terrainHint: "by the eastern ridge water arch",
         padR: 6.5,
       },
       {
@@ -759,21 +760,21 @@
         act: 1,
         province: 0,
         role: "waystone",
-        x: -48,
-        z: 112,
+        x: -60,
+        z: 126,
         nextId: "act2_glade",
         terrainHint: "beyond the northern terrace wall",
         padR: 0,
       },
-      // Act 2: Sun-Spring Glade
+      // Act 2: Sun-Spring Glade (distributed across r = 128m valley)
       {
         id: "maren_workshop",
         order: 7,
         act: 2,
         province: 1,
         role: "landmark",
-        x: 34,
-        z: -44,
+        x: 68,
+        z: -74,
         nextId: "relay_1_1",
         terrainHint: "beneath the silver-birch canopy",
         padR: 0,
@@ -784,8 +785,8 @@
         act: 2,
         province: 1,
         role: "relay",
-        x: -34,
-        z: 34,
+        x: -86,
+        z: 26,
         nextId: "relay_1_2",
         terrainHint: "beside the western warm spring",
         padR: 5.5,
@@ -796,8 +797,8 @@
         act: 2,
         province: 1,
         role: "relay",
-        x: 46,
-        z: -6,
+        x: 84,
+        z: 24,
         nextId: "act2_glade",
         terrainHint: "by the leaning pine above the springs",
         padR: 5.5,
@@ -808,13 +809,13 @@
         act: 2,
         province: 1,
         role: "waystone",
-        x: 5,
-        z: -18,
+        x: -14,
+        z: -92,
         nextId: "dock_2",
         terrainHint: "beyond the silver-birch hollow",
         padR: 0,
       },
-      // Act 3: Mirror-Tide Bay
+      // Act 3: Mirror-Tide Bay (spanning full coastal shelf)
       {
         id: "dock_2",
         order: 11,
@@ -833,10 +834,10 @@
         act: 3,
         province: 2,
         role: "relay",
-        x: 126,
-        z: 48,
+        x: 138,
+        z: 12,
         nextId: "relay_2_2",
-        terrainHint: "along the dark basalt headland",
+        terrainHint: "along the dark northern basalt headland",
         padR: 5.5,
       },
       {
@@ -845,8 +846,8 @@
         act: 3,
         province: 2,
         role: "relay",
-        x: 152,
-        z: 128,
+        x: 128,
+        z: 162,
         nextId: "mirror_lighthouse",
         terrainHint: "above the southern tidal shoals",
         padR: 5.5,
@@ -875,15 +876,15 @@
         terrainHint: "on the ivory sandbar in the heart of the bay",
         padR: 0,
       },
-      // Act 4: Cloud-Crowned Spires
+      // Act 4: Cloud-Crowned Spires (ascending mountain switchback)
       {
         id: "weather_3",
         order: 16,
         act: 4,
         province: 3,
         role: "landmark",
-        x: 28,
-        z: -160,
+        x: 54,
+        z: -206,
         nextId: "relay_3_1",
         terrainHint: "up the wind-scoured limestone switchback",
         padR: 6.5,
@@ -894,7 +895,7 @@
         act: 4,
         province: 3,
         role: "relay",
-        x: -54,
+        x: -88,
         z: -168,
         nextId: "act4_spires",
         terrainHint: "below the pale serrated spires",
@@ -931,26 +932,27 @@
         act: 4,
         province: 3,
         role: "cache",
-        x: -154,
-        z: 240,
+        x: -202,
+        z: 248,
         nextId: "spawn_0",
         terrainHint: "atop the highest western terrace rim",
         padR: 0,
       },
-      // Task-gated Act Objectives (cannot be completed until assigned by their Act's landmark)
+      // Local Territory Tasks (spread out 75–120m apart across each territory)
       {
         id: "task_hearth_1",
         act: 1,
         province: 0,
         role: "task",
         taskKey: "hearths",
-        assignBy: "village_0",
-        title: "North Terrace Hearth",
+        assignBy: null,
+        lit: false,
+        title: "Courtyard Hearth",
         actionVerb: "Light Hearth",
-        unassignedHint: "Cold stone hearth — explore Terrace Hamlet first",
+        unassignedHint: "Cold stone hearth",
         propType: "campfires",
-        x: -94,
-        z: 154,
+        x: -108,
+        z: 186,
         padR: 2.5,
       },
       {
@@ -959,14 +961,15 @@
         province: 0,
         role: "task",
         taskKey: "hearths",
-        assignBy: "village_0",
-        title: "Courtyard Hearth",
+        assignBy: null,
+        lit: false,
+        title: "Conservatory Overlook Hearth",
         actionVerb: "Light Hearth",
-        unassignedHint: "Cold stone hearth — explore Terrace Hamlet first",
+        unassignedHint: "Cold stone hearth",
         propType: "campfires",
-        x: -76,
-        z: 140,
-        padR: 2.5,
+        x: -192,
+        z: 198,
+        padR: 3.0,
       },
       {
         id: "task_hearth_3",
@@ -974,14 +977,15 @@
         province: 0,
         role: "task",
         taskKey: "hearths",
-        assignBy: "village_0",
-        title: "Conservatory Hearth",
+        assignBy: null,
+        lit: false,
+        title: "Eastern Ridge Hearth",
         actionVerb: "Light Hearth",
-        unassignedHint: "Cold stone hearth — explore Terrace Hamlet first",
+        unassignedHint: "Cold stone hearth",
         propType: "campfires",
-        x: -112,
-        z: 122,
-        padR: 2.5,
+        x: -14,
+        z: 180,
+        padR: 3.0,
       },
       {
         id: "task_prism_1",
@@ -989,13 +993,13 @@
         province: 1,
         role: "task",
         taskKey: "prisms",
-        assignBy: "maren_workshop",
+        assignBy: null,
         title: "East Sun-Mirror",
         actionVerb: "Turn Sun-Mirror",
-        unassignedHint: "Brass sun-mirror — visit Maren's Pigment Workshop first",
+        unassignedHint: "Brass sun-mirror",
         propType: "cairns",
-        x: 16,
-        z: -34,
+        x: 44,
+        z: -18,
         padR: 2.5,
       },
       {
@@ -1004,13 +1008,13 @@
         province: 1,
         role: "task",
         taskKey: "prisms",
-        assignBy: "maren_workshop",
-        title: "Spring Sun-Mirror",
+        assignBy: null,
+        title: "West Sun-Mirror",
         actionVerb: "Turn Sun-Mirror",
-        unassignedHint: "Brass sun-mirror — visit Maren's Pigment Workshop first",
+        unassignedHint: "Brass sun-mirror",
         propType: "cairns",
-        x: -14,
-        z: 8,
+        x: -58,
+        z: -32,
         padR: 2.5,
       },
       {
@@ -1019,13 +1023,13 @@
         province: 2,
         role: "task",
         taskKey: "lanterns",
-        assignBy: "dock_2",
-        title: "North Channel Lantern",
+        assignBy: null,
+        title: "North Breakwater Lantern",
         actionVerb: "Light Channel Lantern",
-        unassignedHint: "Unlit channel lantern — check the Halcyon Slipway first",
+        unassignedHint: "Unlit channel lantern",
         propType: "lamps",
-        x: 158,
-        z: 60,
+        x: 150,
+        z: 26,
         padR: 2.5,
       },
       {
@@ -1034,13 +1038,13 @@
         province: 2,
         role: "task",
         taskKey: "lanterns",
-        assignBy: "dock_2",
-        title: "South Channel Lantern",
+        assignBy: null,
+        title: "South Breakwater Lantern",
         actionVerb: "Light Channel Lantern",
-        unassignedHint: "Unlit channel lantern — check the Halcyon Slipway first",
+        unassignedHint: "Unlit channel lantern",
         propType: "lamps",
-        x: 174,
-        z: 108,
+        x: 178,
+        z: 146,
         padR: 2.5,
       },
       {
@@ -1049,14 +1053,14 @@
         province: 3,
         role: "task",
         taskKey: "anemometers",
-        assignBy: "weather_3",
+        assignBy: null,
         title: "East Ridge Wind-Vane",
         actionVerb: "Clear Rime Ice",
-        unassignedHint: "Frozen wind-vane — read Weather Station Alpha first",
+        unassignedHint: "Frozen wind-vane",
         propType: "cairns",
-        x: 8,
-        z: -168,
-        padR: 2.5,
+        x: 76,
+        z: -158,
+        padR: 3.0,
       },
       {
         id: "task_anemo_2",
@@ -1064,14 +1068,14 @@
         province: 3,
         role: "task",
         taskKey: "anemometers",
-        assignBy: "weather_3",
+        assignBy: null,
         title: "West Ridge Wind-Vane",
         actionVerb: "Clear Rime Ice",
-        unassignedHint: "Frozen wind-vane — read Weather Station Alpha first",
+        unassignedHint: "Frozen wind-vane",
         propType: "cairns",
-        x: -28,
-        z: -158,
-        padR: 2.5,
+        x: -14,
+        z: -152,
+        padR: 3.0,
       },
     ];
 
@@ -1103,7 +1107,15 @@
       };
     }
 
-    const mkCurve = (aId, bId, bend, width, conduit, relayId = null) => {
+    const mkCurve = (
+      aId,
+      bId,
+      bend,
+      width,
+      conduit,
+      relayId = null,
+      hearthId = null,
+    ) => {
       const a = nodeById[aId],
         b = nodeById[bId];
       const dx = b.x - a.x,
@@ -1123,39 +1135,52 @@
           z: it * it * a.z + 2 * it * t * mz + t * t * b.z,
         });
       }
-      return { from: aId, to: bId, width, conduit, relayId, pts };
+      return { from: aId, to: bId, width, conduit, relayId, hearthId, pts };
     };
 
     const paths = [
-      // Act 1: Wind-Step Terraces
-      mkCurve("spawn_0", "village_0", -9.0, 2.8, true, null),
-      mkCurve("village_0", "glasshouse_0", 7.5, 2.5, false, null),
-      mkCurve("glasshouse_0", "relay_0_1", -5.5, 2.3, true, null),
-      mkCurve("relay_0_1", "relay_0_2", 14.0, 2.2, true, "relay_0_1"),
-      mkCurve("relay_0_1", "ws_0", -4.5, 2.0, true, "relay_0_1"),
-      mkCurve("relay_0_2", "ws_0", 6.5, 2.2, true, "relay_0_2"),
+      // Act 1: Wind-Step Terraces (trail network + 3 stone hearth channels to Waystone I)
+      mkCurve("spawn_0", "village_0", -12.0, 2.8, true, null, null),
+      mkCurve("village_0", "glasshouse_0", 14.0, 2.5, false, null, null),
+      mkCurve("glasshouse_0", "task_hearth_2", -6.0, 2.3, false, null, null),
+      mkCurve("glasshouse_0", "relay_0_1", -9.0, 2.4, false, null, null),
+      mkCurve("task_hearth_1", "ws_0", -10.0, 2.3, true, null, "task_hearth_1"),
+      mkCurve("task_hearth_2", "ws_0", 18.0, 2.2, true, null, "task_hearth_2"),
+      mkCurve("task_hearth_3", "ws_0", -12.0, 2.2, true, null, "task_hearth_3"),
+      mkCurve("task_hearth_3", "relay_0_2", 6.0, 2.3, false, null, null),
+      mkCurve("relay_0_1", "ws_0", -8.0, 2.1, true, "relay_0_1", null),
+      mkCurve("relay_0_2", "ws_0", 10.0, 2.2, true, "relay_0_2", null),
       // Act 1 -> Act 2 & Sun-Spring Glade
-      mkCurve("ws_0", "relay_1_1", -10.0, 2.6, false, null),
-      mkCurve("relay_1_1", "act2_glade", 8.0, 2.4, true, "relay_1_1"),
-      mkCurve("act2_glade", "maren_workshop", -7.0, 2.5, false, null),
-      mkCurve("maren_workshop", "relay_1_2", 6.5, 2.3, false, null),
-      mkCurve("relay_1_2", "act2_glade", -8.0, 2.2, true, "relay_1_2"),
+      mkCurve("ws_0", "relay_1_1", -12.0, 2.6, false, null, null),
+      mkCurve("relay_1_1", "task_prism_2", 7.0, 2.3, false, null, null),
+      mkCurve("task_prism_2", "act2_glade", -9.0, 2.3, false, null, null),
+      mkCurve("relay_1_1", "act2_glade", 12.0, 2.3, true, "relay_1_1", null),
+      mkCurve("act2_glade", "maren_workshop", -9.0, 2.5, false, null, null),
+      mkCurve("maren_workshop", "task_prism_1", 6.5, 2.3, false, null, null),
+      mkCurve("task_prism_1", "relay_1_2", -7.0, 2.3, false, null, null),
+      mkCurve("relay_1_2", "act2_glade", -12.0, 2.2, true, "relay_1_2", null),
       // Act 2 -> Act 3 & Mirror-Tide Bay
-      mkCurve("relay_1_2", "relay_2_1", 10.0, 2.6, false, null),
-      mkCurve("relay_2_1", "dock_2", -8.0, 2.4, true, "relay_2_1"),
-      mkCurve("dock_2", "relay_2_2", 12.0, 2.4, true, "relay_2_2"),
-      mkCurve("dock_2", "act3_bay", -5.0, 2.5, false, null),
-      mkCurve("act3_bay", "mirror_lighthouse", 9.0, 2.2, false, null),
+      mkCurve("relay_1_2", "relay_2_1", 12.0, 2.6, false, null, null),
+      mkCurve("relay_2_1", "task_lantern_1", -5.0, 2.2, false, null, null),
+      mkCurve("relay_2_1", "dock_2", -9.0, 2.4, true, "relay_2_1", null),
+      mkCurve("dock_2", "task_lantern_2", 9.0, 2.3, false, null, null),
+      mkCurve("task_lantern_2", "relay_2_2", -7.0, 2.2, false, null, null),
+      mkCurve("dock_2", "relay_2_2", 14.0, 2.3, true, "relay_2_2", null),
+      mkCurve("dock_2", "act3_bay", -5.0, 2.5, false, null, null),
+      mkCurve("act3_bay", "mirror_lighthouse", 9.0, 2.2, false, null, null),
       // Act 2 -> Act 4 & Cloud-Crowned Spires
-      mkCurve("maren_workshop", "weather_3", 12.0, 2.5, false, null),
-      mkCurve("weather_3", "relay_3_1", -11.0, 2.4, true, "relay_3_1"),
-      mkCurve("relay_3_1", "act4_spires", 10.0, 2.4, true, "relay_3_1"),
+      mkCurve("maren_workshop", "task_anemo_1", 14.0, 2.5, false, null, null),
+      mkCurve("task_anemo_1", "weather_3", -9.0, 2.4, false, null, null),
+      mkCurve("weather_3", "task_anemo_2", 11.0, 2.3, false, null, null),
+      mkCurve("task_anemo_2", "relay_3_1", -8.0, 2.3, false, null, null),
+      mkCurve("weather_3", "relay_3_1", -14.0, 2.4, true, "relay_3_1", null),
+      mkCurve("relay_3_1", "act4_spires", 11.0, 2.4, true, "relay_3_1", null),
     ];
 
     const conduitSegments = [];
     for (const path of paths) {
       if (!path.conduit) continue;
-      // Compute cumulative arc length and place conduit stones every ~3.4m away from endpoint structures
+      // Compute cumulative arc length and place low flagstone stones every ~2.0m away from endpoint structures
       const pts = path.pts;
       let totalLen = 0;
       const cum = [0];
@@ -1163,9 +1188,9 @@
         totalLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
         cum.push(totalLen);
       }
-      const startPad = 4.6,
-        endPad = totalLen - 4.6;
-      for (let s = startPad; s <= endPad; s += 3.4) {
+      const startPad = 3.0,
+        endPad = totalLen - 3.0;
+      for (let s = startPad; s <= endPad; s += 2.0) {
         let idx = 0;
         while (idx < cum.length - 2 && cum[idx + 1] < s) idx++;
         const segLen = cum[idx + 1] - cum[idx] || 1;
@@ -1180,9 +1205,55 @@
           z: sz,
           rot: Math.atan2(-ddx, ddz),
           relayId: path.relayId,
+          hearthId: path.hearthId,
+          tAlong: totalLen > 0 ? s / totalLen : 0,
         });
       }
     }
+
+    // Curated Cottages & Door Interaction Points (zero random hillside cottages)
+    const curatedCottages = [];
+    const cottageDoors = [];
+    const th = villages[0];
+    const spNode = nodeById.spawn_0;
+    const approachAng = Math.atan2(spNode.z - th.z, spNode.x - th.x);
+    for (let i = 0; i < 5; i++) {
+      const ang = approachAng + Math.PI + lerp(-1.55, 1.55, i / 4);
+      const rad = 13.2 + (i % 2) * 1.4;
+      const sc = 0.94 + (i % 3) * 0.05;
+      const hx = th.x + Math.cos(ang) * rad;
+      const hz = th.z + Math.sin(ang) * rad;
+      const rot = Math.atan2(-(th.x - hx), th.z - hz);
+      curatedCottages.push({
+        id: `hamlet_cottage_${i}`,
+        villageId: "terrace_hamlet",
+        x: hx,
+        y: th.y,
+        z: hz,
+        sc,
+        rot,
+        seed: hash2D(th.cx, th.cz, 653 + i),
+      });
+      cottageDoors.push({
+        id: `hamlet_door_${i}`,
+        cottageIdx: i,
+        x: hx - Math.sin(rot) * (1.95 * sc),
+        y: th.y,
+        z: hz + Math.cos(rot) * (1.95 * sc),
+        msgIdx: i % 4,
+      });
+    }
+    const mw = villages[1];
+    curatedCottages.push({
+      id: "maren_workshop_cottage",
+      villageId: "maren_workshop",
+      x: mw.x,
+      y: mw.y,
+      z: mw.z,
+      sc: 1.05,
+      rot: Math.atan2(-(-18 - mw.x), -22 - mw.z),
+      seed: 0.42,
+    });
 
     const pathMask = bakePathMask(paths);
 
@@ -1191,6 +1262,8 @@
       allNodes: nodes,
       act1Nodes: nodes.filter((n) => n.order <= 6),
       padNodes: nodes.filter((n) => n.padR > 0),
+      curatedCottages,
+      cottageDoors,
       nodeById,
       relays: nodes.filter((n) => n.role === "relay"),
       waystones: nodes.filter((n) => n.role === "waystone"),
@@ -1442,6 +1515,18 @@
       if (d < n.padR) {
         const nb = 1.0 - smoothstep(n.padR * 0.45, n.padR, d);
         h = lerp(h, n.y, nb);
+      }
+    }
+    const curatedCottages = getWorldGraph().curatedCottages;
+    for (let i = 0; i < curatedCottages.length; i++) {
+      const cot = curatedCottages[i];
+      const dx = x - cot.x,
+        dz = z - cot.z;
+      if (Math.abs(dx) >= 7.5 || Math.abs(dz) >= 7.5) continue;
+      const d = Math.hypot(dx, dz);
+      if (d < 7.5) {
+        const cb = 1.0 - smoothstep(3.5, 7.5, d);
+        h = lerp(h, cot.y, cb);
       }
     }
     return h;
@@ -2438,6 +2523,106 @@
           );
         }
       },
+      facetedRockAt(cx, cy, cz, rx, ry, rz, yaw, seed, partId = 0) {
+        const seg = 10,
+          rings = 7;
+        const pts = [],
+          norms = [],
+          uvs = [],
+          aos = [];
+        const cyaw = Math.cos(yaw),
+          syaw = Math.sin(yaw);
+        for (let j = 0; j <= rings; j++) {
+          const v = j / rings,
+            phi = v * Math.PI;
+          for (let i = 0; i <= seg; i++) {
+            const u = i / seg,
+              th = u * Math.PI * 2;
+            const nx = Math.sin(phi) * Math.cos(th),
+              ny = Math.cos(phi),
+              nz = Math.sin(phi) * Math.sin(th);
+            const ridge1 =
+              1.0 -
+              Math.abs(
+                Math.sin(nx * 2.8 + nz * 2.4 + seed * 3.1) *
+                  Math.cos(ny * 2.6 + seed * 1.7),
+              );
+            const ridge2 =
+              1.0 -
+              Math.abs(Math.cos(nx * 4.7 - ny * 3.5 + nz * 3.2 + seed * 5.3));
+            const shape = 0.72 + ridge1 * 0.22 + ridge2 * 0.12;
+            const lx = nx * rx * shape,
+              ly = ny * ry * shape,
+              lz = nz * rz * shape;
+            const wx = lx * cyaw - lz * syaw + cx;
+            const wy = ly + cy;
+            const wz = lx * syaw + lz * cyaw + cz;
+            pts.push([wx, wy, wz]);
+            norms.push([0, 0, 0]);
+            uvs.push([u * 2, v * 2]);
+            aos.push(0.45 + 0.55 * Math.max(0, ny));
+          }
+        }
+        const stride = seg + 1;
+        const addTriN = (ia, ib, ic) => {
+          const a = pts[ia],
+            b = pts[ib],
+            c = pts[ic];
+          const ux = b[0] - a[0],
+            uy = b[1] - a[1],
+            uz = b[2] - a[2];
+          const vx = c[0] - a[0],
+            vy = c[1] - a[1],
+            vz = c[2] - a[2];
+          const nx = uy * vz - uz * vy,
+            ny = uz * vx - ux * vz,
+            nz = ux * vy - uy * vx;
+          for (const k of [ia, ib, ic]) {
+            norms[k][0] += nx;
+            norms[k][1] += ny;
+            norms[k][2] += nz;
+          }
+        };
+        const base = pos.length / 3;
+        for (let j = 0; j < rings; j++)
+          for (let i = 0; i < seg; i++) {
+            const a = j * stride + i,
+              b = a + stride;
+            if (j > 0) {
+              addTriN(a, a + 1, b);
+              idx.push(base + a, base + a + 1, base + b);
+            }
+            if (j < rings - 1) {
+              addTriN(a + 1, b + 1, b);
+              idx.push(base + a + 1, base + b + 1, base + b);
+            }
+          }
+        for (let j = 0; j <= rings; j++) {
+          const s = j * stride,
+            e = s + seg;
+          for (let c = 0; c < 3; c++) {
+            const sum = norms[s][c] + norms[e][c];
+            norms[s][c] = norms[e][c] = sum;
+          }
+        }
+        for (let k = 0; k < pts.length; k++) {
+          const n = norms[k],
+            len = Math.hypot(n[0], n[1], n[2]);
+          const inv = len > 1e-6 ? 1 / len : 1;
+          addV(
+            pts[k][0],
+            pts[k][1],
+            pts[k][2],
+            len > 1e-6 ? n[0] * inv : 0,
+            len > 1e-6 ? n[1] * inv : k < stride ? 1 : -1,
+            len > 1e-6 ? n[2] * inv : 0,
+            uvs[k][0],
+            uvs[k][1],
+            aos[k],
+            partId,
+          );
+        }
+      },
       build() {
         const vao = gl.createVertexArray();
         gl.bindVertexArray(vao);
@@ -2543,24 +2728,35 @@
     }
     meshes.decidFoliage = b.build();
 
-    // Faceted Granite Boulder & Campfire Ring
+    // Faceted Granite Boulder & Organic Hearth Ring (10 stones + ash bed + crossed logs)
     b = makeBuilder(gl);
     b.facetedRock(1.18);
     meshes.boulder = b.build();
     b = makeBuilder(gl);
-    for (let i = 0; i < 9; i++) {
-      const a = (i / 9) * Math.PI * 2;
-      b.box(
-        Math.cos(a) * 0.82,
-        0.16,
-        Math.sin(a) * 0.82,
-        0.42,
-        0.32,
-        0.34,
-        0.55,
-        0.88,
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + (hash2D(i, 19, 301) - 0.5) * 0.22;
+      const rad = 0.8 + hash2D(i, 31, 307) * 0.12;
+      const rx = 0.24 + hash2D(i, 43, 311) * 0.1;
+      const ry = 0.14 + hash2D(i, 53, 313) * 0.07;
+      const rz = 0.2 + hash2D(i, 61, 317) * 0.1;
+      const yaw = a + hash2D(i, 71, 331) * 1.4;
+      b.facetedRockAt(
+        Math.cos(a) * rad,
+        0.04,
+        Math.sin(a) * rad,
+        rx,
+        ry,
+        rz,
+        yaw,
+        i * 1.73 + 0.5,
+        0,
       );
     }
+    b.facetedRockAt(0, -0.02, 0, 0.78, 0.12, 0.78, 0.4, 41.2, -1); // Cold ash bed
+    b.angledBox(-0.46, 0.05, -0.24, 0.48, 0.2, 0.28, 0.12, 0.11, 0.45, 0.78, -2); // Charred log 1
+    b.angledBox(-0.34, 0.06, 0.36, 0.38, 0.24, -0.34, 0.11, 0.11, 0.45, 0.78, -2); // Charred log 2
+    b.angledBox(0.42, 0.05, -0.32, -0.38, 0.22, 0.24, 0.11, 0.1, 0.45, 0.78, -2); // Charred log 3
+    b.angledBox(-0.1, 0.07, -0.44, 0.14, 0.26, 0.42, 0.1, 0.1, 0.48, 0.8, -2); // Charred log 4
     meshes.campfire = b.build();
 
     // Splayed Fern Fronds & Grass/Wildflower Cards
@@ -2611,9 +2807,9 @@
     meshes.coniferImpostor = buildImpostor(3.4, 12.6);
     meshes.decidImpostor = buildImpostor(6.8, 11.4);
 
-    // Cottage Body (Stone Plinth, Walls, Corner Timbers, Overhanging Roof, Chimney Cap, Door Frame)
+    // Cottage Body (Deep Grounded Stone Plinth to y=-3.2, Walls, Corner Timbers, Overhanging Roof, Chimney Cap, Door Frame)
     b = makeBuilder(gl);
-    b.box(0, 0.22, 0, 4.95, 0.56, 3.95, 0.5, 0.72, -2); // Stone plinth
+    b.box(0, -1.35, 0, 4.95, 3.7, 3.95, 0.42, 0.72, -2); // Deep stone plinth (embeds down to y=-3.2)
     b.box(0, 1.75, 0, 4.6, 2.65, 3.6, 0.65, 0.95, 0); // Plaster walls
     // Corner & center timber posts + wall-plate beam
     for (const sx of [-2.28, 2.28])
@@ -2639,8 +2835,8 @@
         b.box(wx + 0.42, 1.85, wz + sgn * 0.01, 0.07, 0.84, 0.09, 0.52, 0.76, -3);
       }
     }
-    // Yard props: low stone bench/wall & stacked firewood pile near door
-    b.box(-1.35, 0.16, 2.22, 1.15, 0.34, 0.56, 0.45, 0.68, -2);
+    // Yard props: grounded low stone bench/wall & stacked firewood pile near door
+    b.box(-1.35, -0.15, 2.22, 1.15, 0.96, 0.56, 0.45, 0.68, -2);
     for (let k = 0; k < 3; k++)
       b.box(1.05 + k * 0.22, 0.12, 2.15, 0.18, 0.16, 0.64, 0.5, 0.74, -3);
     for (let k = 0; k < 2; k++)
@@ -2728,9 +2924,9 @@
     b.taperedBox(0.16, 0.1, 0.85, 0.14, 1.1, 0.07, 0.07, 0.13, 0.58, 0.86);
     meshes.driftwood = b.build();
 
-    // Act 1: The Arbor Shelter (Open-Front Stone Shed, Swung Timber Door & River Stone Prop)
+    // Act 1: The Arbor Shelter (Open-Front Stone Shed, Deep Foundation, Swung Timber Door & River Stone Prop)
     b = makeBuilder(gl);
-    b.box(0, 0.16, 0, 4.1, 0.36, 3.6, 0.48, 0.72, -2); // Stone plinth
+    b.box(0, -1.43, 0, 4.1, 3.54, 3.6, 0.4, 0.72, -2); // Deep stone plinth (embeds down to y=-3.2)
     b.box(0, 1.48, -1.65, 3.8, 2.35, 0.28, 0.64, 0.94, 0); // Back wall
     b.box(-1.76, 1.48, 0, 0.28, 2.35, 3.3, 0.64, 0.94, 0); // Left wall
     b.box(1.76, 1.48, 0, 0.28, 2.35, 3.3, 0.64, 0.94, 0); // Right wall
@@ -2746,13 +2942,13 @@
     b.roof(0, 2.66, 0, 4.55, 1.45, 4.15, -1, 3.8, 3.3, 0); // Terracotta gable roof
     meshes.arborShelter = b.build();
 
-    // Act 1: The Old Glasshouse (Arched/Pitched Timber Conservatory Ribs, Stone Seed-Bed & Brass Tin)
+    // Act 1: The Old Glasshouse (Arched/Pitched Timber Conservatory Ribs, Deep Stone Curbs, Seed-Bed & Brass Tin)
     b = makeBuilder(gl);
-    b.box(-2.7, 0.35, 0, 0.36, 0.72, 5.4, 0.5, 0.74, -2); // Left low stone wall
-    b.box(2.7, 0.35, 0, 0.36, 0.72, 5.4, 0.5, 0.74, -2); // Right low stone wall
-    b.box(0, 0.35, -2.55, 5.4, 0.72, 0.36, 0.5, 0.74, -2); // Back low stone wall
-    b.box(-1.6, 0.35, 2.55, 2.2, 0.72, 0.36, 0.5, 0.74, -2); // Front left stone curb
-    b.box(1.6, 0.35, 2.55, 2.2, 0.72, 0.36, 0.5, 0.74, -2); // Front right stone curb
+    b.box(-2.7, -0.64, 0, 0.36, 2.72, 5.4, 0.42, 0.74, -2); // Left low stone wall
+    b.box(2.7, -0.64, 0, 0.36, 2.72, 5.4, 0.42, 0.74, -2); // Right low stone wall
+    b.box(0, -0.64, -2.55, 5.4, 2.72, 0.36, 0.42, 0.74, -2); // Back low stone wall
+    b.box(-1.6, -0.64, 2.55, 2.2, 2.72, 0.36, 0.42, 0.74, -2); // Front left stone curb
+    b.box(1.6, -0.64, 2.55, 2.2, 2.72, 0.36, 0.42, 0.74, -2); // Front right stone curb
     for (let z = -2.4; z <= 2.45; z += 1.2) {
       b.box(-2.7, 1.66, z, 0.16, 2.02, 0.16, 0.56, 0.84, -3); // Left wall post
       b.box(2.7, 1.66, z, 0.16, 2.02, 0.16, 0.56, 0.84, -3); // Right wall post
@@ -2830,11 +3026,11 @@
     b.box(0, 3.12, 0, 0.26, 0.4, 0.26, 1, 1);
     meshes.relayRune = b.build();
 
-    // Act 1: Dry-Stone Irrigation Conduit Segment (extends along +Z)
+    // Act 1: Low Weathered Flagstone Channel Segment (height <= 0.14m, extends along +Z)
     b = makeBuilder(gl);
-    b.box(-0.38, 0.18, 0, 0.24, 0.38, 3.35, 0.52, 0.82, -2); // Left dry-stone wall
-    b.box(0.38, 0.18, 0, 0.24, 0.38, 3.35, 0.52, 0.82, -2); // Right dry-stone wall
-    b.box(0, 0.08, 0, 0.58, 0.16, 3.35, 0.48, 0.72, 0); // Recessed conduit channel trough
+    b.taperedBox(-0.04, 0.065, -0.44, 0.94, 0.92, 0.84, 0.84, 0.13, 0.5, 0.82, -2); // South weathered flagstone
+    b.taperedBox(0.05, 0.06, 0.46, 0.9, 0.9, 0.8, 0.82, 0.12, 0.5, 0.82, -2); // North weathered flagstone
+    b.box(0, 0.127, 0, 0.16, 0.014, 1.8, 0.55, 0.84, 0); // Shallow recessed warm channel inlay
     meshes.conduit = b.build();
 
     // Act 1: Leaning Wooden Signpost & Silent Wind-Chimes (points along +Z)
@@ -2936,55 +3132,30 @@
       return false;
     };
 
-    // Villages (Curated Sanctuary Settlements)
+    // Curated Sanctuary Cottages (Terrace Hamlet semicircle + Maren's Workshop)
+    for (const cot of wg.curatedCottages) {
+      if (!inChunk(cot.x, cot.z)) continue;
+      const hy = getTerrainHeight(cot.x, cot.z);
+      pushInst(
+        "cottages",
+        cot.x,
+        hy,
+        cot.z,
+        cot.sc,
+        cot.rot,
+        0,
+        cot.seed,
+        0.0,
+      );
+      colliders.push({ x: cot.x, z: cot.z, r: 2.8 * cot.sc });
+    }
+    // 3 Courtyard Lampposts around Terrace Hamlet perimeter (kept clear of cottage doors)
     for (const v of chunkVillages) {
-      if (
-        Math.abs(v.x - chunkMidX) > CHUNK_SIZE + v.radius + 8 ||
-        Math.abs(v.z - chunkMidZ) > CHUNK_SIZE + v.radius + 8
-      )
-        continue;
-      if (inChunk(v.x, v.z) && v.id !== "terrace_hamlet") {
-        pushInst(
-          "campfires",
-          v.x,
-          getTerrainHeight(v.x, v.z),
-          v.z,
-          1.0,
-          0,
-          0,
-          0.5,
-        );
-        colliders.push({ x: v.x, z: v.z, r: 1.05 });
-      }
-      const count = v.radius < 20 ? 3 : v.id === "terrace_hamlet" ? 5 : 6;
-      for (let i = 0; i < count; i++) {
-        const a =
-          (i / count) * Math.PI * 2 +
-          (hash2D(v.cx, v.cz, 601 + i) - 0.5) * 0.45;
-        const rad = 9.5 + hash2D(v.cx, v.cz, 619 + i) * (v.radius - 10.5);
-        const hx = v.x + Math.cos(a) * rad,
-          hz = v.z + Math.sin(a) * rad;
-        if (inChunk(hx, hz)) {
-          const hy = getTerrainHeight(hx, hz),
-            hn = getTerrainNormal(hx, hz);
-          if (hy > WATER_LEVEL + 0.8 && hn[1] >= 0.82) {
-            const sc = 0.88 + hash2D(v.cx, v.cz, 641 + i) * 0.28;
-            const rotJitter = (hash2D(v.cx, v.cz, 647 + i) - 0.5) * 0.28;
-            pushInst(
-              "cottages",
-              hx,
-              hy,
-              hz,
-              sc,
-              a + Math.PI * 0.5 + rotJitter,
-              0,
-              hash2D(v.cx, v.cz, 653 + i),
-            );
-            colliders.push({ x: hx, z: hz, r: 2.8 * sc });
-          }
-        }
-        const lx = v.x + Math.cos(a + 0.32) * 7.4,
-          lz = v.z + Math.sin(a + 0.32) * 7.4;
+      if (v.id !== "terrace_hamlet") continue;
+      for (let i = 0; i < 3; i++) {
+        const a = i * ((Math.PI * 2) / 3) + 0.55;
+        const lx = v.x + Math.cos(a) * 8.2,
+          lz = v.z + Math.sin(a) * 8.2;
         if (inChunk(lx, lz)) {
           pushInst(
             "lamps",
@@ -2995,7 +3166,7 @@
             a,
             0,
             0.5,
-            v.id === "terrace_hamlet" ? -1.0 : 0.0,
+            -1.0,
           );
           colliders.push({ x: lx, z: lz, r: 0.35 });
         }
@@ -3169,13 +3340,33 @@
       const ty = getTerrainHeight(tn.x, tn.z);
       const done = !!(W.completedTasks && W.completedTasks.has(tn.id));
       if (tn.propType === "campfires") {
-        pushInst("campfires", tn.x, ty, tn.z, 1.05, 0, 0, done ? 1.0 : -1.0);
+        pushInst(
+          "campfires",
+          tn.x,
+          ty,
+          tn.z,
+          1.05,
+          0,
+          0,
+          0.5,
+          done ? 1.0 : 0.0,
+        );
         colliders.push({ x: tn.x, z: tn.z, r: 1.0 });
       } else if (tn.propType === "lamps") {
-        pushInst("lamps", tn.x, ty, tn.z, 1.0, 0, 0, done ? 1.0 : -1.0);
+        pushInst("lamps", tn.x, ty, tn.z, 1.0, 0, 0, 0.5, done ? 1.0 : -1.0);
         colliders.push({ x: tn.x, z: tn.z, r: 0.45 });
       } else {
-        pushInst("cairns", tn.x, ty, tn.z, 1.25, 0, 0.55, done ? 1.0 : 0.0);
+        pushInst(
+          "cairns",
+          tn.x,
+          ty,
+          tn.z,
+          1.25,
+          0,
+          0.55,
+          0.5,
+          done ? 1.0 : 0.0,
+        );
         colliders.push({ x: tn.x, z: tn.z, r: 0.65 });
       }
     }
@@ -3263,15 +3454,13 @@
 
     for (const seg of wg.conduitSegments) {
       if (!inChunk(seg.x, seg.z)) continue;
-      const em = seg.relayId && attunedRelays.has(seg.relayId) ? 1.0 : 0.0;
-      const tint =
-        seg.relayId === "relay_0_1"
-          ? 0.25
-          : seg.relayId === "relay_0_2"
-            ? 0.75
-            : seg.relayId
-              ? 0.5
-              : 0.0;
+      const em =
+        seg.relayId && attunedRelays.has(seg.relayId)
+          ? 1.0
+          : seg.hearthId && W.completedTasks && W.completedTasks.has(seg.hearthId)
+            ? 0.65
+            : 0.0;
+      const n = getTerrainNormal(seg.x, seg.z);
       pushInst(
         "conduits",
         seg.x,
@@ -3279,8 +3468,8 @@
         seg.z,
         1.0,
         seg.rot,
-        tint,
-        0.5,
+        n[0],
+        n[2],
         em,
       );
     }
@@ -3611,46 +3800,6 @@
       );
       colliders.push({ x, z, r: 0.42 * sc });
       break;
-    }
-
-    // Lone Ivy-Draped Terracotta Cottages on Scenic Terrace & Alpine Overlooks
-    if (hash2D(cx, cz, 733) < 0.16) {
-      const bx = ox + (0.2 + hash2D(cx * 3, cz * 7, 739) * 0.6) * CHUNK_SIZE;
-      const bz = oz + (0.2 + hash2D(cx * 7, cz * 3, 743) * 0.6) * CHUNK_SIZE;
-      const bc = getClimate(bx, bz);
-      if (
-        bc.islandMask >= 0.25 &&
-        bc.poolMask <= 0.2 &&
-        (bc.wTerraces > 0.45 || bc.wSpires > 0.45)
-      ) {
-        const bh = getTerrainHeight(bx, bz, bc);
-        if (
-          bh >= WATER_LEVEL + 2.0 &&
-          bh <= 48.0 &&
-          !inAnyVillage(bx, bz, 1, 14.0) &&
-          !inAnyWaystone(bx, bz, 8.5) &&
-          !inAnyLighthouse(bx, bz, 10.0) &&
-          !nearLandmark(bx, bz, 20.0) &&
-          getPathMask(bx, bz) < 0.2
-        ) {
-          const bn = getTerrainNormal(bx, bz);
-          if (bn[1] >= 0.9) {
-            const bsc = 0.72 + hash2D(cx, cz, 751) * 0.22;
-            const brot = hash2D(cx + 5, cz - 5, 757) * Math.PI * 2;
-            pushInst(
-              "cottages",
-              bx,
-              bh,
-              bz,
-              bsc,
-              brot,
-              0,
-              hash2D(cx, cz, 761),
-            );
-            colliders.push({ x: bx, z: bz, r: 2.8 * bsc });
-          }
-        }
-      }
     }
   }
 

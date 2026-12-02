@@ -450,7 +450,17 @@
           bobRoll = sin(uTime * 1.25 + ph * 1.3) * 0.09;
           lp = vec3(lp.x*cos(bobRoll) - lp.y*sin(bobRoll), lp.x*sin(bobRoll) + lp.y*cos(bobRoll), lp.z);
         }
-        mat3 R = instBasis(aInstMeta.x, uLeanAmt, aInstMeta.z);
+        mat3 R;
+        if(uMatType == 11){
+          vec3 up = normalize(vec3(aInstMeta.y, sqrt(max(0.01, 1.0 - aInstMeta.y * aInstMeta.y - aInstMeta.z * aInstMeta.z)), aInstMeta.z));
+          vec3 yawFwd = vec3(-sin(aInstMeta.x), 0.0, cos(aInstMeta.x));
+          vec3 rawRight = cross(up, yawFwd);
+          vec3 right = length(rawRight) > 1e-4 ? normalize(rawRight) : vec3(1.0, 0.0, 0.0);
+          vec3 fwd = cross(right, up);
+          R = mat3(right, up, fwd);
+        } else {
+          R = instBasis(aInstMeta.x, uLeanAmt, aInstMeta.z);
+        }
         vec3 wp = aInstPosScale.xyz + vec3(0.0, bobY, 0.0) + (R * lp) * aInstPosScale.w;
         wp = applyWindSway(wp, aInstPosScale.xyz, max(aSway, 0.0), uTime, uWind);
         if(aSway > 0.01 && uFadeDist > 1.0){
@@ -663,6 +673,45 @@
             alb = vec3(0.46, 0.45, 0.41); rough = 0.74; nStr = 0.45;
           }
         }
+        if(uMatType == 10){
+          if(vPartId > -0.5){
+            alb *= vec3(0.62, 0.59, 0.55);
+            rough = 0.86; nStr = 0.78;
+          } else if(vPartId < -1.5){
+            float grain = 0.80 + 0.35 * vnoise(vWorldPos.xz * 7.5 + vWorldPos.y * 5.0);
+            alb = vec3(0.095, 0.08, 0.07) * grain;
+            rough = 0.92; nStr = 0.45;
+            if(vEmissive > 0.01){
+              float seam = smoothstep(0.56, 0.82, vnoise(vWorldPos.xz * 12.0 + vWorldPos.y * 9.0));
+              conduitGlow = vEmissive * seam * (0.45 + 0.25 * sin(uTime * 7.5 + vWorldPos.x * 4.0));
+            }
+          } else {
+            float ashN = 0.82 + 0.36 * vnoise(vWorldPos.xz * 8.5);
+            alb = vec3(0.13, 0.13, 0.14) * ashN;
+            rough = 0.96; nStr = 0.25;
+            if(vEmissive > 0.01){
+              float coal = smoothstep(0.32, 0.76, vnoise(vWorldPos.xz * 9.5 + uTime * 0.15));
+              conduitGlow = vEmissive * (0.35 + 0.85 * coal) * (0.85 + 0.15 * sin(uTime * 8.4 + vWorldPos.z * 5.0));
+            }
+          }
+        }
+        if(uMatType == 11){
+          if(vPartId < -1.5){
+            float n = vnoise(vWorldPos.xz * 2.4);
+            float moss = smoothstep(0.54, 0.82, vnoise(vWorldPos.xz * 0.85)) * 0.35;
+            alb = vec3(0.46, 0.44, 0.39) * (0.84 + 0.28 * n);
+            alb = mix(alb, vec3(0.24, 0.36, 0.19), moss);
+            rough = 0.86; nStr = 0.75;
+          } else if(vEmissive > 0.02){
+            float flow = 0.5 + 0.5 * sin(vWorldPos.x * 0.55 + vWorldPos.z * 0.55 - uTime * 3.4);
+            alb = mix(vec3(0.44, 0.40, 0.30), vec3(1.12, 0.84, 0.36), 0.35 + 0.65 * flow);
+            conduitGlow = vEmissive * (0.55 + 0.45 * flow);
+            rough = 0.32; nStr = 0.25;
+          } else {
+            alb = vec3(0.30, 0.29, 0.27);
+            rough = 0.84; nStr = 0.4;
+          }
+        }
 
         vec3 N = normalize(gl_FrontFacing ? vNorm : -vNorm);
         if(uHasNR == 1 && dist < 56.0){
@@ -721,7 +770,7 @@
           extraEmit += vec3(1.65, 1.22, 0.44) * ring * 0.85;
         }
         if(conduitGlow > 0.001){
-          extraEmit += vec3(1.35, 0.98, 0.34) * conduitGlow;
+          extraEmit += (uMatType == 10 ? vec3(2.2, 0.68, 0.12) : vec3(1.35, 0.98, 0.34)) * conduitGlow;
         }
         vec3 col = applyAtmosphereFog(direct + amb + pts + extraEmit, vWorldPos, 1.0);
         col = applyLockedMistVeil(col, lockedMask);
@@ -746,7 +795,17 @@
         if(uIsInst == 1){
           vec3 lp = aPos;
           if(uLeanAmt > 0.01) lp.y *= 0.82 + fract(aInstMeta.z * 37.3) * 0.36;
-          mat3 R = instBasis(aInstMeta.x, uLeanAmt, aInstMeta.z);
+          mat3 R;
+        if(uMatType == 11){
+          vec3 up = normalize(vec3(aInstMeta.y, sqrt(max(0.01, 1.0 - aInstMeta.y * aInstMeta.y - aInstMeta.z * aInstMeta.z)), aInstMeta.z));
+          vec3 yawFwd = vec3(-sin(aInstMeta.x), 0.0, cos(aInstMeta.x));
+          vec3 rawRight = cross(up, yawFwd);
+          vec3 right = length(rawRight) > 1e-4 ? normalize(rawRight) : vec3(1.0, 0.0, 0.0);
+          vec3 fwd = cross(right, up);
+          R = mat3(right, up, fwd);
+        } else {
+          R = instBasis(aInstMeta.x, uLeanAmt, aInstMeta.z);
+        }
           wp = aInstPosScale.xyz + (R * lp) * aInstPosScale.w;
           wp = applyWindSway(wp, aInstPosScale.xyz, max(aSway, 0.0), uTime, uWind);
         }
@@ -1018,27 +1077,38 @@
       GLSL_NOISE + GLSL_ATMO_PBR,
     );
 
-    // 8. Chimney Smoke, Campfire Embers, Dusk Fireflies, Autumn Leaves, Alpine Spindrift, Sun Motes
+    // 8. Chimney Smoke, Painterly Hearth Flames/Sparks/Smoke, Dusk Fireflies, Autumn Leaves, Alpine Spindrift, Sun Motes
     progs.particles = createProgram(
       gl,
       `
-      uniform mat4 uViewProj; uniform vec3 uCamPos; uniform vec4 uSources[16]; uniform float uTime, uWind; uniform int uKind;
-      out float vLife;
+      uniform mat4 uViewProj; uniform vec3 uCamPos; uniform vec4 uSources[16]; uniform float uTime, uWind, uPointScale; uniform int uKind;
+      out float vLife, vSeed, vIgnite;
       void main(){
         int id = gl_VertexID;
         float fid = float(id);
         vec3 wp;
+        vSeed = hash12(vec2(fid, 3.7));
+        vIgnite = 1.0;
+        float worldSz = 0.5;
+        float maxPx = 42.0;
         if(uKind == 0){
           vec4 src = uSources[id / 12];
           float life = fract(uTime * 0.18 + hash12(vec2(fid, 5.1)));
           wp = src.xyz + vec3(life*uWind*2.8 + sin(uTime+fid)*0.35, life * 8.5, cos(uTime*0.8+fid)*0.35);
           vLife = life;
+          worldSz = mix(0.65, 2.6, life);
         } else if(uKind == 1){
-          vec4 src = uSources[id / 28];
-          float life = fract(uTime * 0.85 + hash12(vec2(fid, 8.3)));
-          float a = fid * 2.4 + uTime * 2.0, r = (1.0 - life) * 0.35 + life * 0.55;
-          wp = src.xyz + vec3(cos(a)*r, 0.25 + life * 2.6, sin(a)*r);
+          // Layered Painterly Flame Tongues (20 per hearth)
+          vec4 src = uSources[id / 20];
+          vIgnite = clamp(src.w, 0.0, 1.0);
+          float h1 = hash12(vec2(fid, 8.3)), h2 = hash12(vec2(fid, 14.9)), h3 = hash12(vec2(fid, 21.7));
+          float life = fract(uTime * (0.95 + h1 * 0.55) + h2);
+          float ang = h3 * 6.28318 + sin(uTime * 1.4 + fid) * 0.22;
+          float rad = (1.0 - life * 0.68) * (0.04 + h1 * 0.24);
+          wp = src.xyz + vec3(cos(ang)*rad, 0.14 + life * 0.56 * (0.35 + 0.65 * vIgnite), sin(ang)*rad);
           vLife = life;
+          worldSz = mix(0.92, 0.42, life) * (0.35 + 0.65 * vIgnite);
+          maxPx = 148.0;
         } else if(uKind == 2){
           vec3 off = vec3(
             mod(hash12(vec2(fid,1.1))*56.0 - uCamPos.x, 56.0) - 28.0,
@@ -1047,6 +1117,7 @@
           );
           wp = vec3(uCamPos.x + off.x, max(uCamPos.y - 4.0, 0.8) + off.y * 0.65, uCamPos.z + off.z);
           vLife = 0.5 + 0.5 * sin(uTime * 3.1 + fid * 1.9);
+          worldSz = 0.35; maxPx = 9.0;
         } else if(uKind == 3){
           // Drifting Autumn Leaves
           float box = 28.0;
@@ -1057,8 +1128,9 @@
           );
           wp = uCamPos + off;
           vLife = hash12(vec2(fid, 7.7));
+          worldSz = 0.28; maxPx = 9.0;
         } else if(uKind == 4){
-          // Alpine Spindrift (low-hugging horizontal wind-driven snow)
+          // Alpine Spindrift
           float box = 26.0;
           float spd = 4.2 + abs(uWind) * 5.2;
           vec3 off = vec3(
@@ -1068,6 +1140,37 @@
           );
           wp = uCamPos + off;
           vLife = 1.0 - smoothstep(7.0, 13.0, length(off.xz));
+          worldSz = 0.20; maxPx = 9.0;
+        } else if(uKind == 6){
+          // Hearth Translucent Grey-Blue Smoke Wisps (10 per hearth)
+          vec4 src = uSources[id / 10];
+          vIgnite = smoothstep(0.25, 1.0, src.w);
+          float h1 = hash12(vec2(fid, 6.1)), h2 = hash12(vec2(fid, 12.7));
+          float life = fract(uTime * 0.24 + h1);
+          wp = src.xyz + vec3(
+            life * uWind * 1.15 + sin(uTime * 1.2 + fid) * (0.14 + life * 0.26),
+            0.68 + life * 2.9 * vIgnite,
+            cos(uTime * 0.9 + fid) * (0.14 + life * 0.26)
+          );
+          vLife = life;
+          worldSz = mix(0.42, 1.28, life) * vIgnite;
+          maxPx = 64.0;
+        } else if(uKind == 7){
+          // Sharp Rising Hearth Ember Sparks (14 per hearth)
+          vec4 src = uSources[id / 14];
+          vIgnite = clamp(src.w, 0.0, 1.0);
+          float h1 = hash12(vec2(fid, 4.3)), h2 = hash12(vec2(fid, 9.7)), h3 = hash12(vec2(fid, 17.3));
+          float life = fract(uTime * (1.05 + h1 * 0.65) + h2);
+          float a = h3 * 6.28318 + uTime * (1.8 + h1 * 1.2);
+          float r = 0.08 + life * (0.28 + h3 * 0.26);
+          wp = src.xyz + vec3(
+            cos(a) * r + life * uWind * 0.45,
+            0.20 + life * 2.55 * (0.4 + 0.6 * vIgnite),
+            sin(a) * r
+          );
+          vLife = life;
+          worldSz = mix(0.06, 0.12, h1) * vIgnite;
+          maxPx = 11.0;
         } else {
           // Woodland Pollen / Sun Motes
           float box = 18.0;
@@ -1078,25 +1181,57 @@
           );
           wp = uCamPos + off;
           vLife = 0.5 + 0.5 * sin(uTime * 1.8 + fid * 2.3);
+          worldSz = 0.16; maxPx = 9.0;
         }
         gl_Position = uViewProj * vec4(wp, 1.0);
-        float baseSz = (uKind == 0) ? mix(14.0, 58.0, vLife) : (uKind == 1 ? mix(26.0, 6.0, vLife) : (uKind == 3 ? 6.5 : (uKind == 4 ? 4.5 : 3.5)));
-        float maxSz = (uKind >= 2) ? 9.0 : 42.0;
-        gl_PointSize = clamp(baseSz * 12.0 / max(gl_Position.w, 1.0), 1.5, maxSz);
+        float pScale = max(uPointScale, 320.0);
+        gl_PointSize = clamp(worldSz * pScale / max(gl_Position.w, 0.7), 1.5, maxPx);
       }
     `,
       `
-      uniform int uKind; uniform float uStrength; in float vLife;
+      uniform int uKind; uniform float uStrength, uTime; in float vLife, vSeed, vIgnite;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
       void main(){
+        if(uKind == 1){
+          if(vIgnite <= 0.01) discard;
+          float py = 1.0 - gl_PointCoord.y;
+          float px = gl_PointCoord.x * 2.0 - 1.0;
+          float sway = sin(uTime * 7.0 + vSeed * 19.3 + py * 4.5) * 0.20 * py
+                     + sin(uTime * 11.7 + vSeed * 31.1 + py * 6.8) * 0.08 * py * py;
+          float fx = px - sway;
+          float baseRound = smoothstep(0.0, 0.24, py);
+          float taper = pow(max(1.0 - py, 0.0), 0.72);
+          float halfW = (0.12 + 0.68 * sqrt(baseRound)) * taper;
+          float radial = abs(fx) / max(halfW, 0.001);
+          float edgeN = (vnoise(vec2(px * 3.0 + vSeed * 7.1, py * 4.5 - uTime * 4.5)) - 0.5) * 0.26;
+          float mask = (1.0 - smoothstep(0.45, 1.0, radial + edgeN))
+                     * smoothstep(0.0, 0.08, py) * smoothstep(1.0, 0.76, py);
+          if(mask <= 0.008) discard;
+          float coreMask = (1.0 - smoothstep(0.0, 0.55, radial))
+                         * smoothstep(0.06, 0.22, py) * (1.0 - smoothstep(0.32, 0.64, py));
+          vec3 crimsonTip = vec3(0.78, 0.11, 0.03);
+          vec3 amberBody  = vec3(1.58, 0.66, 0.10);
+          vec3 creamCore  = vec3(1.92, 1.78, 1.42);
+          vec3 c = mix(amberBody, crimsonTip, smoothstep(0.35, 0.90, py));
+          c = mix(c, creamCore, clamp(coreMask, 0.0, 1.0));
+          float lifeFade = smoothstep(0.0, 0.12, vLife) * (1.0 - smoothstep(0.55, 1.0, vLife));
+          float a = mask * lifeFade * vIgnite * 0.92;
+          fragColor = vec4(c, a); fragOcc = vec4(c * a * 0.12, 1.0);
+          return;
+        }
         float d = length(gl_PointCoord - 0.5); if(d > 0.5) discard;
-        float soft = exp(-d * d * (uKind >= 2 ? 22.0 : 10.0));
+        float soft = exp(-d * d * (uKind == 7 ? 38.0 : (uKind >= 2 && uKind != 6 ? 22.0 : 10.0)));
         if(uKind == 0){
           float a = soft * (1.0 - vLife) * smoothstep(0.0, 0.15, vLife) * 0.24;
           fragColor = vec4(vec3(0.72, 0.75, 0.80), a); fragOcc = vec4(0.0);
-        } else if(uKind == 1){
-          vec3 c = mix(vec3(3.4, 1.65, 0.35), vec3(2.4, 0.45, 0.12), vLife);
-          float a = soft * (1.0 - vLife) * 0.85;
+        } else if(uKind == 6){
+          float a = soft * (1.0 - vLife) * smoothstep(0.0, 0.18, vLife) * vIgnite * 0.17;
+          if(a <= 0.003) discard;
+          fragColor = vec4(vec3(0.56, 0.62, 0.70), a); fragOcc = vec4(0.0);
+        } else if(uKind == 7){
+          vec3 c = mix(vec3(3.4, 2.05, 0.68), vec3(2.4, 0.42, 0.08), vLife);
+          float a = soft * (1.0 - vLife) * smoothstep(0.0, 0.10, vLife) * vIgnite * 0.95;
+          if(a <= 0.005) discard;
           fragColor = vec4(c, a); fragOcc = vec4(c * a * 0.2, 1.0);
         } else if(uKind == 2){
           vec3 c = vec3(2.4, 2.8, 0.85);
