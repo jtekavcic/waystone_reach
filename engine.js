@@ -197,8 +197,8 @@
       sunCol: [2.95, 2.22, 1.38],
       zenith: [0.14, 0.42, 0.84],
       horizon: [0.98, 0.78, 0.56],
-      fog: [0.80, 0.76, 0.68],
-      fogDensity: 0.0030,
+      fog: [0.8, 0.76, 0.68],
+      fogDensity: 0.003,
       exp: 1.04,
     },
     morning: {
@@ -206,7 +206,7 @@
       sunAz: 1.32,
       sunCol: [2.72, 2.46, 2.08],
       zenith: [0.18, 0.48, 0.88],
-      horizon: [0.80, 0.90, 0.98],
+      horizon: [0.8, 0.9, 0.98],
       fog: [0.74, 0.84, 0.92],
       fogDensity: 0.0032,
       exp: 1.02,
@@ -215,9 +215,9 @@
       sunElev: 1.05,
       sunAz: 0.68,
       sunCol: [2.85, 2.72, 2.48],
-      zenith: [0.12, 0.44, 0.90],
+      zenith: [0.12, 0.44, 0.9],
       horizon: [0.72, 0.88, 0.98],
-      fog: [0.70, 0.82, 0.92],
+      fog: [0.7, 0.82, 0.92],
       fogDensity: 0.0022,
       exp: 0.95,
     },
@@ -269,9 +269,29 @@
   let targetAtmo = { ...ATMOS.quietMorning };
   let currentAtmo = JSON.parse(JSON.stringify(ATMOS.quietMorning));
   let storyMode = true;
-  const subsystems = { strideAndSong: 0, targetStrideAndSong: 0 };
+  const subsystems = [0, 0, 0, 0]; // [0]: audioStride, [1]: optical, [2]: telemetry, [3]: flight
+  const targetSubsystems = [0, 0, 0, 0];
   const provincePower = [0, 0, 0, 0];
   const targetProvincePower = [0, 0, 0, 0];
+  let userPickedAtmo = false;
+  let act2AtmoApplied = false;
+  let introBannerTimer = null;
+  const isTelemetryOnline = () => !storyMode || subsystems[2] >= 0.5;
+  function syncSubsystemHUD() {
+    const offline = !isTelemetryOnline();
+    $("compass-wrap").classList.toggle("subsystem-offline", offline);
+    $("minimap-wrap").classList.toggle("subsystem-offline", offline);
+  }
+  function setAtmoPreset(key, isUser = false) {
+    const preset = ATMOS[key];
+    if (!preset) return;
+    targetAtmo = { ...preset };
+    document.querySelectorAll("[data-atmo]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.atmo === key);
+    });
+    $("sun-slider").value = targetAtmo.sunElev;
+    if (isUser) userPickedAtmo = true;
+  }
   const pulseWave = { active: false, x: 0, z: 0, radius: 0, intensity: 0 };
   let dayCycleOn = false,
     dayCycleAngle = 0.22,
@@ -724,7 +744,10 @@
       if (!ch.lists.relays.length) continue;
       let dirty = false;
       for (let j = 0; j < ch.lists.relays.length; j += 8) {
-        if (Math.hypot(ch.lists.relays[j] - r.x, ch.lists.relays[j + 2] - r.z) < 6.0) {
+        if (
+          Math.hypot(ch.lists.relays[j] - r.x, ch.lists.relays[j + 2] - r.z) <
+          6.0
+        ) {
           ch.lists.relays[j + 7] = 1.0;
           dirty = true;
         }
@@ -736,19 +759,31 @@
     }
   }
   function refreshConduitVisual(relayId) {
-    const targetTint = relayId === "relay_0_1" ? 0.25 : 0.75;
+    const segs = getWorldGraph().conduitSegments.filter(
+      (s) => s.relayId === relayId,
+    );
+    if (!segs.length) return;
     for (const ch of chunks.values()) {
       if (!ch.lists.conduits.length) continue;
       let dirty = false;
       for (let j = 0; j < ch.lists.conduits.length; j += 8) {
-        if (Math.abs(ch.lists.conduits[j + 5] - targetTint) < 0.1) {
-          ch.lists.conduits[j + 7] = 1.0;
-          dirty = true;
+        const cx = ch.lists.conduits[j],
+          cz = ch.lists.conduits[j + 2];
+        for (let i = 0; i < segs.length; i++) {
+          if (Math.hypot(cx - segs[i].x, cz - segs[i].z) < 0.5) {
+            ch.lists.conduits[j + 7] = 1.0;
+            dirty = true;
+            break;
+          }
         }
       }
       if (dirty) {
         gl.bindBuffer(gl.ARRAY_BUFFER, ch.instBufs.conduits.buf);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(ch.lists.conduits));
+        gl.bufferSubData(
+          gl.ARRAY_BUFFER,
+          0,
+          new Float32Array(ch.lists.conduits),
+        );
       }
     }
   }
@@ -904,12 +939,7 @@
           c = a + M + 1,
           d = c + 1;
         tIdx.push(a, c, b, b, c, d);
-        if (
-          wDep[a] > 0 ||
-          wDep[b] > 0 ||
-          wDep[c] > 0 ||
-          wDep[d] > 0
-        )
+        if (wDep[a] > 0 || wDep[b] > 0 || wDep[c] > 0 || wDep[d] > 0)
           wIdx.push(a, c, b, b, c, d);
       }
 
@@ -976,13 +1006,17 @@
     fireGain = null,
     droneGain = null,
     airyGain = null,
-    compassGain = null;
+    compassGain = null,
+    padGain = null,
+    flightGain = null;
   let stepDist = 0,
     nearestFireDist = 999,
     nextBirdTime = 3.5,
     nextMotifTime = 1.4,
-    motifIdx = 0;
+    motifIdx = 0,
+    crystalStep = 0;
   const ACT1_MOTIF = [293.66, 329.63, 369.99, 440.0, 493.88, 587.33];
+  const ACT3_CRYSTAL = [880.0, 1174.66, 1318.51, 1479.98, 1760.0];
 
   function initAudio() {
     if (audioCtx) return;
@@ -1065,6 +1099,59 @@
       osc.connect(compFlt);
       osc.start();
     }
+
+    // Act 2 (optical): Soft slow-breathing warm synth pad (detuned triangle/sine fifths)
+    const padFlt = audioCtx.createBiquadFilter();
+    padFlt.type = "lowpass";
+    padFlt.frequency.value = 620;
+    padFlt.Q.value = 0.7;
+    const padLfo = audioCtx.createOscillator();
+    const padLfoG = audioCtx.createGain();
+    padLfo.frequency.value = 0.08;
+    padLfoG.gain.value = 180;
+    padLfo.connect(padLfoG);
+    padLfoG.connect(padFlt.frequency);
+    padLfo.start();
+    padGain = audioCtx.createGain();
+    padGain.gain.value = 0;
+    padFlt.connect(padGain);
+    padGain.connect(audioCtx.destination);
+    for (const [f, tp, det] of [
+      [146.83, "triangle", -5],
+      [146.83, "sine", 5],
+      [220.0, "triangle", -4],
+      [220.0, "sine", 6],
+    ]) {
+      const osc = audioCtx.createOscillator();
+      osc.type = tp;
+      osc.frequency.value = f;
+      osc.detune.value = det;
+      osc.connect(padFlt);
+      osc.start();
+    }
+
+    // Act 4 (flight): Subtle resonant upper-harmonic chordal swell
+    const flightFlt = audioCtx.createBiquadFilter();
+    flightFlt.type = "lowpass";
+    flightFlt.frequency.value = 1800;
+    flightFlt.Q.value = 0.6;
+    flightGain = audioCtx.createGain();
+    flightGain.gain.value = 0;
+    flightFlt.connect(flightGain);
+    flightGain.connect(audioCtx.destination);
+    for (const [f, det] of [
+      [587.33, -3],
+      [739.99, 4],
+      [880.0, -2],
+      [1318.51, 5],
+    ]) {
+      const osc = audioCtx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.value = f;
+      osc.detune.value = det;
+      osc.connect(flightFlt);
+      osc.start();
+    }
   }
   function ensureAudioStarted() {
     if (!audioCtx) {
@@ -1108,6 +1195,21 @@
     g.connect(audioCtx.destination);
     osc.start(t);
     osc.stop(t + 2.0);
+  }
+  function playCrystalPluck(freq, vol) {
+    if (!audioOn || !audioCtx) return;
+    const t = audioCtx.currentTime,
+      osc = audioCtx.createOscillator(),
+      g = audioCtx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.25);
+    osc.connect(g);
+    g.connect(audioCtx.destination);
+    osc.start(t);
+    osc.stop(t + 1.3);
   }
   function playWindChimeChord() {
     [293.66, 369.99, 440.0, 587.33, 739.99, 880.0].forEach((f, i) =>
@@ -1186,25 +1288,56 @@
         );
       }
     }
-    const songMix = storyMode ? subsystems.strideAndSong : 1.0;
-    if (droneGain)
-      droneGain.gain.setTargetAtTime(songMix * 0.036, now, 0.25);
+    const songMix = storyMode ? subsystems[0] : 1.0;
+    const opticalMix = storyMode ? subsystems[1] : 1.0;
+    const telemMix = storyMode ? subsystems[2] : 1.0;
+    const flightMix = storyMode ? subsystems[3] : 1.0;
+
+    if (droneGain) droneGain.gain.setTargetAtTime(songMix * 0.036, now, 0.25);
     if (airyGain)
       airyGain.gain.setTargetAtTime(
         songMix * (0.014 + clamp(speed * 0.0018, 0, 0.02)),
         now,
         0.25,
       );
+    if (padGain)
+      padGain.gain.setTargetAtTime(
+        opticalMix * 0.024 * (0.78 + 0.22 * Math.sin(simTime * 0.35)),
+        now,
+        0.35,
+      );
+    if (flightGain) {
+      const altFactor = player.flying
+        ? clamp(smoothstep(4.0, 58.0, player.y), 0.12, 1.0)
+        : 0.0;
+      flightGain.gain.setTargetAtTime(flightMix * altFactor * 0.026, now, 0.35);
+    }
 
-    // Diegetic Audio Compass: soft detuned hum when facing <= 25 deg of dormant relay/waystone within 120m
+    // Diegetic Audio Compass: soft detuned hum when facing <= 25 deg of nearest unattuned relay or next locked waystone within 140m
     if (compassGain) {
       let compTarget = 0;
       if (songMix > 0.05) {
         const fwdX = Math.sin(player.yaw),
           fwdZ = -Math.cos(player.yaw);
+        const wg = getWorldGraph();
         const nr = getNearestRelay(player.x, player.z, true);
-        const nw = !nr ? getNearestWaystone(player.x, player.z, true) : null;
-        const tgt = nr && nr.dist <= 120 ? nr : nw && nw.dist <= 120 ? nw : null;
+        const nw = getNearestWaystone(player.x, player.z, true);
+        const candR = nr && nr.dist <= 140 ? nr : null;
+        let candW = null;
+        if (nw && nw.dist <= 140) {
+          const wsNode = wg.nodeById[nw.nodeId || nw.id];
+          const reqRelays = wsNode
+            ? getProvinceRelays(wg, wsNode.province)
+            : [];
+          const wsReady = reqRelays.every((r) => attunedRelays.has(r.id));
+          candW = { ...nw, score: wsReady ? nw.dist * 0.75 : nw.dist };
+        }
+        const tgt =
+          candR && candW
+            ? candW.score < candR.dist
+              ? candW
+              : candR
+            : candR || candW;
         if (tgt && tgt.dist > 3.5) {
           const dot =
             ((tgt.x - player.x) * fwdX + (tgt.z - player.z) * fwdZ) / tgt.dist;
@@ -1212,7 +1345,7 @@
             compTarget =
               songMix *
               smoothstep(0.9063, 0.992, dot) *
-              (1.0 - tgt.dist / 120.0) *
+              (1.0 - tgt.dist / 140.0) *
               0.038;
           }
         }
@@ -1220,23 +1353,33 @@
       compassGain.gain.setTargetAtTime(compTarget, now, 0.12);
     }
 
-    // Minimal Plucked Acoustic Motif (swells gently when sprinting)
-    if (songMix > 0.05) {
+    // Minimal Plucked Acoustic Motif (Act 1) + Crystalline High-Register Arpeggio (Act 3)
+    if (songMix > 0.05 || telemMix > 0.05) {
       const sprinting = !player.flying && speed > 7.0;
       nextMotifTime -= dt * (sprinting ? 1.65 : 1.0);
       if (nextMotifTime <= 0) {
         nextMotifTime = sprinting
           ? 0.95 + Math.random() * 1.1
           : 2.1 + Math.random() * 2.4;
-        const f = ACT1_MOTIF[motifIdx % ACT1_MOTIF.length];
-        motifIdx += Math.random() < 0.7 ? 1 : 2;
-        playPluckedNote(f, songMix * (sprinting ? 0.044 : 0.026));
+        if (songMix > 0.05) {
+          const f = ACT1_MOTIF[motifIdx % ACT1_MOTIF.length];
+          motifIdx += Math.random() < 0.7 ? 1 : 2;
+          playPluckedNote(f, songMix * (sprinting ? 0.044 : 0.026));
+        }
+        if (telemMix > 0.05 && crystalStep++ % 2 === 0) {
+          const baseIdx = Math.floor(Math.random() * ACT3_CRYSTAL.length);
+          const count = Math.random() < 0.5 ? 2 : 3;
+          for (let k = 0; k < count; k++) {
+            const cf = ACT3_CRYSTAL[(baseIdx + k) % ACT3_CRYSTAL.length];
+            setTimeout(() => playCrystalPluck(cf, telemMix * 0.016), k * 115);
+          }
+        }
       }
     }
 
     nextBirdTime -= dt;
     if (
-      (!storyMode || songMix > 0.25) &&
+      (!storyMode || subsystems[1] >= 0.5) &&
       nextBirdTime <= 0 &&
       weatherState.rain < 0.3 &&
       currentAtmo.sunElev > 0.1
@@ -1286,7 +1429,10 @@
     $("diag-flash").textContent = msg;
     $("diag-flash").classList.add("show");
     clearTimeout(diagTimer);
-    diagTimer = setTimeout(() => $("diag-flash").classList.remove("show"), durMs);
+    diagTimer = setTimeout(
+      () => $("diag-flash").classList.remove("show"),
+      durMs,
+    );
   }
   function showLoreBanner(title, text, author = "") {
     $("lore-title").textContent = title;
@@ -1300,10 +1446,159 @@
       6800,
     );
   }
-  function updateJournalTelemetry() {
-    $("relic-val").textContent = `${discoveredJournal.size}/6`;
+  function getIslandWaystoneForNode(node) {
+    if (!node) return null;
+    return (
+      getIslandWaystones().find(
+        (w) => w.nodeId === node.id || w.id === node.id,
+      ) || null
+    );
   }
-  function recordJournalNode(nodeId, showBanner = true) {
+  function getProvinceRelays(wg, province) {
+    const relays = wg.relays || wg.nodes.filter((n) => n.role === "relay");
+    return relays.filter((r) => r.province === province);
+  }
+  function getTotalJournalCount() {
+    return getWorldGraph().nodes.filter((n) => !!n.journal).length;
+  }
+  function getSaveKey() {
+    return `waystone_reach_save_${W.seed}`;
+  }
+  function saveProgress() {
+    try {
+      const payload = {
+        v: 1,
+        waystones: [...discoveredWaystones.keys()],
+        relays: [...attunedRelays],
+        journal: [...discoveredJournal.keys()],
+        targetSubsystems: [...targetSubsystems],
+        targetProvincePower: [...targetProvincePower],
+        player: {
+          x: player.x,
+          y: player.y,
+          z: player.z,
+          yaw: player.yaw,
+        },
+      };
+      localStorage.setItem(getSaveKey(), JSON.stringify(payload));
+    } catch (_) {}
+  }
+  function loadProgress() {
+    try {
+      const raw = localStorage.getItem(getSaveKey());
+      if (!raw) return false;
+      const data = JSON.parse(raw);
+      if (!data || typeof data !== "object") return false;
+      clearTimeout(introBannerTimer);
+      introBannerTimer = null;
+
+      const wg = getWorldGraph();
+      const islandWs = getIslandWaystones();
+      discoveredWaystones.clear();
+      if (Array.isArray(data.waystones)) {
+        for (const wsId of data.waystones) {
+          const w =
+            islandWs.find((item) => item.id === wsId || item.nodeId === wsId) ||
+            wg.nodeById[wsId];
+          if (!w) continue;
+          const lore = getWaystoneLore(w);
+          const biome = getBiomeName(w.x, w.z, w.y);
+          const node = wg.nodeById[w.nodeId || w.id];
+          discoveredWaystones.set(w.id, {
+            ...w,
+            ...lore,
+            biome,
+            nodeId: node ? node.id : w.nodeId || w.id,
+            province: node ? node.province : w.province,
+          });
+        }
+      }
+
+      attunedRelays.clear();
+      if (Array.isArray(data.relays)) {
+        for (const rId of data.relays) {
+          if (wg.nodeById[rId]) attunedRelays.add(rId);
+        }
+      }
+
+      discoveredJournal.clear();
+      if (Array.isArray(data.journal)) {
+        for (const jId of data.journal) {
+          const n = wg.nodeById[jId];
+          if (n && n.journal) discoveredJournal.set(jId, n.journal);
+        }
+      }
+      const sp =
+        wg.nodes.find((n) => n.role === "spawn") || wg.nodeById.spawn_0;
+      if (sp && sp.journal && !discoveredJournal.has(sp.id)) {
+        discoveredJournal.set(sp.id, sp.journal);
+      }
+
+      if (Array.isArray(data.targetSubsystems)) {
+        for (let i = 0; i < 4; i++) {
+          const v = clamp(Number(data.targetSubsystems[i]) || 0, 0, 1);
+          targetSubsystems[i] = v;
+          subsystems[i] = v;
+        }
+      }
+      if (Array.isArray(data.targetProvincePower)) {
+        for (let i = 0; i < 4; i++) {
+          const v = clamp(Number(data.targetProvincePower[i]) || 0, 0, 1);
+          targetProvincePower[i] = v;
+          provincePower[i] = v;
+        }
+      }
+
+      if (
+        data.player &&
+        Number.isFinite(data.player.x) &&
+        Number.isFinite(data.player.z)
+      ) {
+        player.x = data.player.x;
+        player.z = data.player.z;
+        const minY =
+          Math.max(getTerrainHeight(player.x, player.z), WATER_LEVEL - 0.85) +
+          1.72;
+        player.y = Number.isFinite(data.player.y)
+          ? Math.max(data.player.y, minY)
+          : minY;
+        if (Number.isFinite(data.player.yaw)) player.yaw = data.player.yaw;
+      }
+
+      if (storyMode) {
+        if (targetSubsystems[1] >= 0.5) {
+          act2AtmoApplied = true;
+          setAtmoPreset("golden", false);
+          currentAtmo = JSON.parse(JSON.stringify(ATMOS.golden));
+        } else if (targetSubsystems[0] >= 0.5) {
+          targetAtmo = {
+            ...ATMOS.quietMorning,
+            sunCol: [2.42, 2.34, 2.22],
+            fogDensity: 0.0033,
+          };
+          currentAtmo = JSON.parse(JSON.stringify(targetAtmo));
+        }
+      }
+
+      for (const w of discoveredWaystones.values()) refreshWaystoneVisual(w);
+      for (const rId of attunedRelays) {
+        const r = wg.nodeById[rId];
+        if (r) refreshRelayVisual(r);
+        refreshConduitVisual(rId);
+      }
+
+      syncSubsystemHUD();
+      updateJournalTelemetry();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+  function updateJournalTelemetry() {
+    $("relic-val").textContent =
+      `${discoveredJournal.size}/${getTotalJournalCount()}`;
+  }
+  function recordJournalNode(nodeId, showBanner = true, persist = true) {
     const wg = getWorldGraph();
     const node = wg.nodeById[nodeId];
     if (!node || !node.journal) return false;
@@ -1311,6 +1606,7 @@
     if (isNew) {
       discoveredJournal.set(nodeId, node.journal);
       updateJournalTelemetry();
+      if (persist) saveProgress();
     }
     if (showBanner) {
       const j = node.journal;
@@ -1324,11 +1620,11 @@
   }
   function findDrySpawn() {
     const wg = getWorldGraph();
-    const sp = wg.nodeById.spawn_0;
-    const vil = wg.nodeById.village_0;
-    // Place player just outside the open threshold of The Arbor Shelter facing northeast toward Terrace Hamlet
-    const dirX = vil.x - sp.x,
-      dirZ = vil.z - sp.z;
+    const sp = wg.nodes.find((n) => n.role === "spawn") || wg.nodeById.spawn_0;
+    const next = (sp.nextId && wg.nodeById[sp.nextId]) || wg.nodes[1] || sp;
+    // Place player just outside the open threshold of The Arbor Shelter facing the first waypoint
+    const dirX = next.x - sp.x,
+      dirZ = next.z - sp.z;
     const inv = 1 / (Math.hypot(dirX, dirZ) || 1);
     const sx = sp.x + dirX * inv * 3.8;
     const sz = sp.z + dirZ * inv * 3.8;
@@ -1338,10 +1634,12 @@
     player.y = Math.max(sy, 1.0) + 1.72;
     player.yaw = Math.atan2(dirX, -dirZ);
     player.pitch = -0.04;
-    recordJournalNode("spawn_0", false);
-    setTimeout(() => {
-      const j = wg.nodeById.spawn_0.journal;
-      if (j) showLoreBanner(`01. ${j.title}`, j.body, `Act ${j.act} · ${j.author}`);
+    recordJournalNode(sp.id, false, false);
+    clearTimeout(introBannerTimer);
+    introBannerTimer = setTimeout(() => {
+      const j = sp.journal;
+      if (j)
+        showLoreBanner(`01. ${j.title}`, j.body, `Act ${j.act} · ${j.author}`);
     }, 900);
   }
 
@@ -1363,7 +1661,7 @@
     swoop.ez = tz + Math.cos(ang) * 14;
     swoop.ey = Math.max(getTerrainHeight(swoop.ex, swoop.ez) + 4.5, ty);
     swoop.eyaw = Math.atan2(tx - swoop.ex, -(tz - swoop.ez));
-    if (!player.flying) toggleFlight();
+    if (!player.flying && (!storyMode || subsystems[3] >= 0.5)) toggleFlight();
     showToast(`Swooping to ${name}...`);
   }
   function startSwoopToLandmark() {
@@ -1423,12 +1721,13 @@
   function renderJournal() {
     const list = $("journal-list");
     const status = $("journal-status");
-    const act1Done = discoveredWaystones.has("act1_terraces");
-    status.textContent = act1Done
-      ? "Act 1 Complete — Stride & Song Online · Sun-Spring Glade Revealed"
-      : `Act 1: The Wind-Step Terraces — ${discoveredJournal.size}/6 Discoveries · ${attunedRelays.size}/2 Relays`;
+    const wg = getWorldGraph();
+    const totalJ = getTotalJournalCount();
+    const totalRelays = (wg.relays || []).length;
+    const totalWs = (wg.waystones || []).length;
+    status.textContent = `${discoveredJournal.size}/${totalJ} Discoveries · ${attunedRelays.size}/${totalRelays} Relays · ${discoveredWaystones.size}/${totalWs} Waystones`;
     if (!discoveredJournal.size && !discoveredWaystones.size) {
-      list.innerHTML = `<div class="journal-empty">No discoveries logged yet.<br>Explore the Wind-Step Terraces along the stone aqueducts and press <b>E</b> at landmarks.</div>`;
+      list.innerHTML = `<div class="journal-empty">No discoveries logged yet.<br>Explore the island paths and press <b>E</b> at landmarks, relays, and Waystones.</div>`;
       return;
     }
     list.innerHTML = "";
@@ -1453,7 +1752,7 @@
       list.appendChild(el);
     }
     for (const w of discoveredWaystones.values()) {
-      if (w.id === "act1_terraces") continue;
+      if (discoveredJournal.has(w.nodeId || w.id)) continue;
       const el = document.createElement("div");
       el.className = "journal-entry";
       el.innerHTML = `<div><div class="journal-meta">${w.biome}</div><h3>${w.title}</h3><p>${w.text}</p></div>`;
@@ -1503,17 +1802,30 @@
 
   function updatePlayer(dt) {
     const prevYaw = player.yaw;
-    // Smooth 2.5s lerp for Act 1 subsystem & golden grass pulse awakening
-    subsystems.strideAndSong = lerp(
-      subsystems.strideAndSong,
-      subsystems.targetStrideAndSong,
-      clamp(dt / 2.5, 0, 1),
-    );
-    provincePower[0] = lerp(
-      provincePower[0],
-      targetProvincePower[0],
-      clamp(dt / 2.5, 0, 1),
-    );
+    const wasTelemOnline = isTelemetryOnline();
+    // Smooth 2.5s lerp for 4-act subsystems & province visual awakening
+    const subAlpha = clamp(dt / 2.5, 0, 1);
+    for (let i = 0; i < 4; i++) {
+      subsystems[i] = lerp(subsystems[i], targetSubsystems[i], subAlpha);
+      provincePower[i] = lerp(
+        provincePower[i],
+        targetProvincePower[i],
+        subAlpha,
+      );
+    }
+    if (
+      storyMode &&
+      !userPickedAtmo &&
+      !act2AtmoApplied &&
+      subsystems[1] >= 0.5
+    ) {
+      act2AtmoApplied = true;
+      setAtmoPreset("golden", false);
+    }
+    if (isTelemetryOnline() !== wasTelemOnline) {
+      syncSubsystemHUD();
+      if (isTelemetryOnline()) drawMinimap(true);
+    }
     if (pulseWave.active) {
       pulseWave.radius += dt * 92;
       pulseWave.intensity = clamp(1.0 - pulseWave.radius / 260, 0, 1);
@@ -1619,7 +1931,7 @@
       }
     } else {
       const shiftHeld = keys["ShiftLeft"] || keys["ShiftRight"];
-      const canSprint = !storyMode || subsystems.strideAndSong > 0.5;
+      const canSprint = !storyMode || subsystems[0] >= 0.5;
       if (shiftHeld && !canSprint && simTime - lastGovToast > 12) {
         lastGovToast = simTime;
         showToast("Locomotion governor active — explore the terraces");
@@ -1674,12 +1986,20 @@
         player.bobPhase += hSpd * dt * 2.15;
         const targetBob =
           Math.sin(player.bobPhase) * 0.03 * clamp(hSpd / 5.4, 0, 1.25);
-        player.bobOffset = lerp(player.bobOffset, targetBob, clamp(dt * 14, 0, 1));
+        player.bobOffset = lerp(
+          player.bobOffset,
+          targetBob,
+          clamp(dt * 14, 0, 1),
+        );
       } else {
         player.bobOffset = lerp(player.bobOffset, 0, clamp(dt * 10, 0, 1));
       }
     }
-    const sprintingGround = !player.flying && (!storyMode || subsystems.strideAndSong > 0.5) && (keys["ShiftLeft"] || keys["ShiftRight"]) && totalSpd > 6.5;
+    const sprintingGround =
+      !player.flying &&
+      (!storyMode || subsystems[0] >= 0.5) &&
+      (keys["ShiftLeft"] || keys["ShiftRight"]) &&
+      totalSpd > 6.5;
     player.fov = lerp(
       player.fov,
       player.flying
@@ -1691,71 +2011,77 @@
     );
     updateAudio(dt, totalSpd);
 
-    // Act 1 Proximity & Interactive Targets
+    // Data-Driven Proximity Auto-Discover & Interactive Targets Across All 4 Acts
     const wg = getWorldGraph();
-    const vil = wg.nodeById.village_0;
-    if (
-      !discoveredJournal.has("village_0") &&
-      Math.hypot(player.x - vil.x, player.z - vil.z) < 14.5
-    ) {
-      recordJournalNode("village_0", true);
-      playTone(392.0, 0.25, 0.025, "sine");
-    }
-
     let nextInteract = null;
-    const gls = wg.nodeById.glasshouse_0;
-    if (
-      Math.hypot(player.x - gls.x, player.z - gls.z) < 7.5 &&
-      Math.abs(player.y - (gls.y + 1.8)) < 6.0
-    ) {
-      nextInteract = {
-        kind: "glasshouse",
-        node: gls,
-        prompt: discoveredJournal.has("glasshouse_0")
-          ? "Press [E] to Re-read Seed Conservatory Tin"
-          : "Press [E] to Inspect Brass Tin — The Seed Conservatory",
-      };
-    }
+    let bestDist3 = Infinity;
 
-    if (!nextInteract) {
-      const nearR = getNearestRelay(player.x, player.z, true);
+    for (const node of wg.nodes) {
+      const dist = Math.hypot(player.x - node.x, player.z - node.z);
+      const dy = Math.abs(player.y - (node.y + 1.2));
+
       if (
-        nearR &&
-        nearR.dist < 6.2 &&
-        Math.abs(player.y - (nearR.y + 1.8)) < 6.0
+        (node.role === "village" ||
+          (node.role === "landmark" && node.autoDiscover)) &&
+        dist < 14.0 &&
+        dy < 8.0 &&
+        node.journal &&
+        !discoveredJournal.has(node.id)
       ) {
-        const label =
-          nearR.id === "relay_0_1"
-            ? "Relay Stone I — The Chalk Wall"
-            : "Relay Stone II — The Aqueduct Junction";
-        nextInteract = {
-          kind: "relay",
-          node: nearR,
-          prompt: `Press [E] to Attune ${label}`,
-        };
+        recordJournalNode(node.id, true);
+        playTone(392.0, 0.25, 0.025, "sine");
       }
-    }
 
-    if (!nextInteract) {
-      const nearW = getNearestWaystone(player.x, player.z, true);
+      const title =
+        (node.journal && node.journal.title) || node.title || node.id;
+      const dist3 = Math.hypot(dist, player.y - (node.y + 1.2));
+
       if (
-        nearW &&
-        nearW.dist < 6.0 &&
-        Math.abs(player.y - (nearW.y + 1.8)) < 6.0
+        (node.role === "landmark" || node.role === "cache") &&
+        dist < 6.5 &&
+        dy < 6.0
       ) {
-        let prompt = "Press [E] to Attune Ancient Waystone";
-        if (nearW.id === "act1_terraces") {
-          const remaining = 2 - attunedRelays.size;
-          if (storyMode && remaining > 0) {
-            prompt =
-              remaining === 2
-                ? "Wind-Step Spire — Two stone conduits remain quiet"
-                : "Wind-Step Spire — One stone conduit hums; one remains quiet";
-          } else {
-            prompt = "Press [E] to Awaken Waystone I: Wind-Step Spire";
-          }
+        if (dist3 < bestDist3) {
+          bestDist3 = dist3;
+          nextInteract = {
+            kind: node.role,
+            node,
+            prompt: `[E] Inspect ${title}`,
+          };
         }
-        nextInteract = { kind: "waystone", node: nearW, prompt };
+      } else if (
+        node.role === "relay" &&
+        !attunedRelays.has(node.id) &&
+        dist < 6.2 &&
+        dy < 6.0
+      ) {
+        if (dist3 < bestDist3) {
+          bestDist3 = dist3;
+          nextInteract = {
+            kind: "relay",
+            node,
+            prompt: `[E] Attune ${title}`,
+          };
+        }
+      } else if (node.role === "waystone" && dist < 6.2 && dy < 6.0) {
+        const islandWs = getIslandWaystoneForNode(node);
+        const wsKey = islandWs ? islandWs.id : node.id;
+        if (
+          !discoveredWaystones.has(wsKey) &&
+          !discoveredWaystones.has(node.id) &&
+          dist3 < bestDist3
+        ) {
+          bestDist3 = dist3;
+          const reqRelays = getProvinceRelays(wg, node.province);
+          const unattuned = reqRelays.filter(
+            (r) => !attunedRelays.has(r.id),
+          ).length;
+          const prompt =
+            storyMode && unattuned > 0
+              ? `${title} — ${unattuned} of ${reqRelays.length} province ${reqRelays.length === 1 ? "relay" : "relays"} still quiet`
+              : `[E] Awaken ${title}`;
+          nextInteract = { kind: "waystone", node, prompt };
+        }
       }
     }
 
@@ -1768,17 +2094,18 @@
   function attuneWaystone() {
     if (!activeInteract) return;
     ensureAudioStarted();
-    if (activeInteract.kind === "glasshouse") {
-      recordJournalNode("glasshouse_0", true);
-      playTone(587.33, 0.28, 0.03, "triangle");
+    const { kind, node } = activeInteract;
+    if (kind === "landmark" || kind === "cache") {
+      recordJournalNode(node.id, true);
+      playTone(node.role === "cache" ? 659.25 : 587.33, 0.28, 0.03, "triangle");
       return;
     }
-    if (activeInteract.kind === "relay") {
-      const r = activeInteract.node;
-      attunedRelays.add(r.id);
-      refreshRelayVisual(r);
-      refreshConduitVisual(r.id);
-      recordJournalNode(r.id, true);
+    if (kind === "relay") {
+      attunedRelays.add(node.id);
+      refreshRelayVisual(node);
+      refreshConduitVisual(node.id);
+      recordJournalNode(node.id, true);
+      saveProgress();
       [293.66, 440.0, 587.33].forEach((f, i) =>
         setTimeout(() => playTone(f, 0.9, 0.04, "triangle"), i * 85),
       );
@@ -1786,50 +2113,54 @@
       $("interact-prompt").classList.remove("show");
       return;
     }
-    const w = activeInteract.node;
-    if (w.id === "act1_terraces" && storyMode && attunedRelays.size < 2) {
-      const remaining = 2 - attunedRelays.size;
+    const wg = getWorldGraph();
+    const reqRelays = getProvinceRelays(wg, node.province);
+    const unattuned = reqRelays.filter((r) => !attunedRelays.has(r.id));
+    if (storyMode && unattuned.length > 0) {
       playTone(130.81, 0.22, 0.04, "sine");
       showToast(
-        remaining === 2
-          ? "Two stone conduits at the spire base remain quiet."
-          : "One stone conduit hums; one still sleeps along the ridge.",
+        `${unattuned.length} province ${unattuned.length === 1 ? "conduit remains" : "conduits remain"} quiet.`,
       );
       return;
     }
-    const lore = getWaystoneLore(w);
-    const biome = getBiomeName(w.x, w.z, w.y);
-    discoveredWaystones.set(w.id, { ...w, ...lore, biome });
-    refreshWaystoneVisual(w);
-    if (w.id === "act1_terraces") {
-      recordJournalNode("ws_0", true);
-      const diag =
-        getWorldGraph().nodeById.ws_0.journal.diagnostic ||
-        "SUBSYSTEM_01: LOCOMOTION_GOVERNOR [RELEASED] // AUDIO_SYNTH [ONLINE]";
-      showDiagFlash(diag, 400);
-      subsystems.targetStrideAndSong = 1.0;
-      targetProvincePower[0] = 1.0;
-      pulseWave.active = true;
-      pulseWave.x = w.x;
-      pulseWave.z = w.z;
-      pulseWave.radius = 1.0;
-      pulseWave.intensity = 1.0;
-      if (targetAtmo.fogDensity === ATMOS.quietMorning.fogDensity) {
-        targetAtmo = {
-          ...ATMOS.quietMorning,
-          sunCol: [2.42, 2.34, 2.22],
-          fogDensity: 0.0033,
-        };
-      }
-      playWindChimeChord();
-    } else {
-      $("relic-val").textContent = `${discoveredJournal.size}/6`;
-      playDiscoveryChime();
-      showLoreBanner(
-        `${lore.title} (${discoveredWaystones.size} Attuned)`,
-        lore.text,
-      );
+    const islandWs = getIslandWaystoneForNode(node);
+    const wsTarget = islandWs || node;
+    const lore = getWaystoneLore(wsTarget);
+    const biome = getBiomeName(node.x, node.z, node.y);
+    discoveredWaystones.set(wsTarget.id, {
+      ...wsTarget,
+      ...lore,
+      biome,
+      nodeId: node.id,
+      province: node.province,
+    });
+    refreshWaystoneVisual(wsTarget);
+    recordJournalNode(node.id, true);
+    if (node.journal && node.journal.diagnostic) {
+      showDiagFlash(node.journal.diagnostic, 1800);
     }
+    const prov = clamp(node.province ?? 0, 0, 3);
+    targetSubsystems[prov] = 1.0;
+    targetProvincePower[prov] = 1.0;
+    pulseWave.active = true;
+    pulseWave.x = node.x;
+    pulseWave.z = node.z;
+    pulseWave.radius = 1.0;
+    pulseWave.intensity = 1.0;
+    if (
+      prov === 0 &&
+      storyMode &&
+      !userPickedAtmo &&
+      targetAtmo.fogDensity === ATMOS.quietMorning.fogDensity
+    ) {
+      targetAtmo = {
+        ...ATMOS.quietMorning,
+        sunCol: [2.42, 2.34, 2.22],
+        fogDensity: 0.0033,
+      };
+    }
+    playWindChimeChord();
+    saveProgress();
     activeInteract = null;
     $("interact-prompt").classList.remove("show");
   }
@@ -1851,7 +2182,7 @@
     lastMmTime = 0;
 
   function drawMinimap(force = false, now = performance.now()) {
-    if (storyMode) return;
+    if (!isTelemetryOnline()) return;
     const range = player.flying ? 185 : 105;
     if (
       force ||
@@ -1955,7 +2286,7 @@
 
   const compCtx = $("compass-canvas").getContext("2d");
   function drawCompass() {
-    if (storyMode) return;
+    if (!isTelemetryOnline()) return;
     compCtx.clearRect(0, 0, 300, 34);
     const drawMark = (ang, label, color, isIcon = false) => {
       let diff = ang - player.yaw;
@@ -2182,7 +2513,11 @@
             z,
             ch.lists.waystones[j + 7] > 0.5 ? 3.8 : -3.8,
           ]);
-        if (ch.lists.waystones[j + 7] < 0.5 && d2 < 48400 && !storyMode)
+        if (
+          ch.lists.waystones[j + 7] < 0.5 &&
+          d2 < 48400 &&
+          isTelemetryOnline()
+        )
           beacons.push([d2, x, ch.lists.waystones[j + 1], z]);
       }
       for (let j = 0; j < ch.lists.relays.length; j += 8) {
@@ -2689,6 +3024,7 @@
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     const effProv = storyMode ? provincePower : [1, 1, 1, 1];
+    const effSubs = storyMode ? subsystems : [1, 1, 1, 1];
 
     // 2b. Terrain
     gl.enable(gl.DEPTH_TEST);
@@ -2700,6 +3036,8 @@
     gl.uniform1f(uLoc(progs.terrain, "uWetness"), weatherState.wetness);
     gl.uniform1f(uLoc(progs.terrain, "uRain"), weatherState.rain);
     gl.uniform4fv(uLoc(progs.terrain, "uProvincePower"), effProv);
+    const locTerrSubs = uLoc(progs.terrain, "uSubsystems");
+    if (locTerrSubs) gl.uniform4fv(locTerrSubs, effSubs);
     gl.uniform4f(
       uLoc(progs.terrain, "uPulseWave"),
       pulseWave.x,
@@ -2712,6 +3050,20 @@
     bindTex(progs.terrain, 2, "uRockAlb", textures.rock.alb);
     bindTex(progs.terrain, 3, "uRockNR", textures.rock.nr);
     bindTex(progs.terrain, 4, "uShadowMap", fbos.shTex);
+    if (textures.pathMask && W.PATH_MASK_BOUNDS) {
+      const locMask = uLoc(progs.terrain, "uPathMask");
+      if (locMask) bindTex(progs.terrain, 5, "uPathMask", textures.pathMask);
+      const locBounds = uLoc(progs.terrain, "uPathBounds");
+      if (locBounds) {
+        gl.uniform4f(
+          locBounds,
+          W.PATH_MASK_BOUNDS.minX,
+          W.PATH_MASK_BOUNDS.minZ,
+          W.PATH_MASK_BOUNDS.invSize,
+          1.0,
+        );
+      }
+    }
     for (const ch of visChunks) {
       gl.bindVertexArray(ch.tVAO);
       gl.drawElements(gl.TRIANGLES, gridIdxCount, gl.UNSIGNED_SHORT, 0);
@@ -2735,6 +3087,8 @@
     gl.uniform1f(uLoc(progs.prop, "uGlowIntensity"), glowInt);
     gl.uniform1f(uLoc(progs.prop, "uWetness"), weatherState.wetness);
     gl.uniform4fv(uLoc(progs.prop, "uProvincePower"), effProv);
+    const locPropSubs = uLoc(progs.prop, "uSubsystems");
+    if (locPropSubs) gl.uniform4fv(locPropSubs, effSubs);
     gl.uniform4f(
       uLoc(progs.prop, "uPulseWave"),
       pulseWave.x,
@@ -3075,8 +3429,8 @@
       0.14,
     );
 
-    // 2d. Soaring Birds (daylight and dusk only, fading out smoothly in low light)
-    if (sd[1] > 0.08) {
+    // 2d. Soaring Birds (daylight and dusk only, gated by Act 2 optical subsystem in Story Mode)
+    if (sd[1] > 0.08 && (!storyMode || subsystems[1] >= 0.5)) {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
@@ -3206,7 +3560,7 @@
 
     // 2g. Additive Beams, Campfires & Fireflies
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-    if (lhC > 0) {
+    if (lhC > 0 && isTelemetryOnline()) {
       useCamProg(progs.lighthouseBeam, vp, camPos, t);
       gl.uniform4fv(uLoc(progs.lighthouseBeam, "uLighthouses[0]"), lhBuf);
       gl.uniform1f(
@@ -3216,7 +3570,7 @@
       gl.bindVertexArray(emptyVAO);
       gl.drawArrays(gl.TRIANGLES, 0, lhC * 12);
     }
-    if (bC > 0) {
+    if (bC > 0 && isTelemetryOnline()) {
       useCamProg(progs.beacon, vp, camPos, t);
       gl.uniform4fv(uLoc(progs.beacon, "uBeacons[0]"), beaconBuf);
       gl.bindVertexArray(emptyVAO);
@@ -3228,7 +3582,10 @@
       1,
     );
     const moteStr =
-      sd[1] > 0.08 && player.y < 36.0 && pollenRegion > 0.1
+      (!storyMode || subsystems[1] >= 0.5) &&
+      sd[1] > 0.08 &&
+      player.y < 36.0 &&
+      pollenRegion > 0.1
         ? smoothstep(0.08, 0.35, sd[1]) *
           (1 - weatherState.storm * 0.8) *
           smoothstep(36.0, 26.0, player.y) *
@@ -3392,6 +3749,8 @@
       uLoc(progs.composite, "uSunFlare"),
       sd[1] > 0.02 ? rayStrength : 0.0,
     );
+    const locCompSubs = uLoc(progs.composite, "uSubsystems");
+    if (locCompSubs) gl.uniform4fv(locCompSubs, effSubs);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     if (capturePhotoNextFrame) {
@@ -3530,6 +3889,12 @@
 
   // ─── UI & Input Bindings ────────────────────────────────────────────────
   function toggleFlight() {
+    if (!player.flying && storyMode && subsystems[3] < 0.5) {
+      showToast(
+        "Aerial survey chassis offline — awaken the Cloud-Crowned Spire",
+      );
+      return;
+    }
     player.flying = !player.flying;
     if (player.flying) player.y += 1.2;
     $("flight-btn").classList.toggle("active", player.flying);
@@ -3563,18 +3928,22 @@
   }
   function toggleStoryMode() {
     storyMode = !storyMode;
-    $("compass-wrap").classList.toggle("subsystem-offline", storyMode);
-    $("minimap-wrap").classList.toggle("subsystem-offline", storyMode);
-    $("story-mode-btn").textContent = storyMode ? "Mode: Story" : "Mode: Sandbox";
+    syncSubsystemHUD();
+    $("story-mode-btn").textContent = storyMode
+      ? "Mode: Story"
+      : "Mode: Sandbox";
     $("story-mode-btn").classList.toggle("cyan-active", storyMode);
-    if (!storyMode) drawMinimap(true);
+    if (isTelemetryOnline()) drawMinimap(true);
     showToast(
       storyMode
         ? "Story Mode: Quiet Morning progression active"
-        : "Sandbox Mode: Compass, Minimap, Beacons & Sprint online",
+        : "Sandbox Mode: Compass, Minimap, Beacons, Flight & Sprint online",
     );
   }
   function resetWorldSeed(newSeed) {
+    try {
+      localStorage.removeItem(getSaveKey());
+    } catch (_) {}
     const parsed = parseInt(newSeed, 10);
     W.seed = (Number.isFinite(parsed) ? parsed : 4217) & 0x7fffffff;
     $("seed-input").value = W.seed;
@@ -3584,19 +3953,28 @@
     for (const ch of chunks.values()) destroyChunk(ch);
     chunks.clear();
     W.clearCaches();
+    if (W.uploadPathMaskTex) W.uploadPathMaskTex(gl);
     discoveredWaystones.clear();
     attunedRelays.clear();
     discoveredJournal.clear();
-    subsystems.strideAndSong = 0;
-    subsystems.targetStrideAndSong = 0;
+    subsystems.fill(0);
+    targetSubsystems.fill(0);
     provincePower.fill(0);
     targetProvincePower.fill(0);
+    userPickedAtmo = false;
+    act2AtmoApplied = false;
     pulseWave.active = false;
     pulseWave.intensity = 0;
     if (storyMode) {
-      targetAtmo = { ...ATMOS.quietMorning };
+      if (player.flying) {
+        player.flying = false;
+        $("flight-btn").classList.remove("active");
+        $("t-fly").classList.remove("active");
+      }
+      setAtmoPreset("quietMorning", false);
       currentAtmo = JSON.parse(JSON.stringify(ATMOS.quietMorning));
     }
+    syncSubsystemHUD();
     updateJournalTelemetry();
     findDrySpawn();
     updateChunks(99, Infinity);
@@ -3633,14 +4011,14 @@
       $("cycle-btn").classList.remove("cyan-active");
       manualSunElev = null;
       $("sun-val").textContent = "Auto";
-      targetAtmo = { ...ATMOS[btn.dataset.atmo] };
-      $("sun-slider").value = targetAtmo.sunElev;
+      setAtmoPreset(btn.dataset.atmo, true);
     });
     $("cycle-btn").onclick = () => {
       dayCycleOn = !dayCycleOn;
       if (dayCycleOn) {
         manualSunElev = null;
         $("sun-val").textContent = "Cycle";
+        userPickedAtmo = true;
       }
       $("cycle-btn").textContent = dayCycleOn
         ? "Day Cycle: On"
@@ -3662,6 +4040,8 @@
         if (droneGain) droneGain.gain.setTargetAtTime(0, now, 0.1);
         if (airyGain) airyGain.gain.setTargetAtTime(0, now, 0.1);
         if (compassGain) compassGain.gain.setTargetAtTime(0, now, 0.1);
+        if (padGain) padGain.gain.setTargetAtTime(0, now, 0.1);
+        if (flightGain) flightGain.gain.setTargetAtTime(0, now, 0.1);
       }
       $("audio-btn").textContent = audioOn ? "Audio: On" : "Audio: Off";
       $("audio-btn").classList.toggle("cyan-active", audioOn);
@@ -3897,6 +4277,9 @@
   rebuildShadowFBO(qCfg.shadowSize);
   resizeCanvas();
   findDrySpawn();
+  loadProgress();
+  updateJournalTelemetry();
+  syncSubsystemHUD();
   updateChunks(99, Infinity);
   drawMinimap(true);
   bindUI();
