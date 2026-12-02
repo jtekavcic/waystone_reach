@@ -795,17 +795,7 @@
         if(uIsInst == 1){
           vec3 lp = aPos;
           if(uLeanAmt > 0.01) lp.y *= 0.82 + fract(aInstMeta.z * 37.3) * 0.36;
-          mat3 R;
-        if(uMatType == 11){
-          vec3 up = normalize(vec3(aInstMeta.y, sqrt(max(0.01, 1.0 - aInstMeta.y * aInstMeta.y - aInstMeta.z * aInstMeta.z)), aInstMeta.z));
-          vec3 yawFwd = vec3(-sin(aInstMeta.x), 0.0, cos(aInstMeta.x));
-          vec3 rawRight = cross(up, yawFwd);
-          vec3 right = length(rawRight) > 1e-4 ? normalize(rawRight) : vec3(1.0, 0.0, 0.0);
-          vec3 fwd = cross(right, up);
-          R = mat3(right, up, fwd);
-        } else {
-          R = instBasis(aInstMeta.x, uLeanAmt, aInstMeta.z);
-        }
+          mat3 R = instBasis(aInstMeta.x, uLeanAmt, aInstMeta.z);
           wp = aInstPosScale.xyz + (R * lp) * aInstPosScale.w;
           wp = applyWindSway(wp, aInstPosScale.xyz, max(aSway, 0.0), uTime, uWind);
         }
@@ -1251,6 +1241,7 @@
         }
       }
     `,
+      GLSL_NOISE,
       GLSL_NOISE,
     );
 
