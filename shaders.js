@@ -247,9 +247,9 @@
       void main(){ vWorldPos=aPos; vNorm=aNorm; vBiome=aBiome; vAO=aGroundData.x; vBay=aGroundData.y; vSpires=aGroundData.z; gl_Position=uViewProj*vec4(aPos,1.0); }
     `,
       `
-      uniform sampler2D uSoilAlb, uSoilNR, uRockAlb, uRockNR;
+      uniform sampler2D uSoilAlb, uSoilNR, uRockAlb, uRockNR, uPathMask;
       uniform float uWetness, uRain, uTime;
-      uniform vec4 uProvincePower, uPulseWave;
+      uniform vec4 uProvincePower, uPulseWave, uPathBounds, uSubsystems;
       in vec3 vWorldPos, vNorm; in vec4 vBiome; in float vAO, vBay, vSpires;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
 
@@ -289,6 +289,9 @@
         soilA *= mix(0.90, 1.14, macro);
 
         // Biome Albedo Blending (Wind-Step Terraces, Sun-Spring Glade, Mirror-Tide Sand, Alpine Snow, Path)
+        vec2 pathUv = (vWorldPos.xz - uPathBounds.xy) * uPathBounds.z;
+        float bakedPath = (pathUv.x > 0.0 && pathUv.x < 1.0 && pathUv.y > 0.0 && pathUv.y < 1.0) ? texture(uPathMask, pathUv).r : 0.0;
+        float pathMask = max(vBiome.w, bakedPath);
         float sandM = 1.0 - smoothstep(-0.2, 1.35, vWorldPos.y);
         float snowM = smoothstep(0.45, 0.85, vBiome.z) * (1.0 - smoothstep(0.32, 0.58, slope));
 
@@ -301,7 +304,7 @@
         grassTint = mix(grassTint, gladeTint, clamp(vBiome.y, 0.0, 1.0));
 
         vec3 alb = soilA * grassTint;
-        alb = mix(alb, soilA * vec3(1.52, 1.42, 1.24), vBiome.w * 0.82);
+        alb = mix(alb, soilA * vec3(1.52, 1.42, 1.24), pathMask * 0.82);
 
         // Luminous ivory-cream sand flats & pale travertine mineral pool rims
         vec3 ivorySand = vec3(0.84, 0.80, 0.68) * (0.94 + 0.12 * macro);
@@ -367,7 +370,7 @@
 
         float sh = sampleShadow(vWorldPos, N) * evalCloudShadow(vWorldPos, uTime);
         float sunHit = clamp(max(dot(N, uSunDir), 0.0) * sh, 0.0, 1.0);
-        float grassMask = (1.0 - rockM) * (1.0 - sandM) * (1.0 - snowM) * (1.0 - vBiome.w * 0.85);
+        float grassMask = (1.0 - rockM) * (1.0 - sandM) * (1.0 - snowM) * (1.0 - pathMask * 0.85);
         vec3 warmGrassHi = mix(vec3(0.95, 1.00, 0.90), vec3(1.28, 1.16, 0.56), mix(1.0, uProvincePower.x, clamp(vBiome.x, 0.0, 1.0)));
         alb = mix(alb, alb * mix(vec3(0.68, 0.92, 0.78), warmGrassHi, smoothstep(0.08, 0.62, sunHit)), grassMask);
         vec3 direct = evalPBR(N, V, uSunDir, alb, rough, uSunCol * sh);
@@ -435,7 +438,7 @@
       uniform sampler2D uAlbTex, uNRTex;
       uniform int uAlphaTest, uHasNR, uMatType;
       uniform float uFadeDist, uGlowIntensity, uWetness, uTime;
-      uniform vec4 uProvincePower, uPulseWave;
+      uniform vec4 uProvincePower, uPulseWave, uSubsystems;
       in vec3 vWorldPos, vNorm; in vec2 vUV; in float vAO, vTint, vPartId, vEmissive, vSeed, vLocalY;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
       vec3 perturbNormal(vec3 N, vec3 p, vec2 uv, vec3 mapN, float str){
@@ -452,19 +455,50 @@
           if(fade < hash12(gl_FragCoord.xy)) discard;
         }
         if(uMatType == 2){
-          vec3 eCol = vec3(2.9, 1.72, 0.72) * uGlowIntensity;
-          fragColor = vec4(applyAtmosphereFog(eCol, vWorldPos, 0.6), 1.0);
-          fragOcc = vec4(eCol * 0.25, 1.0); return;
+          float awake = max(clamp(uSubsystems.w, 0.0, 1.0), step(0.5, vEmissive));
+          vec3 N = normalize(vNorm);
+          vec3 V = normalize(uCamPos - vWorldPos);
+          float fres = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+          vec3 darkGlass = vec3(0.08, 0.10, 0.13) + uSkyHorizon * (0.04 + 0.14 * fres);
+          if(awake < 0.05){
+            fragColor = vec4(applyAtmosphereFog(darkGlass, vWorldPos, 0.85), 1.0);
+            fragOcc = vec4(0.0); return;
+          }
+          float fade = smoothstep(0.05, 1.0, awake);
+          vec3 warmGlow = vec3(2.9, 1.72, 0.72) * uGlowIntensity;
+          vec3 eCol = mix(darkGlass, warmGlow, fade);
+          fragColor = vec4(applyAtmosphereFog(eCol, vWorldPos, mix(0.85, 0.6, fade)), 1.0);
+          fragOcc = vec4(warmGlow * fade * 0.25, 1.0); return;
         }
         if(uMatType == 3){
-          vec3 eCol = vEmissive > 0.5 ? vec3(3.1, 2.25, 0.72) : vec3(0.55, 2.85, 2.55);
+          if(vEmissive <= 0.5){
+            vec3 N = normalize(vNorm);
+            vec3 V = normalize(uCamPos - vWorldPos);
+            vec3 inertAlb = vec3(0.16, 0.19, 0.21);
+            float sh = sampleShadow(vWorldPos, N) * evalCloudShadow(vWorldPos, uTime);
+            vec3 lit = evalPBR(N, V, uSunDir, inertAlb, 0.88, uSunCol * sh) + evalAmbientIBL(N, V, inertAlb, 0.88, vAO * 0.75);
+            fragColor = vec4(applyAtmosphereFog(lit, vWorldPos, 1.0), 1.0);
+            fragOcc = vec4(0.0); return;
+          }
+          vec3 eCol = vec3(3.1, 2.25, 0.72);
           fragColor = vec4(applyAtmosphereFog(eCol, vWorldPos, 0.5), 1.0);
           fragOcc = vec4(eCol * 0.3, 1.0); return;
         }
         if(uMatType == 5){
-          vec3 eCol = vec3(3.6, 2.85, 1.65) * max(uGlowIntensity, 1.1);
-          fragColor = vec4(applyAtmosphereFog(eCol, vWorldPos, 0.42), 1.0);
-          fragOcc = vec4(eCol * 0.4, 1.0); return;
+          float tele = clamp(uSubsystems.z, 0.0, 1.0);
+          vec3 N = normalize(vNorm);
+          vec3 V = normalize(uCamPos - vWorldPos);
+          float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+          vec3 coldGlass = vec3(0.14, 0.17, 0.20) + mix(uSkyHorizon, uSkyZenith, 0.4) * (0.05 + 0.22 * fres);
+          if(tele < 0.05){
+            fragColor = vec4(applyAtmosphereFog(coldGlass, vWorldPos, 0.85), 1.0);
+            fragOcc = vec4(0.0); return;
+          }
+          float fade = smoothstep(0.05, 1.0, tele);
+          vec3 warmLamp = vec3(3.6, 2.85, 1.65) * max(uGlowIntensity, 1.1);
+          vec3 eCol = mix(coldGlass, warmLamp, fade);
+          fragColor = vec4(applyAtmosphereFog(eCol, vWorldPos, mix(0.85, 0.42, fade)), 1.0);
+          fragOcc = vec4(warmLamp * fade * 0.4, 1.0); return;
         }
 
         vec3 V = normalize(uCamPos - vWorldPos);
@@ -535,6 +569,25 @@
             vec3 ivyCol = mix(vec3(0.18, 0.42, 0.16), vec3(0.96, 0.94, 0.84), blossom);
             alb = mix(alb, ivyCol, ivyMask * 0.88);
             rough = mix(rough, 0.74, ivyMask * 0.5);
+            if(uSubsystems.y > 0.05 && abs(vNorm.y) < 0.5){
+              float optVis = smoothstep(0.05, 0.85, uSubsystems.y) * 0.45;
+              float hSpan = step(0.08, vUV.x) * step(vUV.x, 0.92);
+              float ruleTop = step(0.115, vUV.y) * step(vUV.y, 0.128);
+              float ruleBot = step(0.232, vUV.y) * step(vUV.y, 0.245);
+              vec2 gUv = vec2((vUV.x - 0.12) * 18.0, (vUV.y - 0.145) / 0.07);
+              float inGlyphBand = step(0.12, vUV.x) * step(vUV.x, 0.56) * step(0.0, gUv.y) * step(gUv.y, 1.0);
+              vec2 cId = floor(gUv);
+              vec2 cf = fract(gUv);
+              float cellPad = step(0.16, cf.x) * step(cf.x, 0.84);
+              float stroke = max(step(cf.x, 0.34) + step(0.66, cf.x), max(step(cf.y, 0.22) + step(0.78, cf.y), step(abs(cf.y - 0.5), 0.11)));
+              float segKeep = step(0.40, vnoise(vec2(cId.x * 1.9 + floor(cf.y * 3.0) * 3.1, floor(cf.x * 2.0) * 2.7 + floor(vSeed * 11.0))));
+              float isDash = step(3.5, cId.x) * step(cId.x, 4.5);
+              float glyph = inGlyphBand * cellPad * mix(clamp(stroke, 0.0, 1.0) * segKeep, step(abs(cf.y - 0.5), 0.11) * step(0.25, cf.x) * step(cf.x, 0.75), isDash);
+              float ticks = step(0.42, fract(vUV.x * 46.0)) * step(0.35, vnoise(vec2(floor(vUV.x * 46.0) * 1.3, 4.7))) * step(0.64, vUV.x) * step(vUV.x, 0.88) * step(0.15, vUV.y) * step(vUV.y, 0.21);
+              float wear = smoothstep(0.28, 0.72, vnoise(vUV * 26.0 + vWorldPos.xz * 0.9));
+              float stencilMask = clamp((ruleTop + ruleBot) * hSpan * 0.65 + glyph + ticks, 0.0, 1.0) * wear * (1.0 - ivyMask * 0.85);
+              alb = mix(alb, vec3(0.11, 0.16, 0.19), stencilMask * optVis);
+            }
           } else if(uMatType == 6){
             alb = vec3(0.95, 0.92, 0.86); rough = 0.82; nStr = 0.2;
           }
@@ -1227,6 +1280,7 @@
       uniform sampler2D uSceneTex, uBloomTex, uRayTex, uDepthTex, uSsaoTex;
       uniform float uExposure, uTime, uUnderwater, uDofAmount, uFocusDist, uRayGain, uSunFlare;
       uniform vec2 uSunUV;
+      uniform vec4 uSubsystems;
       in vec2 vUv; out vec4 fragColor;
       vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
       float linDepth(float d){ return (0.2 * 1200.0) / (1200.0 - d * (1200.0 - 0.2)); }
@@ -1264,7 +1318,10 @@
           }
         }
         scene *= texture(uSsaoTex, uv).r;
-        vec3 col = scene + texture(uBloomTex, uv).rgb * 0.46 + texture(uRayTex, uv).rgb * uRayGain;
+        float opt = clamp(uSubsystems.y, 0.0, 1.0);
+        float bloomGain = mix(0.22, 0.48, opt);
+        float rayGain = uRayGain * mix(0.35, 1.0, opt);
+        vec3 col = scene + texture(uBloomTex, uv).rgb * bloomGain + texture(uRayTex, uv).rgb * rayGain;
         if(uSunFlare > 0.01){
           vec2 dv = (uv - uSunUV) * vec2(sz.x / sz.y, 1.0);
           float dSun = length(dv);
@@ -1274,9 +1331,10 @@
         }
         if(uUnderwater > 0.01) col = mix(col, col * vec3(0.32, 0.72, 0.82) + vec3(0.02, 0.12, 0.16), uUnderwater * 0.65);
         col = aces(col * uExposure);
-        // Luminous painterly saturation balance
+        // Act 2 "Painter's Eye" (OPTICAL_FILTER: PAINTERLY_04) grade
         float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-        col = mix(vec3(luma), col, 1.12);
+        col = mix(vec3(luma), col, mix(0.82, 1.14, opt));
+        col *= mix(vec3(0.95, 0.98, 1.04), vec3(1.03, 1.01, 0.96), opt);
         float vig = 1.0 - dot(vUv - 0.5, vUv - 0.5) * 0.36;
         col *= vig;
         col += (hash12(gl_FragCoord.xy + fract(uTime)) - 0.5) * 0.016;

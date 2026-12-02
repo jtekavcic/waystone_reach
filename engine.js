@@ -1618,7 +1618,17 @@
     }
     return isNew;
   }
-  function findDrySpawn() {
+  function scheduleIntroLoreBanner(delayMs = 900) {
+    const wg = getWorldGraph();
+    const sp = wg.nodes.find((n) => n.role === "spawn") || wg.nodeById.spawn_0;
+    clearTimeout(introBannerTimer);
+    introBannerTimer = setTimeout(() => {
+      const j = sp && sp.journal;
+      if (j)
+        showLoreBanner(`01. ${j.title}`, j.body, `Act ${j.act} · ${j.author}`);
+    }, delayMs);
+  }
+  function findDrySpawn(scheduleBanner = true) {
     const wg = getWorldGraph();
     const sp = wg.nodes.find((n) => n.role === "spawn") || wg.nodeById.spawn_0;
     const next = (sp.nextId && wg.nodeById[sp.nextId]) || wg.nodes[1] || sp;
@@ -1636,11 +1646,8 @@
     player.pitch = -0.04;
     recordJournalNode(sp.id, false, false);
     clearTimeout(introBannerTimer);
-    introBannerTimer = setTimeout(() => {
-      const j = sp.journal;
-      if (j)
-        showLoreBanner(`01. ${j.title}`, j.body, `Act ${j.act} · ${j.author}`);
-    }, 900);
+    introBannerTimer = null;
+    if (scheduleBanner) scheduleIntroLoreBanner(900);
   }
 
   function swoopTo(name, tx, ty, tz) {
@@ -4124,8 +4131,17 @@
     $("seed-go").onclick = () => resetWorldSeed($("seed-input").value);
     $("seed-rand").onclick = () =>
       resetWorldSeed(Math.floor(1000 + Math.random() * 90000));
+    const enterBtn = $("loader-enter-btn");
+    if (enterBtn) enterBtn.onclick = dismissLoader;
 
     window.addEventListener("keydown", (e) => {
+      if (!loaderDismissed) {
+        if (loaderReady && (e.code === "Enter" || e.code === "Space")) {
+          e.preventDefault();
+          dismissLoader();
+        }
+        return;
+      }
       if (document.activeElement && document.activeElement.tagName === "INPUT")
         return;
       ensureAudioStarted();
@@ -4270,19 +4286,77 @@
   }
 
   // ─── Bootstrap ──────────────────────────────────────────────────────────
-  W.generateTextures(gl);
-  W.buildMeshes(gl);
-  W.buildShaders(gl);
-  const progs = W.progs;
-  rebuildShadowFBO(qCfg.shadowSize);
-  resizeCanvas();
-  findDrySpawn();
-  loadProgress();
-  updateJournalTelemetry();
-  syncSubsystemHUD();
-  updateChunks(99, Infinity);
-  drawMinimap(true);
-  bindUI();
-  $("loader").classList.add("done");
-  requestAnimationFrame(render);
+  let progs = null;
+  let loaderReady = false;
+  let loaderDismissed = false;
+  let hasLoadedSave = false;
+
+  function dismissLoader() {
+    if (!loaderReady || loaderDismissed) return;
+    loaderDismissed = true;
+    ensureAudioStarted();
+    const loaderEl = $("loader");
+    if (loaderEl) loaderEl.classList.add("done");
+    const enterBtn = $("loader-enter-btn");
+    if (enterBtn) enterBtn.blur();
+    if (!hasLoadedSave) {
+      // 1100ms mist fade-out + 800ms after mist clears
+      scheduleIntroLoreBanner(1900);
+    }
+  }
+
+  const yieldFrame = () =>
+    new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+
+  async function bootstrap() {
+    const statusEl = $("loader-status");
+    const enterBtn = $("loader-enter-btn");
+    const setStatus = (msg) => {
+      if (statusEl) statusEl.textContent = msg;
+    };
+
+    // Stage 1: Procedural textures
+    setStatus("Waiting for the frost to lift...");
+    await yieldFrame();
+    W.generateTextures(gl);
+
+    // Stage 2: Meshes & shaders
+    setStatus("Tracing the terrace paths...");
+    await yieldFrame();
+    W.buildMeshes(gl);
+    W.buildShaders(gl);
+    progs = W.progs;
+    rebuildShadowFBO(qCfg.shadowSize);
+    resizeCanvas();
+
+    // Stage 3: Spawn, save restore & initial chunks
+    setStatus("Listening to the morning wind...");
+    await yieldFrame();
+    findDrySpawn(false);
+    hasLoadedSave = loadProgress();
+    updateJournalTelemetry();
+    syncSubsystemHUD();
+    updateChunks(99, Infinity);
+    drawMinimap(true);
+    bindUI();
+
+    // Render first frame behind the mist before revealing the entry button
+    lastTime = performance.now();
+    requestAnimationFrame(render);
+    await yieldFrame();
+
+    if (enterBtn) {
+      enterBtn.textContent = hasLoadedSave
+        ? "Continue Journey"
+        : "Step Outside";
+      enterBtn.disabled = false;
+    }
+    if (statusEl) statusEl.classList.add("hidden");
+    if (enterBtn) enterBtn.classList.add("ready");
+    loaderReady = true;
+  }
+
+  bootstrap();
 })();
