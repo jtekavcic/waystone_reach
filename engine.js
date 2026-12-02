@@ -27,9 +27,18 @@
     getNearestRelay,
     getWaystoneLore,
     getTerrainHeight,
+    getTerrainNormal,
     textures,
     meshes,
   } = W;
+
+  const FORAGE_DRAW_DEFS = [
+    ["forage_river_stone", "forageRiverStone", "river_stone"],
+    ["forage_white_aster", "forageWhiteAster", "white_aster"],
+    ["forage_malachite_shard", "forageMalachite", "malachite_shard"],
+    ["forage_sea_glass", "forageSeaGlass", "sea_glass"],
+    ["forage_alpine_thyme", "forageAlpineThyme", "alpine_thyme"],
+  ];
 
   // ─── Matrix & Frustum Math ──────────────────────────────────────────────
   const M4 = {
@@ -1179,7 +1188,10 @@
     airyGain = null,
     compassGain = null,
     padGain = null,
-    flightGain = null;
+    flightGain = null,
+    leavesGain = null,
+    leavesFilter = null,
+    noiseStepBuf = null;
   let stepDist = 0,
     nearestFireDist = 999,
     nextBirdTime = 3.5,
@@ -1205,6 +1217,12 @@
       b2 = 0.95 * b2 + w * 0.048;
       data[i] = (b0 + b1 + b2 + w * 0.018) * 1.4;
     }
+    // Reusable short white-noise buffer for surface-aware footsteps
+    const stepLen = Math.floor(audioCtx.sampleRate * 0.16);
+    noiseStepBuf = audioCtx.createBuffer(1, stepLen, audioCtx.sampleRate);
+    const stepData = noiseStepBuf.getChannelData(0);
+    for (let i = 0; i < stepLen; i++) stepData[i] = Math.random() * 2 - 1;
+
     const mkBed = (type, freq, q) => {
       const src = audioCtx.createBufferSource();
       src.buffer = buf;
@@ -1221,31 +1239,78 @@
       src.start();
       return { flt, g };
     };
-    const wind = mkBed("bandpass", 340, 1.4);
+    const wind = mkBed("bandpass", 310, 1.3);
     windFilter = wind.flt;
     windGain = wind.g;
     const lfo = audioCtx.createOscillator(),
       lfoG = audioCtx.createGain();
     lfo.frequency.value = 0.14;
-    lfoG.gain.value = 110;
+    lfoG.gain.value = 95;
     lfo.connect(lfoG);
     lfoG.connect(windFilter.frequency);
     lfo.start();
-    waterGain = mkBed("lowpass", 420, 0.8).g;
+
+    // Shore surf water bed with slow LFO wave swell
+    const waterSrc = audioCtx.createBufferSource();
+    waterSrc.buffer = buf;
+    waterSrc.loop = true;
+    const waterFlt = audioCtx.createBiquadFilter();
+    waterFlt.type = "lowpass";
+    waterFlt.frequency.value = 440;
+    waterFlt.Q.value = 0.75;
+    const waterSurf = audioCtx.createGain();
+    waterSurf.gain.value = 0.78;
+    const waterLfo = audioCtx.createOscillator(),
+      waterLfoG = audioCtx.createGain();
+    waterLfo.frequency.value = 0.11;
+    waterLfoG.gain.value = 0.22;
+    waterLfo.connect(waterLfoG);
+    waterLfoG.connect(waterSurf.gain);
+    waterLfo.start();
+    waterGain = audioCtx.createGain();
+    waterGain.gain.value = 0;
+    waterSrc.connect(waterFlt);
+    waterFlt.connect(waterSurf);
+    waterSurf.connect(waterGain);
+    waterGain.connect(audioCtx.destination);
+    waterSrc.start();
+
     fireGain = mkBed("highpass", 1450, 0.9).g;
     airyGain = mkBed("bandpass", 1650, 0.7).g;
 
-    // Act 1 Low Harmonic Drone (D2 + A2)
+    // Rustling leaves high-bandpass shimmer bed
+    const leaves = mkBed("bandpass", 2800, 1.35);
+    leavesFilter = leaves.flt;
+    leavesGain = leaves.g;
+    const leavesLfo = audioCtx.createOscillator(),
+      leavesLfoG = audioCtx.createGain();
+    leavesLfo.frequency.value = 0.21;
+    leavesLfoG.gain.value = 550;
+    leavesLfo.connect(leavesLfoG);
+    leavesLfoG.connect(leavesFilter.frequency);
+    leavesLfo.start();
+
+    // Act 1 Low Harmonic Drone (D2 + A2, pure sine + slow 0.06 Hz breathing LFO)
     const droneFlt = audioCtx.createBiquadFilter();
     droneFlt.type = "lowpass";
-    droneFlt.frequency.value = 240;
+    droneFlt.frequency.value = 185;
+    const droneBreath = audioCtx.createGain();
+    droneBreath.gain.value = 0.775;
+    const droneLfo = audioCtx.createOscillator(),
+      droneLfoG = audioCtx.createGain();
+    droneLfo.frequency.value = 0.06;
+    droneLfoG.gain.value = 0.225;
+    droneLfo.connect(droneLfoG);
+    droneLfoG.connect(droneBreath.gain);
+    droneLfo.start();
     droneGain = audioCtx.createGain();
     droneGain.gain.value = 0;
-    droneFlt.connect(droneGain);
+    droneFlt.connect(droneBreath);
+    droneBreath.connect(droneGain);
     droneGain.connect(audioCtx.destination);
     for (const [f, tp] of [
       [73.42, "sine"],
-      [110.0, "triangle"],
+      [110.0, "sine"],
     ]) {
       const osc = audioCtx.createOscillator();
       osc.type = tp;
@@ -1356,16 +1421,28 @@
     osc.type = "triangle";
     osc.frequency.setValueAtTime(freq, t);
     flt.type = "lowpass";
-    flt.frequency.setValueAtTime(freq * 4.5, t);
-    flt.frequency.exponentialRampToValueAtTime(freq * 1.1, t + 1.4);
+    flt.frequency.setValueAtTime(freq * 5.2, t);
+    flt.frequency.exponentialRampToValueAtTime(freq * 1.15, t + 1.45);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.9);
+    g.gain.linearRampToValueAtTime(vol, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.95);
     osc.connect(flt);
     flt.connect(g);
     g.connect(audioCtx.destination);
     osc.start(t);
     osc.stop(t + 2.0);
+    // Subtle 2nd-harmonic shimmer so the plucked melody leads clearly
+    const ov = audioCtx.createOscillator(),
+      og = audioCtx.createGain();
+    ov.type = "sine";
+    ov.frequency.setValueAtTime(freq * 2.0, t);
+    og.gain.setValueAtTime(0.0001, t);
+    og.gain.linearRampToValueAtTime(vol * 0.16, t + 0.01);
+    og.gain.exponentialRampToValueAtTime(0.0001, t + 0.44);
+    ov.connect(og);
+    og.connect(audioCtx.destination);
+    ov.start(t);
+    ov.stop(t + 0.46);
   }
   function playCrystalPluck(freq, vol) {
     if (!audioOn || !audioCtx) return;
@@ -1472,31 +1549,239 @@
     playTone(190, 0.055, 0.035, "triangle");
     setTimeout(() => playTone(142, 0.065, 0.032, "triangle"), 85);
   }
+  function playFootstep(sprinting) {
+    if (!audioOn || !audioCtx || !noiseStepBuf) return;
+    const t = audioCtx.currentTime;
+    const footY = player.y - 1.72;
+    const inShallowWater = footY < WATER_LEVEL + 0.35;
+    let onStone = false;
+    if (!inShallowWater) {
+      if (getPathMask(player.x, player.z) > 0.28 || player.y > 48.0) {
+        onStone = true;
+      } else {
+        const nv = getNearestVillage(player.x, player.z);
+        if (nv && nv.dist < nv.radius * 0.9) onStone = true;
+        else if (getTerrainNormal(player.x, player.z)[1] < 0.84) onStone = true;
+        else {
+          const wg = getWorldGraph();
+          for (const id of ["spawn_0", "glasshouse_0", "relay_0_1", "relay_0_2", "dock_2"]) {
+            const n = wg.nodeById[id];
+            if (n && Math.hypot(player.x - n.x, player.z - n.z) < 4.5) {
+              onStone = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    const jit = Math.random();
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseStepBuf;
+    const flt = audioCtx.createBiquadFilter();
+    flt.type = "bandpass";
+    const g = audioCtx.createGain();
+    const volMul = sprinting ? 1.18 : 0.92;
+    if (inShallowWater) {
+      const dur = 0.09;
+      flt.frequency.setValueAtTime(950 + jit * 650, t);
+      flt.Q.value = 1.6;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.042 * volMul, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(flt);
+      flt.connect(g);
+      g.connect(audioCtx.destination);
+      src.start(t);
+      src.stop(t + dur + 0.01);
+      playTone(240 + jit * 80, 0.05, 0.016 * volMul, "sine");
+    } else if (onStone) {
+      const dur = 0.032;
+      flt.frequency.setValueAtTime(1400 + jit * 700, t);
+      flt.Q.value = 2.8;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.036 * volMul, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(flt);
+      flt.connect(g);
+      g.connect(audioCtx.destination);
+      src.start(t);
+      src.stop(t + dur + 0.01);
+      const clk = audioCtx.createOscillator(),
+        cg = audioCtx.createGain();
+      clk.type = "triangle";
+      clk.frequency.setValueAtTime(360 + jit * 120, t);
+      clk.frequency.exponentialRampToValueAtTime(150, t + 0.024);
+      cg.gain.setValueAtTime(0.022 * volMul, t);
+      cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.026);
+      clk.connect(cg);
+      cg.connect(audioCtx.destination);
+      clk.start(t);
+      clk.stop(t + 0.03);
+    } else {
+      const dur = 0.055;
+      flt.frequency.setValueAtTime(650 + jit * 250, t);
+      flt.Q.value = 1.4;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.03 * volMul, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(flt);
+      flt.connect(g);
+      g.connect(audioCtx.destination);
+      src.start(t);
+      src.stop(t + dur + 0.01);
+      const thump = audioCtx.createOscillator(),
+        tg = audioCtx.createGain();
+      thump.type = "sine";
+      thump.frequency.setValueAtTime(90 + jit * 18, t);
+      thump.frequency.exponentialRampToValueAtTime(56, t + 0.035);
+      tg.gain.setValueAtTime(0.022 * volMul, t);
+      tg.gain.exponentialRampToValueAtTime(0.0001, t + 0.038);
+      thump.connect(tg);
+      tg.connect(audioCtx.destination);
+      thump.start(t);
+      thump.stop(t + 0.04);
+    }
+  }
+
+  function playFMBirdNote(startOff, f0, f1, dur, modFreq, modDepth, vol) {
+    if (!audioOn || !audioCtx) return;
+    const t = audioCtx.currentTime + startOff;
+    const car = audioCtx.createOscillator(),
+      mod = audioCtx.createOscillator(),
+      modG = audioCtx.createGain(),
+      g = audioCtx.createGain();
+    car.type = "sine";
+    car.frequency.setValueAtTime(f0, t);
+    car.frequency.exponentialRampToValueAtTime(Math.max(120, f1), t + dur);
+    mod.type = "sine";
+    mod.frequency.setValueAtTime(modFreq, t);
+    modG.gain.setValueAtTime(modDepth, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + Math.min(0.025, dur * 0.25));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    mod.connect(modG);
+    modG.connect(car.frequency);
+    car.connect(g);
+    g.connect(audioCtx.destination);
+    mod.start(t);
+    car.start(t);
+    mod.stop(t + dur + 0.02);
+    car.stop(t + dur + 0.02);
+  }
+
+  function playBiomeBird(regId) {
+    if (regId === "bay") {
+      // Distant sea-stack gull call
+      const f0 = 2250 + Math.random() * 320;
+      playFMBirdNote(0.0, f0, f0 * 0.62, 0.38, 62, 110, 0.015);
+      if (Math.random() < 0.55) {
+        playFMBirdNote(0.42, f0 * 0.94, f0 * 0.58, 0.32, 58, 95, 0.011);
+      }
+    } else if (regId === "glade") {
+      // Richer woodland FM warble & trill
+      const base = 1750 + Math.random() * 750;
+      const notes = Math.random() < 0.5 ? 3 : 4;
+      for (let i = 0; i < notes; i++) {
+        const pitch = base * (i % 2 === 0 ? 1.0 + i * 0.12 : 0.88 + i * 0.08);
+        playFMBirdNote(
+          i * 0.125,
+          pitch,
+          pitch * (i === notes - 1 ? 1.18 : 0.92),
+          0.11,
+          38 + Math.random() * 20,
+          120,
+          0.018,
+        );
+      }
+    } else {
+      // Wind-Step Terraces (or lower slopes): airy two-note meadow chirp
+      const base = 1950 + Math.random() * 650;
+      playFMBirdNote(0.0, base, base * 1.16, 0.095, 28, 70, 0.014);
+      playFMBirdNote(0.13, base * 1.18, base * 1.32, 0.12, 32, 85, 0.013);
+    }
+  }
+
   function updateAudio(dt, speed) {
     if (!audioOn || !audioCtx) return;
     const now = audioCtx.currentTime;
-    const altBoost = clamp(player.y * 12, 0, 520);
+    const climAudio = getClimate(player.x, player.z);
+    const regId = getRegionInfo(player.x, player.z).id;
     const wakeWind = wakeUp.active
       ? smoothstep(0.0, wakeUp.windDur, wakeUp.elapsed)
       : 1.0;
+    const sheltered = clamp(climAudio.wTerraces + climAudio.wGlade, 0, 1);
+    const sprinting = !player.flying && speed > 7.0;
+    const altSwell = smoothstep(42.0, 82.0, player.y) * 0.075;
+    const stormSwell =
+      smoothstep(0.2, 1.0, weatherState.storm) * 0.085 +
+      weatherState.rain * 0.025;
+    const moveSwell = player.flying
+      ? clamp(speed * 0.0028, 0, 0.055)
+      : sprinting
+        ? 0.018
+        : speed * 0.0014;
+    const baseWind = lerp(0.042, 0.016, sheltered);
+
     windFilter.frequency.setTargetAtTime(
-      260 + altBoost + speed * 22 + weatherState.storm * 280 + boundaryMist * 180,
+      lerp(280, 215, sheltered) +
+        smoothstep(30, 85, player.y) * 340 +
+        speed * 18 +
+        weatherState.storm * 280 +
+        boundaryMist * 180,
       now,
-      0.15,
+      0.18,
     );
     windGain.gain.setTargetAtTime(
       clamp(
-        (0.045 + speed * 0.0045 + weatherState.rain * 0.055) * windStrength +
-          boundaryMist * 0.065,
+        (baseWind + altSwell + stormSwell + moveSwell) * windStrength +
+          boundaryMist * 0.07,
         0,
-        0.24,
+        0.22,
       ) * wakeWind,
       now,
-      0.15,
+      0.18,
     );
+
     const waterProx =
-      1.0 - smoothstep(0.0, 12.0, Math.abs(player.y - WATER_LEVEL));
-    waterGain.gain.setTargetAtTime(waterProx * 0.085, now, 0.2);
+      1.0 - smoothstep(0.0, 14.0, Math.abs(player.y - WATER_LEVEL));
+    waterGain.gain.setTargetAtTime(
+      waterProx * (0.065 + climAudio.wBay * 0.035),
+      now,
+      0.22,
+    );
+
+    if (leavesGain) {
+      let nearTrees = 0;
+      const pCx = Math.floor(player.x / CHUNK_SIZE);
+      const pCz = Math.floor(player.z / CHUNK_SIZE);
+      const ch = chunks.get(`${pCx},${pCz}`);
+      if (ch) {
+        for (const tKey of ["conifers", "decids"]) {
+          const arr = ch.lists[tKey];
+          if (!arr) continue;
+          for (let j = 0; j < arr.length; j += 8) {
+            if (Math.hypot(player.x - arr[j], player.z - arr[j + 2]) < 14.0) {
+              nearTrees++;
+              if (nearTrees >= 3) break;
+            }
+          }
+        }
+      }
+      const treeProx = clamp(nearTrees / 3.0, 0, 1);
+      const leafMix = Math.max(
+        smoothstep(0.2, 0.7, climAudio.wGlade) * 0.85,
+        treeProx * 0.75,
+      );
+      leavesGain.gain.setTargetAtTime(
+        leafMix *
+          0.022 *
+          clamp(0.45 + windStrength * 0.4 + weatherState.storm * 0.35, 0, 1.3) *
+          wakeWind,
+        now,
+        0.3,
+      );
+    }
+
     const fireProx = 1.0 - smoothstep(1.5, 16.0, nearestFireDist);
     fireGain.gain.setTargetAtTime(
       fireProx * (0.045 + Math.random() * 0.02),
@@ -1504,17 +1789,12 @@
       0.1,
     );
 
-    if (!player.flying && speed > 0.5) {
+    if (!player.flying && player.onGround && !tourMode && !swoop.active && speed > 0.5) {
       stepDist += speed * dt;
-      if (stepDist > 2.3) {
+      const stepStride = sprinting ? 2.6 : 1.95;
+      if (stepDist >= stepStride) {
         stepDist = 0;
-        const inWater = player.y < WATER_LEVEL + 1.85;
-        playTone(
-          inWater ? 320 + Math.random() * 160 : 95 + Math.random() * 35,
-          inWater ? 0.09 : 0.06,
-          0.035,
-          inWater ? "sine" : "triangle",
-        );
+        playFootstep(sprinting);
       }
     }
     const songMix = storyMode ? subsystems[0] : 1.0;
@@ -1522,10 +1802,10 @@
     const telemMix = storyMode ? subsystems[2] : 1.0;
     const flightMix = storyMode ? subsystems[3] : 1.0;
 
-    if (droneGain) droneGain.gain.setTargetAtTime(songMix * 0.036, now, 0.25);
+    if (droneGain) droneGain.gain.setTargetAtTime(songMix * 0.022, now, 0.3);
     if (airyGain)
       airyGain.gain.setTargetAtTime(
-        songMix * (0.014 + clamp(speed * 0.0018, 0, 0.02)),
+        songMix * (0.011 + clamp(speed * 0.0014, 0, 0.016)),
         now,
         0.25,
       );
@@ -1584,7 +1864,6 @@
 
     // Minimal Plucked Acoustic Motif (Act 1) + Crystalline High-Register Arpeggio (Act 3)
     if (songMix > 0.05 || telemMix > 0.05) {
-      const sprinting = !player.flying && speed > 7.0;
       nextMotifTime -= dt * (sprinting ? 1.65 : 1.0);
       if (nextMotifTime <= 0) {
         nextMotifTime = sprinting
@@ -1593,7 +1872,7 @@
         if (songMix > 0.05) {
           const f = ACT1_MOTIF[motifIdx % ACT1_MOTIF.length];
           motifIdx += Math.random() < 0.7 ? 1 : 2;
-          playPluckedNote(f, songMix * (sprinting ? 0.044 : 0.026));
+          playPluckedNote(f, songMix * (sprinting ? 0.056 : 0.038));
         }
         if (telemMix > 0.05 && crystalStep++ % 2 === 0) {
           const baseIdx = Math.floor(Math.random() * ACT3_CRYSTAL.length);
@@ -1607,16 +1886,17 @@
     }
 
     nextBirdTime -= dt;
+    const birdsUnlocked = !storyMode || subsystems[0] >= 0.5;
     if (
-      (!storyMode || subsystems[1] >= 0.5) &&
+      birdsUnlocked &&
       nextBirdTime <= 0 &&
-      weatherState.rain < 0.3 &&
-      currentAtmo.sunElev > 0.1
+      weatherState.storm < 0.2 &&
+      weatherState.rain < 0.35 &&
+      currentAtmo.sunElev > 0.08 &&
+      !(regId === "spires" && player.y > 58)
     ) {
-      nextBirdTime = 4.5 + Math.random() * 6.5;
-      const base = 1800 + Math.random() * 900;
-      playTone(base, 0.11, 0.018, "sine");
-      setTimeout(() => playTone(base * 1.24, 0.14, 0.016, "sine"), 120);
+      nextBirdTime = 4.0 + Math.random() * 7.0;
+      playBiomeBird(regId);
     }
   }
 
@@ -2698,30 +2978,27 @@
       for (let dcz = -1; dcz <= 1; dcz++) {
         for (let dcx = -1; dcx <= 1; dcx++) {
           const ch = chunks.get(`${pCx + dcx},${pCz + dcz}`);
-          if (!ch || !ch.lists.forageables || !ch.lists.forageables.length)
-            continue;
-          const list = ch.lists.forageables;
-          for (let j = 0; j < list.length; j += 8) {
-            const fd = Math.hypot(player.x - list[j], player.z - list[j + 2]);
-            if (fd < bestFDist && Math.abs(player.y - (list[j + 1] + 1.4)) < 3.2) {
-              bestFDist = fd;
-              const tint = list[j + 6];
-              let fItem = W.FORAGE_ITEMS.river_stone;
-              for (const it of Object.values(W.FORAGE_ITEMS)) {
-                if (Math.abs(it.tint - tint) < 0.08) {
-                  fItem = it;
-                  break;
-                }
+          if (!ch) continue;
+          for (const [listKey, , itemId] of FORAGE_DRAW_DEFS) {
+            const list = ch.lists[listKey];
+            if (!list || !list.length) continue;
+            const fItem = W.FORAGE_ITEMS[itemId];
+            if (!fItem) continue;
+            for (let j = 0; j < list.length; j += 8) {
+              const fd = Math.hypot(player.x - list[j], player.z - list[j + 2]);
+              if (fd < bestFDist && Math.abs(player.y - (list[j + 1] + 1.4)) < 3.2) {
+                bestFDist = fd;
+                nextInteract = {
+                  kind: "forage",
+                  ch,
+                  listKey,
+                  idx: j,
+                  item: fItem,
+                  x: list[j],
+                  z: list[j + 2],
+                  prompt: `[E] Gather ${fItem.name}`,
+                };
               }
-              nextInteract = {
-                kind: "forage",
-                ch,
-                idx: j,
-                item: fItem,
-                x: list[j],
-                z: list[j + 2],
-                prompt: `[E] Gather ${fItem.name}`,
-              };
             }
           }
         }
@@ -2919,15 +3196,17 @@
       return;
     }
     if (kind === "forage") {
-      const { ch, idx, item } = activeInteract;
+      const { ch, listKey, idx, item } = activeInteract;
       const pCx = ch.cx, pCz = ch.cz;
-      collectedForage.add(`${pCx}_${pCz}_${Math.floor(idx / 8)}`);
+      const list = ch.lists[listKey];
+      const slotIdx = Math.round(list[idx + 7]);
+      collectedForage.add(`${pCx}_${pCz}_${slotIdx}`);
       satchel[item.id] = (satchel[item.id] || 0) + 1;
-      ch.lists.forageables.splice(idx, 8);
-      if (ch.instBufs.forageables) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, ch.instBufs.forageables.buf);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(ch.lists.forageables), gl.STATIC_DRAW);
-        ch.instBufs.forageables.count = ch.lists.forageables.length / 8;
+      list.splice(idx, 8);
+      if (ch.instBufs[listKey]) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, ch.instBufs[listKey].buf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(list), gl.STATIC_DRAW);
+        ch.instBufs[listKey].count = list.length / 8;
       }
       playTone(698.46, 0.18, 0.03, "sine");
       showToast(`Gathered ${item.name} (×${satchel[item.id]})`);
@@ -4220,18 +4499,20 @@
         0.0,
       );
     }
-    if (meshes.boulder) {
-      drawPropType(
-        meshes.boulder,
-        "forageables",
-        visChunks,
-        textures.rock.alb,
-        textures.rock.nr,
-        0,
-        0,
-        0.0,
-        6,
-      );
+    for (const [listKey, meshKey] of FORAGE_DRAW_DEFS) {
+      if (meshes[meshKey]) {
+        drawPropType(
+          meshes[meshKey],
+          listKey,
+          visChunks,
+          textures.rock.alb,
+          null,
+          0,
+          0,
+          0.0,
+          12,
+        );
+      }
     }
     drawPropType(
       meshes.aqueductArch,
@@ -4259,7 +4540,7 @@
       meshes.chalkWall,
       "chalkWalls",
       visChunks,
-      textures.rock.alb,
+      textures.chalkFace,
       textures.rock.nr,
       0,
       0,
@@ -4744,13 +5025,20 @@
     );
     gl.uniform1f(uLoc(progs.composite, "uDofAmount"), dofAmount);
     gl.uniform1f(uLoc(progs.composite, "uFocusDist"), focusDist);
-    gl.uniform1f(uLoc(progs.composite, "uRayGain"), runRays ? 1.0 : 0.0);
+    if (sunLook > 0.65 && sd[1] > 0.02) {
+      W._sunAdaptation = Math.min(1.0, (W._sunAdaptation ?? 0) + dt * 0.45);
+    } else {
+      W._sunAdaptation = Math.max(0.0, (W._sunAdaptation ?? 0) - dt * 0.9);
+    }
+    const sunAdapt = W._sunAdaptation;
+    const adaptEase = sunAdapt * sunAdapt * (3.0 - 2.0 * sunAdapt);
+    gl.uniform1f(uLoc(progs.composite, "uRayGain"), runRays ? 0.45 : 0.0);
     const sunUvX = sClip[2] > 0.1 ? (sClip[0] / sClip[2]) * 0.5 + 0.5 : -2.0;
     const sunUvY = sClip[2] > 0.1 ? (sClip[1] / sClip[2]) * 0.5 + 0.5 : -2.0;
     gl.uniform2f(uLoc(progs.composite, "uSunUV"), sunUvX, sunUvY);
     gl.uniform1f(
       uLoc(progs.composite, "uSunFlare"),
-      sd[1] > 0.02 ? rayStrength : 0.0,
+      sd[1] > 0.02 ? rayStrength * 0.45 * (1.0 - adaptEase * 0.65) : 0.0,
     );
     const locCompSubs = uLoc(progs.composite, "uSubsystems");
     if (locCompSubs) gl.uniform4fv(locCompSubs, effSubs);
@@ -5061,6 +5349,7 @@
         if (compassGain) compassGain.gain.setTargetAtTime(0, now, 0.1);
         if (padGain) padGain.gain.setTargetAtTime(0, now, 0.1);
         if (flightGain) flightGain.gain.setTargetAtTime(0, now, 0.1);
+        if (leavesGain) leavesGain.gain.setTargetAtTime(0, now, 0.1);
       }
       $("audio-btn").textContent = audioOn ? "Audio: On" : "Audio: Off";
       $("audio-btn").classList.toggle("cyan-active", audioOn);
@@ -5168,6 +5457,12 @@
       }
       if (document.activeElement && document.activeElement.tagName === "INPUT")
         return;
+      if ((e.ctrlKey && e.shiftKey && e.code === "KeyD") || e.code === "F9") {
+        e.preventDefault();
+        const devOn = document.body.classList.toggle("dev-mode");
+        showToast(devOn ? "Developer Controls Unlocked" : "Developer Controls Hidden");
+        return;
+      }
       ensureAudioStarted();
       if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
       keys[e.code] = true;

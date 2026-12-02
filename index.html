@@ -75,6 +75,18 @@
     #hud-toggle { background: none; border: none; color: var(--muted); font-size: 15px; cursor: pointer; line-height: 1; }
     #hud-body { padding: 12px 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 11px; }
     #hud.collapsed #hud-body { display: none; }
+    .dev-only { display: none !important; }
+    body.dev-mode .dev-only { display: flex !important; }
+    .dev-divider {
+      margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--border);
+      font-size: 9.5px; color: var(--accent); text-transform: uppercase; letter-spacing: 0.08em;
+    }
+    .controls-legend {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px;
+      padding: 7px 9px; border-radius: 8px; background: rgba(255,255,255,0.03);
+      border: 1px solid rgba(255,255,255,0.07); font-size: 10.5px; color: var(--muted);
+    }
+    .controls-legend span b { color: var(--text); font-weight: 600; }
 
     .control-group { display: flex; flex-direction: column; gap: 5px; }
     .control-label { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
@@ -319,6 +331,42 @@
     </div>
     <div id="hud-body">
       <div class="control-group">
+        <div class="control-label"><span>Audio &amp; Camera</span></div>
+        <div class="btn-grid">
+          <button id="audio-btn" class="btn" type="button">Audio: Off</button>
+          <button id="lock-btn" class="btn" type="button">Mouse Look</button>
+          <button id="journal-btn" class="btn" type="button">Journal (J)</button>
+          <button id="photo-btn" class="btn" type="button">Snapshot (P)</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <div class="control-label"><span>Graphics Quality</span></div>
+        <div class="btn-grid tri">
+          <button class="btn" data-q="balanced">Balanced</button>
+          <button class="btn active" data-q="high">High</button>
+          <button class="btn" data-q="ultra">Ultra</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <div class="control-label"><span>Controls</span></div>
+        <div class="controls-legend">
+          <span><b>WASD</b> Move</span>
+          <span><b>Shift</b> Sprint</span>
+          <span><b>Mouse</b> Look</span>
+          <span><b>Space</b> Jump</span>
+          <span><b>E</b> Interact</span>
+          <span><b>R</b> Stone / Hearth</span>
+          <span><b>J</b> Journal</span>
+          <span><b>P</b> Snapshot</span>
+          <span><b>H</b> Hide HUD</span>
+        </div>
+      </div>
+
+      <div class="dev-divider dev-only">Developer Controls</div>
+
+      <div class="control-group dev-only">
         <div class="control-label"><span>Atmosphere</span></div>
         <div class="btn-grid">
           <button class="btn active" data-atmo="quietMorning">Quiet Morning</button>
@@ -331,7 +379,7 @@
         </div>
       </div>
 
-      <div class="control-group">
+      <div class="control-group dev-only">
         <div class="control-label"><span>Weather</span></div>
         <div class="btn-grid">
           <button class="btn active" data-weather="auto">Auto</button>
@@ -339,58 +387,45 @@
           <button class="btn" data-weather="rain">Rain</button>
           <button class="btn" data-weather="storm">Storm</button>
           <button class="btn" data-weather="snow">Snow</button>
-          <button id="audio-btn" class="btn" type="button">Audio: Off</button>
         </div>
       </div>
 
-      <div class="control-group">
-        <div class="control-label"><span>Exploration &amp; Camera</span></div>
+      <div class="control-group dev-only">
+        <div class="control-label"><span>Sandbox &amp; Camera</span></div>
         <div class="btn-grid">
+          <button id="story-mode-btn" class="btn cyan-active" type="button">Mode: Story</button>
+          <button id="freeze-btn" class="btn" type="button">Time: Live (T)</button>
           <button id="flight-btn" class="btn" type="button">Flight (F)</button>
           <button id="lantern-btn" class="btn" type="button">Lantern (L)</button>
           <button id="swoop-btn" class="btn" type="button">Swoop (G)</button>
           <button id="region-btn" class="btn" type="button">Region (X)</button>
           <button id="tour-btn" class="btn" type="button">Auto Tour (V)</button>
-          <button id="journal-btn" class="btn" type="button">Journal (J)</button>
-          <button id="story-mode-btn" class="btn cyan-active" type="button">Mode: Story</button>
-          <button id="freeze-btn" class="btn" type="button">Time: Live (T)</button>
-          <button id="photo-btn" class="btn" type="button">Snapshot (P)</button>
-          <button id="lock-btn" class="btn" type="button">FPS Look</button>
         </div>
       </div>
 
-      <div class="control-group">
+      <div class="control-group dev-only">
         <div class="control-label"><span>Sun Angle</span><span id="sun-val">Auto</span></div>
         <input id="sun-slider" type="range" min="-0.15" max="1.25" step="0.01" value="0.24" />
       </div>
 
-      <div class="control-group">
+      <div class="control-group dev-only">
         <div class="control-label"><span>Mist Density</span><span id="fog-val">1.0×</span></div>
         <input id="fog-slider" type="range" min="0.2" max="2.4" step="0.05" value="1.0" />
       </div>
 
-      <div class="control-group">
+      <div class="control-group dev-only">
         <div class="control-label"><span>Wind Strength</span><span id="wind-val">1.0×</span></div>
         <input id="wind-slider" type="range" min="0.1" max="2.2" step="0.05" value="1.0" />
       </div>
 
-      <div class="control-group">
+      <div class="control-group dev-only">
         <div class="control-label"><span>Depth of Field (Bokeh)</span><span id="dof-val">Off</span></div>
         <input id="dof-slider" type="range" min="0" max="1" step="0.02" value="0" />
         <div class="control-label"><span>Focus Distance</span><span id="focus-val">18m</span></div>
         <input id="focus-slider" type="range" min="2" max="110" step="1" value="18" />
       </div>
 
-      <div class="control-group">
-        <div class="control-label"><span>Quality &amp; Rays</span></div>
-        <div class="btn-grid tri">
-          <button class="btn" data-q="balanced">Balanced</button>
-          <button class="btn active" data-q="high">High</button>
-          <button class="btn" data-q="ultra">Ultra</button>
-        </div>
-      </div>
-
-      <div class="control-group">
+      <div class="control-group dev-only">
         <div class="control-label"><span>World Seed</span></div>
         <div class="seed-row">
           <input id="seed-input" type="number" value="4217" />

@@ -54,7 +54,11 @@
     "conduits",
     "signposts",
     "cairns",
-    "forageables",
+    "forage_river_stone",
+    "forage_white_aster",
+    "forage_malachite_shard",
+    "forage_sea_glass",
+    "forage_alpine_thyme",
   ];
 
   W.seed = 4217;
@@ -111,44 +115,44 @@
       act: 1, province: 0, author: 'Observation',
       title: 'The Arbor Shelter',
       summary: 'Pale morning mist drifts over the terraces. Follow the stone water-channel {bearing} toward the clay roofs.',
-      body: 'The timber door was propped open with a smooth river stone, its brass latch green from long seasons of salt rain. Outside, pale morning mist drifts over stepped hillsides of tall wildgrass and ivy-draped stone walls. A narrow stone water-channel curves away from the threshold, heading {bearing} toward a cluster of clay roofs. Nothing here looks broken—only waiting.'
+      body: 'The timber door was propped open with a smooth river stone, its brass latch green from long seasons of salt rain. Outside, pale morning mist drifts over stepped hillsides of tall wildgrass and ivy-draped stone walls. A narrow stone water-channel curves away from the threshold, leading {bearing} toward a cluster of clay roofs. Nothing here looks broken—only waiting.'
     },
     village_0: {
       act: 1, province: 0, author: 'Observation',
       title: 'Terrace Hamlet',
-      summary: 'The cottages are shuttered, with one cold stone hearth in the courtyard and two more along the upper terrace and eastern ridge. Light the hearths or inspect the conservatory {bearing}.',
-      body: 'Every cottage shutter is latched neatly from the outside. Through a dusty window I can see chairs tucked beneath a table and a dry copper kettle resting on a cold grate. Looking up at the cedar eaves, I catch myself estimating 280 to 310 years of salt-wind wear just from the grain—though I have no idea how I know that. In the flagstone courtyard, a cold stone hearth sits tied into a sunken stone line leading toward the lower basin, while two more hearths wait along the upper terrace overlook and eastern ridge. A weathered signpost leans {bearing}, {elevation} toward the arched ribs of a glasshouse.'
+      summary: 'The cottages are shuttered, with one cold stone hearth in the courtyard and two more along the upper terrace and far ridge. Light the hearths or follow the wooden signpost {bearing} toward the glasshouse.',
+      body: 'Every cottage shutter is latched neatly from the outside. Through a dusty window I can see chairs tucked beneath a table and a dry copper kettle resting on a cold grate. Looking up at the cedar eaves, I catch myself estimating 280 to 310 years of salt-wind wear just from the grain—though I have no idea how I know that. Follow the stone channel from the cottage courtyard toward the lower basin, while two more cold hearths wait along the upper terrace overlook and the far aqueduct ridge. A weathered wooden signpost leans {bearing}, {elevation}, pointing toward the arched timber ribs of the glasshouse uphill.'
     },
     glasshouse_0: {
       act: 1, province: 0, author: 'Maren Vance',
       title: 'The Seed Conservatory',
-      summary: 'Maren scattered white aster here before sailing. Light the three terrace hearths and check Sera\'s chalk wall {bearing}.',
-      body: 'Final harvest logged. The frost came three weeks early this autumn, and the terrace soil won\'t hold another season. Still, I scattered late-blooming clover and white aster along the upper walls before we locked up. If the sun ever returns to this valley, I want the hills to remember how to bloom. (Margin note: Lark—light the three terrace hearths to warm the stone lines, then check the chalk retaining wall {bearing}, {terrainHint}. Sera left something for you.)'
+      summary: 'Maren scattered white aster here before sailing. Light the three terrace hearths, then follow the wooden signpost {bearing} to the curved stone retaining wall with Sera\'s white chalk marks.',
+      body: 'Final harvest logged. The frost came three weeks early this autumn, and the terrace soil won\'t hold another season. Still, I scattered late-blooming clover and white aster along the upper walls before we locked up. If the sun ever returns to this valley, I want the hills to remember how to bloom. (Margin note: Lark—light the three terrace hearths to warm the stone lines, then follow the wooden signpost outside the conservatory door {bearing}, {terrainHint}, to the curved stone retaining wall with Sera\'s white chalk marks. Sera left something on the stacked stones for you.)'
     },
     relay_0_1: {
       act: 1, province: 0, author: 'Sera',
       title: 'The Chalk Wall',
-      summary: 'Sera\'s first singing stone hums awake. Follow the little stone line {bearing} to the water arch.',
-      body: 'Lark, if you walk the steps while we\'re away, I hid my blue glass marble under the third flat stone. Mom says we have to sail before the bay freezes, and she says you never get cold in the fog—which is good, because I forgot to leave you a coat. Touch the little singing stones if it gets too quiet. Follow the little stone line {bearing} {elevation} to the water arch; that\'s where the second singing stone sleeps.'
+      summary: 'Sera\'s first singing stone hums awake. Follow the little stone line {bearing} to the arched stone water bridge.',
+      body: 'Lark, if you walk the steps while we\'re away, I left my blue glass marble resting on the third flat stone of the cairn beside my chalk count. Mom says we have to sail before the bay freezes, and she says you never get cold in the fog—which is good, because I forgot to leave you a coat. Touch the little singing stones if it gets too quiet. Follow the little stone line {bearing}, {elevation}, {terrainHint}; that\'s where the second singing stone sleeps.'
     },
     relay_0_2: {
       act: 1, province: 0, author: 'Hollis Chen',
       title: 'The Water Arch',
       summary: 'Both singing stones hum together. The tall Waystone waits {bearing} in the lower bowl.',
-      body: 'SHUTDOWN ORDER #14. Terrace irrigation turned off; all cottages winterized and shuttered. The tall Waystone in the lower bowl {bearing}, {elevation} has been left sleeping on its pedestal. Note to Maren: stop clearing the terrace trails. Nobody is walking them anymore, and we launch at high tide.'
+      body: 'SHUTDOWN ORDER #14. Terrace irrigation turned off; all cottages winterized and shuttered. Follow the converging stone channels {bearing}, {elevation}, {terrainHint}: the tall Waystone has been left sleeping on its pedestal. Note to Maren: stop clearing the terrace trails. Nobody is walking them anymore, and we launch at high tide.'
     },
     ws_0: {
       act: 1, province: 0, author: 'Awakening',
       title: 'Waystone I: Stride & Song',
       diagnostic: 'SUBSYSTEM_01: STRIDE_LIMIT [RELEASED] // AUDIO_SYNTH [ONLINE]',
-      summary: 'Wind-chimes wake and your stride lightens (Sprint unlocked). To the north {bearing}, the wall of white mist parts over Sun-Spring Glade.',
-      body: 'As my hand rests on the weathered spire, a warm hum travels up my arm and settles behind my ribs. Across the terraces, the silent wind-chimes stir all at once, weaving a soft chord into the morning breeze, and my stride feels sudden and effortless. To the north {bearing}, {terrainHint}, the wall of white mist parts slowly, revealing the silver-white treetops of Sun-Spring Glade.'
+      summary: 'Wind-chimes wake and your stride lightens (Sprint unlocked). Beyond the terrace rim {bearing}, the wall of white mist parts over Sun-Spring Glade.',
+      body: 'As my hand rests on the weathered spire, a warm hum travels up my arm and settles behind my ribs. Across the terraces, the silent wind-chimes stir all at once, weaving a soft chord into the morning breeze, and my stride feels sudden and effortless. Beyond the terrace rim {bearing}, {terrainHint}, the wall of white mist parts slowly, revealing the silver-white treetops of Sun-Spring Glade.'
     },
     maren_workshop: {
       act: 2, province: 1, author: 'Maren Vance',
       title: "Maren's Pigment Workshop",
-      summary: 'Turn the two brass sun-mirrors by the warm springs to wake the glade singing stones. Begin {bearing} beneath the silver birch.',
-      body: 'Crushed malachite and ochre sit sealed in wax-dipped jars along the workbench—enough mineral pigment to repaint every trail cairn on the island. I set two brass sun-mirrors beside the warm springs so morning light reaches the glade singing stones even under cloud cover. (Scrawled in the margin in Hollis\'s hand: "Maren, we are out of time. Pull the core on 07 before boarding—we can\'t carry it, and it shouldn\'t wake to an empty rock.") Follow the path {bearing}, {elevation} toward the warm springs.'
+      summary: 'Turn the two brass sun-mirrors by the warm springs to wake the glade singing stones. Follow the trail {bearing} beneath the silver birch.',
+      body: 'Crushed malachite and ochre sit sealed in wax-dipped jars along the workbench—enough mineral pigment to repaint every trail cairn on the island. I set two brass sun-mirrors beside the warm springs so morning light reaches the glade singing stones even under cloud cover. (Scrawled in the margin in Hollis\'s hand: "Maren, we are out of time. Pull the core on 07 before boarding—we can\'t carry it, and it shouldn\'t wake to an empty rock.") Follow the worn trail from the workshop porch {bearing}, {elevation}, toward the steaming warm springs.'
     },
     relay_1_1: {
       act: 2, province: 1, author: 'Maren Vance',
@@ -166,8 +170,8 @@
       act: 2, province: 1, author: 'Awakening',
       title: "Waystone II: The Painter's Eye",
       diagnostic: 'SUBSYSTEM_02: OPTICAL_FILTER [PAINTERLY_04_OK] // WILDLIFE_TRACKING [ON]',
-      summary: "The Painter's Eye wakes—birds and sunlit rays return. Eastward {bearing}, sea-fog lifts over Mirror-Tide Bay.",
-      body: "For a single heartbeat, the birch trunks and warm pools flicker into stark bare lines—only heights, edges, and distances—before blooming into warm cream-and-gold light as white birds wheel back across the canopy. This is The Painter's Eye Maren left for me. To the east {bearing}, {terrainHint}, the heavy sea-fog lifts off the cliffs, revealing Mirror-Tide Bay and a distant stone lighthouse."
+      summary: "The Painter's Eye wakes—birds and sunlit rays return. Past the glade rim {bearing}, sea-fog lifts over Mirror-Tide Bay.",
+      body: "For a single heartbeat, the birch trunks and warm pools flicker into stark bare lines—only heights, edges, and distances—before blooming into warm cream-and-gold light as white birds wheel back across the canopy. This is The Painter's Eye Maren left for me. Past the glade rim {bearing}, {terrainHint}, the heavy sea-fog lifts off the cliffs, revealing Mirror-Tide Bay and a distant stone lighthouse."
     },
     dock_2: {
       act: 3, province: 2, author: 'Hollis Chen',
@@ -178,8 +182,8 @@
     relay_2_1: {
       act: 3, province: 2, author: 'Observation',
       title: 'The Coiled Ropes',
-      summary: 'The headland singing stone wakes. Look {bearing} where the second stone watches the southern shoals.',
-      body: 'Someone left three spare mooring lines coiled in neat figure-eights on the weathered pilings, waiting for hands that never came back. Looking down at the coiled hemp, the name in the harbor ledger settles into place: I am ARCA-07, and Maren rebuilt my sight as The Painter\'s Eye because she couldn\'t bear to turn me off. Look {bearing}, {terrainHint}, where the second stone watches over the southern shoals.'
+      summary: 'The headland singing stone wakes. Look {bearing} where the second stone watches the tidal shoals.',
+      body: 'Someone left three spare mooring lines coiled in neat figure-eights on the weathered pilings, waiting for hands that never came back. Looking down at the coiled hemp, the name in the harbor ledger settles into place: I am ARCA-07, and Maren rebuilt my sight as The Painter\'s Eye because she couldn\'t bear to turn me off. Look {bearing}, {terrainHint}, where the second stone watches over the tidal shoals.'
     },
     relay_2_2: {
       act: 3, province: 2, author: 'Hollis Chen',
@@ -197,8 +201,8 @@
       act: 3, province: 2, author: 'Awakening',
       title: 'Waystone III: Water Glide & Bearings',
       diagnostic: 'SUBSYSTEM_03: COMPASS_MAP [ONLINE] // BUOYANCY_FIELD [ACTIVE]',
-      summary: 'Compass, Map, and Water Glide unlocked! Far {bearing}, freezing clouds rise off the northern mountain pass to the Spires.',
-      body: 'A deep, bell-clear note rolls across the mirror flats, and for an instant the boundary between sea and sky vanishes altogether. My boots skim effortlessly over shallow water as if lifted by a gentle swell, while bearings and a chart of the coastline settle quietly behind my sight. Far {bearing}, {elevation} {terrainHint}, freezing clouds rise off the northern mountain pass, unveiling the pale peaks of Cloud-Crowned Spires.'
+      summary: 'Compass, Map, and Water Glide unlocked! High {bearing}, freezing clouds rise off the mountain pass to the Spires.',
+      body: 'A deep, bell-clear note rolls across the mirror flats, and for an instant the boundary between sea and sky vanishes altogether. My boots skim effortlessly over shallow water as if lifted by a gentle swell, while bearings and a chart of the coastline settle quietly behind my sight. High {bearing}, {elevation} {terrainHint}, freezing clouds rise off the mountain pass, unveiling the pale peaks of Cloud-Crowned Spires.'
     },
     weather_3: {
       act: 4, province: 3, author: 'Maren Vance',
@@ -223,7 +227,7 @@
       act: 4, province: 3, author: 'Sera',
       title: 'The Green Marble',
       summary: 'A green glass marble tucked beneath the copper eaves, with Sera\'s note pointing {bearing} to the Terrace Rim Overlook.',
-      body: 'Only gulls and steady updrafts ever reach the ironwork above the lens room. Tucked beneath a copper eave sits a small waxed tin holding a green glass marble—the twin to the blue one under the chalk wall—and one last note in round child\'s handwriting: "If you can fly this high, Lark, look {bearing}, {elevation} {terrainHint} to the highest terrace ledge."'
+      body: 'Only gulls and steady updrafts ever reach the ironwork above the lens room. Tucked beneath a copper eave sits a small waxed tin holding a green glass marble—the twin to the blue one on the chalk wall cairn—and one last note in round child\'s handwriting: "If you can fly this high, Lark, look {bearing}, {elevation} {terrainHint} to the highest terrace ledge."'
     },
     cache_terrace_cliff: {
       act: 4, province: 3, author: 'Maren Vance',
@@ -236,20 +240,24 @@
 
   W.resolveSpatialTokens = function (templateStr, fromNode, toNode) {
     if (!toNode) return templateStr.replace(/\{bearing\}|\{elevation\}|\{terrainHint\}/g, 'ahead');
-    const dx = toNode.x - fromNode.x;
-    const dz = toNode.z - fromNode.z;
-    const dy = toNode.y - fromNode.y;
+    const dy = (toNode.y || 0) - ((fromNode && fromNode.y) || 0);
 
-    const dirs = ['east', 'southeast', 'south', 'southwest', 'west', 'northwest', 'north', 'northeast'];
-    const idx = Math.round(((Math.atan2(dz, dx) / (Math.PI * 2)) + 1) * 8) % 8;
-    const bearing = dirs[idx];
+    const bearing =
+      toNode.landmarkHint ||
+      (dy > 8
+        ? 'uphill past the stone walls'
+        : dy < -8
+          ? 'down the worn path'
+          : Math.abs(dy) > 3
+            ? 'across the terrace slope'
+            : 'along the narrow stone channel');
 
     const elevation =
-      dy > 14 ? 'high up on the upper heights'
-      : dy > 5 ? 'higher up the slope'
-      : dy < -14 ? 'far below toward the shore'
-      : dy < -5 ? 'further down the slope'
-      : 'along the ridge';
+      dy > 6
+        ? 'higher up the slope'
+        : dy < -6
+          ? 'down in the lower bowl'
+          : 'along the ridge';
     const terrainHint = toNode.terrainHint || 'past the stone walls';
 
     return templateStr
@@ -702,6 +710,7 @@
         x: -138,
         z: 266,
         nextId: "village_0",
+        landmarkHint: "along the narrow stone channel",
         terrainHint: "past the stone walls",
         padR: 6.5,
       },
@@ -715,6 +724,7 @@
         x: -113,
         z: 193,
         nextId: "glasshouse_0",
+        landmarkHint: "uphill past the stone walls",
         terrainHint: "around the flagstone courtyard",
         padR: 0,
       },
@@ -727,6 +737,7 @@
         x: -198,
         z: 166,
         nextId: "relay_0_1",
+        landmarkHint: "down the terrace slope",
         terrainHint: "along the upper terrace wall",
         padR: 7.5,
       },
@@ -739,7 +750,8 @@
         x: -140,
         z: 114,
         nextId: "relay_0_2",
-        terrainHint: "along the lower terraced ridge",
+        landmarkHint: "across the terrace slope",
+        terrainHint: "by the arched stone water bridge",
         padR: 5.5,
       },
       {
@@ -751,7 +763,8 @@
         x: 14,
         z: 188,
         nextId: "ws_0",
-        terrainHint: "by the eastern ridge water arch",
+        landmarkHint: "down into the terraced bowl",
+        terrainHint: "where the stone channels converge",
         padR: 6.5,
       },
       {
@@ -763,7 +776,8 @@
         x: -60,
         z: 126,
         nextId: "act2_glade",
-        terrainHint: "beyond the northern terrace wall",
+        landmarkHint: "down the birch-lined valley",
+        terrainHint: "beyond the far terrace wall",
         padR: 0,
       },
       // Act 2: Sun-Spring Glade (distributed across r = 128m valley)
@@ -776,6 +790,7 @@
         x: 68,
         z: -74,
         nextId: "relay_1_1",
+        landmarkHint: "across the steaming pools",
         terrainHint: "beneath the silver-birch canopy",
         padR: 0,
       },
@@ -788,7 +803,8 @@
         x: -86,
         z: 26,
         nextId: "relay_1_2",
-        terrainHint: "beside the western warm spring",
+        landmarkHint: "around the steaming basin",
+        terrainHint: "beside the broad warm spring",
         padR: 5.5,
       },
       {
@@ -800,6 +816,7 @@
         x: 84,
         z: 24,
         nextId: "act2_glade",
+        landmarkHint: "into the birch hollow",
         terrainHint: "by the leaning pine above the springs",
         padR: 5.5,
       },
@@ -812,6 +829,7 @@
         x: -14,
         z: -92,
         nextId: "dock_2",
+        landmarkHint: "down toward the coastal cliffs",
         terrainHint: "beyond the silver-birch hollow",
         padR: 0,
       },
@@ -825,6 +843,7 @@
         x: dock.x,
         z: dock.z,
         nextId: "relay_2_1",
+        landmarkHint: "along the outer headland",
         terrainHint: "down where the wooden pier meets the mirror flats",
         padR: 0,
       },
@@ -837,7 +856,8 @@
         x: 138,
         z: 12,
         nextId: "relay_2_2",
-        terrainHint: "along the dark northern basalt headland",
+        landmarkHint: "across the bay flats",
+        terrainHint: "along the dark basalt headland",
         padR: 5.5,
       },
       {
@@ -849,7 +869,8 @@
         x: 128,
         z: 162,
         nextId: "mirror_lighthouse",
-        terrainHint: "above the southern tidal shoals",
+        landmarkHint: "across the mirror shoals",
+        terrainHint: "above the tidal shoals",
         padR: 5.5,
       },
       {
@@ -861,6 +882,7 @@
         x: ISLAND.seaStack.x,
         z: ISLAND.seaStack.z,
         nextId: "act3_bay",
+        landmarkHint: "back toward the inner bay",
         terrainHint: "out on the outer basalt sea-stack",
         padR: 0,
       },
@@ -873,6 +895,7 @@
         x: 232,
         z: 86,
         nextId: "weather_3",
+        landmarkHint: "up the mountain pass",
         terrainHint: "on the ivory sandbar in the heart of the bay",
         padR: 0,
       },
@@ -886,6 +909,7 @@
         x: 54,
         z: -206,
         nextId: "relay_3_1",
+        landmarkHint: "along the wind-scoured ridge",
         terrainHint: "up the wind-scoured limestone switchback",
         padR: 6.5,
       },
@@ -898,6 +922,7 @@
         x: -88,
         z: -168,
         nextId: "act4_spires",
+        landmarkHint: "up toward the summit cairns",
         terrainHint: "below the pale serrated spires",
         padR: 5.5,
       },
@@ -910,6 +935,7 @@
         x: -24,
         z: -212,
         nextId: "cache_lighthouse_roof",
+        landmarkHint: "out above the coastal sea-stack",
         terrainHint: "at the cloud-crowned mountain overlook",
         padR: 0,
       },
@@ -923,6 +949,7 @@
         z: ISLAND.seaStack.z,
         yOffset: 19.6,
         nextId: "cache_terrace_cliff",
+        landmarkHint: "across the bay toward the high terrace rim",
         terrainHint: "high atop the sea-stack lantern gallery",
         padR: 0,
       },
@@ -935,7 +962,8 @@
         x: -202,
         z: 248,
         nextId: "spawn_0",
-        terrainHint: "atop the highest western terrace rim",
+        landmarkHint: "down into the terraced valley",
+        terrainHint: "atop the highest terrace rim",
         padR: 0,
       },
       // Local Territory Tasks (spread out 75–120m apart across each territory)
@@ -979,7 +1007,7 @@
         taskKey: "hearths",
         assignBy: null,
         lit: false,
-        title: "Eastern Ridge Hearth",
+        title: "Aqueduct Ridge Hearth",
         actionVerb: "Light Hearth",
         unassignedHint: "Cold stone hearth",
         propType: "campfires",
@@ -994,7 +1022,7 @@
         role: "task",
         taskKey: "prisms",
         assignBy: null,
-        title: "East Sun-Mirror",
+        title: "Workshop Sun-Mirror",
         actionVerb: "Turn Sun-Mirror",
         unassignedHint: "Brass sun-mirror",
         propType: "cairns",
@@ -1009,7 +1037,7 @@
         role: "task",
         taskKey: "prisms",
         assignBy: null,
-        title: "West Sun-Mirror",
+        title: "Spring-Pool Sun-Mirror",
         actionVerb: "Turn Sun-Mirror",
         unassignedHint: "Brass sun-mirror",
         propType: "cairns",
@@ -2008,6 +2036,124 @@
       }
     });
 
+    textures.chalkFace = genCanvasTex(gl, 256, (ctx, s) => {
+      // Weathered stone slab base
+      ctx.fillStyle = "#6e695d";
+      ctx.fillRect(0, 0, s, s);
+      // Stone courses & subtle mortar lines
+      ctx.strokeStyle = "rgba(42, 39, 34, 0.42)";
+      ctx.lineWidth = 2;
+      for (let r = 1; r <= 4; r++) {
+        const y = (r / 5) * s;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(s, y);
+        ctx.stroke();
+      }
+      for (let i = 0; i < 420; i++) {
+        const sx = hash2D(i, 13, 911) * s;
+        const sy = hash2D(i, 29, 913) * s;
+        const sr = 1.2 + hash2D(i, 41, 917) * 3.2;
+        const lum = Math.round(86 + hash2D(i, 53, 919) * 44);
+        ctx.fillStyle = `rgba(${lum},${lum - 4},${lum - 11},0.28)`;
+        ctx.fillRect(sx, sy, sr, sr);
+      }
+      // Subtle weathered vignette
+      const vig = ctx.createLinearGradient(0, 0, 0, s);
+      vig.addColorStop(0, "rgba(32, 38, 28, 0.28)");
+      vig.addColorStop(0.15, "rgba(0, 0, 0, 0)");
+      vig.addColorStop(0.85, "rgba(0, 0, 0, 0)");
+      vig.addColorStop(1, "rgba(28, 34, 24, 0.34)");
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, s, s);
+
+      // Hand-drawn white chalk tally countdown (30 -> 1)
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      const drawTallyGroup = (gx, gy, bars, label) => {
+        ctx.save();
+        ctx.strokeStyle = "rgba(248, 247, 238, 0.28)";
+        ctx.lineWidth = 4.6;
+        for (let b = 0; b < Math.min(bars, 4); b++) {
+          const bx = gx + b * 10;
+          ctx.beginPath();
+          ctx.moveTo(bx, gy);
+          ctx.lineTo(bx + ((b % 2) - 0.5) * 1.4, gy + 28);
+          ctx.stroke();
+        }
+        if (bars >= 5) {
+          ctx.beginPath();
+          ctx.moveTo(gx - 5, gy + 24);
+          ctx.lineTo(gx + 36, gy + 4);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = "#f5f4ec";
+        ctx.lineWidth = 2.6;
+        for (let b = 0; b < Math.min(bars, 4); b++) {
+          const bx = gx + b * 10;
+          ctx.beginPath();
+          ctx.moveTo(bx, gy);
+          ctx.lineTo(bx + ((b % 2) - 0.5) * 1.4, gy + 28);
+          ctx.stroke();
+        }
+        if (bars >= 5) {
+          ctx.beginPath();
+          ctx.moveTo(gx - 5, gy + 24);
+          ctx.lineTo(gx + 36, gy + 4);
+          ctx.stroke();
+        }
+        ctx.font = "bold 14px ui-monospace, Menlo, sans-serif";
+        ctx.fillStyle = "rgba(248, 247, 238, 0.92)";
+        ctx.fillText(label, gx + 4, gy + 45);
+        ctx.restore();
+      };
+      drawTallyGroup(24, 34, 5, "30");
+      drawTallyGroup(98, 34, 5, "25");
+      drawTallyGroup(172, 34, 5, "20");
+      drawTallyGroup(24, 108, 5, "15");
+      drawTallyGroup(98, 108, 5, "10");
+      drawTallyGroup(172, 108, 5, "5");
+      // Final countdown marks: 4 -> 1
+      ctx.font = "bold 16px ui-monospace, Menlo, sans-serif";
+      ctx.fillStyle = "#f5f4ec";
+      ctx.fillText("3 · 2 · 1", 26, 206);
+
+      // Small chalk 5-point star & spiral in lower right
+      const drawChalkStar = (cx, cy, rOut, rIn) => {
+        ctx.save();
+        ctx.strokeStyle = "#f5f4ec";
+        ctx.lineWidth = 2.3;
+        ctx.beginPath();
+        for (let p = 0; p < 10; p++) {
+          const a = -Math.PI * 0.5 + (p * Math.PI) / 5;
+          const r = p % 2 === 0 ? rOut : rIn;
+          const px = cx + Math.cos(a) * r;
+          const py = cy + Math.sin(a) * r;
+          if (p === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawChalkStar(154, 198, 15, 6.5);
+
+      ctx.save();
+      ctx.strokeStyle = "#f5f4ec";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let t = 0; t <= 42; t++) {
+        const ang = t * 0.35;
+        const rad = 1.5 + t * 0.42;
+        const px = 208 + Math.cos(ang) * rad;
+        const py = 198 + Math.sin(ang) * rad;
+        if (t === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.restore();
+    });
+
     uploadPathMaskTex(gl);
   }
 
@@ -2623,6 +2769,82 @@
           );
         }
       },
+      ellipsoid(cx, cy, cz, rx, ry, rz, seg = 10, rings = 7, partId = 0) {
+        const base = pos.length / 3;
+        const stride = seg + 1;
+        for (let j = 0; j <= rings; j++) {
+          const v = j / rings;
+          const phi = v * Math.PI;
+          const sp = Math.sin(phi), cp = Math.cos(phi);
+          for (let i = 0; i <= seg; i++) {
+            const u = i / seg;
+            const th = u * Math.PI * 2;
+            const nx = sp * Math.cos(th), ny = cp, nz = sp * Math.sin(th);
+            const gnx = nx / (rx || 1), gny = ny / (ry || 1), gnz = nz / (rz || 1);
+            const inv = 1 / (Math.hypot(gnx, gny, gnz) || 1);
+            addV(
+              cx + nx * rx,
+              cy + ny * ry,
+              cz + nz * rz,
+              gnx * inv,
+              gny * inv,
+              gnz * inv,
+              u,
+              v,
+              0.55 + 0.45 * Math.max(0, ny),
+              partId,
+            );
+          }
+        }
+        for (let j = 0; j < rings; j++) {
+          for (let i = 0; i < seg; i++) {
+            const a = base + j * stride + i, b = a + stride;
+            if (j > 0) idx.push(a, a + 1, b);
+            if (j < rings - 1) idx.push(a + 1, b + 1, b);
+          }
+        }
+      },
+      hexCrystal(cx, cy, cz, rBase, rTip, height, tiltX, tiltZ, yaw, partId = 0) {
+        const cY = Math.cos(yaw), sY = Math.sin(yaw);
+        const cX = Math.cos(tiltX), sX = Math.sin(tiltX);
+        const cZ = Math.cos(tiltZ), sZ = Math.sin(tiltZ);
+        const xf = (lx, ly, lz) => {
+          // Z tilt, X tilt, then Y yaw
+          const x1 = lx * cZ - ly * sZ, y1 = lx * sZ + ly * cZ, z1 = lz;
+          const x2 = x1, y2 = y1 * cX - z1 * sX, z2 = y1 * sX + z1 * cX;
+          return [cx + x2 * cY - z2 * sY, cy + y2, cz + x2 * sY + z2 * cY];
+        };
+        const shaftH = height * 0.72;
+        const bot = [], top = [];
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          bot.push(xf(Math.cos(a) * rBase, 0, Math.sin(a) * rBase));
+          top.push(xf(Math.cos(a) * rTip, shaftH, Math.sin(a) * rTip));
+        }
+        const apex = xf(0, height, 0);
+        const addFace = (ptsList, aoVals) => {
+          const p0 = ptsList[0], p1 = ptsList[1], p2 = ptsList[2];
+          const ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2];
+          const vx = p2[0] - p0[0], vy = p2[1] - p0[1], vz = p2[2] - p0[2];
+          const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+          const inv = 1 / (Math.hypot(nx, ny, nz) || 1);
+          const base = pos.length / 3;
+          for (let k = 0; k < ptsList.length; k++) {
+            const p = ptsList[k];
+            addV(p[0], p[1], p[2], nx * inv, ny * inv, nz * inv, k / ptsList.length, k < 2 ? 1 : 0, aoVals[k], partId);
+          }
+          if (ptsList.length === 3) {
+            idx.push(base, base + 1, base + 2);
+          } else {
+            idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+          }
+        };
+        for (let i = 0; i < 6; i++) {
+          const j = (i + 1) % 6;
+          addFace([bot[j], bot[i], top[i], top[j]], [0.62, 0.62, 0.88, 0.88]);
+          addFace([top[j], top[i], apex], [0.88, 0.88, 1.0]);
+        }
+      },
       build() {
         const vao = gl.createVertexArray();
         gl.bindVertexArray(vao);
@@ -2971,7 +3193,7 @@
     b.box(0.28, 0.92, 0.25, 0.44, 0.2, 0.32, 0.82, 0.96, -1); // Waterproof brass tin
     meshes.glasshouse = b.build();
 
-    // Act 1: Relay I — The Chalk Wall (Curved Retaining Wall, Tally Face, Cairn & Painted Stones)
+    // Act 1: Relay I — The Chalk Wall (Curved Retaining Wall, Tally Face, Cairn, Blue Marble & Painted Stones)
     b = makeBuilder(gl);
     for (let i = -2; i <= 2; i++) {
       const x = i * 1.42;
@@ -2979,12 +3201,16 @@
       b.box(x, 0.92, z, 1.48, 1.85, 0.58, 0.5, 0.82, -2); // Dry-stone retaining wall segment
       b.box(x, 1.88, z, 1.54, 0.16, 0.68, 0.78, 0.94, -2); // Coping cap
     }
-    b.box(0, 1.05, 0.31, 4.1, 1.35, 0.05, 0.65, 0.92, 0); // Chalk-marked wall face
-    // Stacked 4-tier stone cairn beside the wall
+    b.box(0, 1.05, 0.32, 3.85, 1.38, 0.08, 0.65, 0.92, 0); // Chalk-marked wall face (+Z)
+    // Stacked 4-tier stone cairn beside the wall (3rd flat stone has exposed front-left ledge for Sera's marble)
     for (let tier = 0; tier < 4; tier++) {
       const sz = 0.74 - tier * 0.14;
-      b.box(2.55, 0.18 + tier * 0.25, 0.95, sz, 0.24, sz * 0.9, 0.55 + tier * 0.1, 0.85, -2);
+      const cx = tier === 3 ? 2.61 : 2.55;
+      const cz = tier === 3 ? 0.89 : 0.95;
+      b.box(cx, 0.18 + tier * 0.25, cz, sz, 0.24, sz * 0.9, 0.55 + tier * 0.1, 0.85, -2);
     }
+    // Sera's glossy blue glass marble resting visibly on the 3rd flat stone (tier 2 top = 0.80)
+    b.ellipsoid(2.42, 0.865, 1.08, 0.068, 0.068, 0.068, 10, 7, -1);
     // Ring of painted stones around the base
     for (let k = 0; k < 8; k++) {
       const a = (k / 8) * Math.PI * 2;
@@ -3060,6 +3286,80 @@
     b.angledBox(0.18, 5.65, -0.11, 0.75, 6.45, -0.78, 0.08, 0.08, 0.72, 0.92);
     b.angledBox(0.24, 6.25, -0.14, -0.52, 7.05, 0.38, 0.07, 0.07, 0.75, 0.94);
     meshes.snag = b.build();
+
+    // 1. Flat River Stone: smooth low-profile flattened oval pebble (scaleY = 0.35, slate-grey)
+    b = makeBuilder(gl);
+    b.ellipsoid(0, 0.07, 0, 0.32, 0.112, 0.23, 12, 8, -1);
+    b.ellipsoid(0.24, 0.04, 0.15, 0.16, 0.056, 0.12, 10, 6, -1);
+    meshes.forageRiverStone = b.build();
+
+    // 2. White Aster: 4 slender green stems topped with bright white petals & warm yellow centers
+    b = makeBuilder(gl);
+    const asterStems = [
+      [0.0, 0.0, 0.06, 0.56, 0.05],
+      [-0.14, 0.09, -0.18, 0.48, 0.12],
+      [0.15, 0.07, 0.21, 0.45, -0.06],
+      [-0.06, -0.14, -0.09, 0.42, -0.18],
+    ];
+    for (const [bx, bz, tx, ty, tz] of asterStems) {
+      b.angledBox(bx, 0.0, bz, tx, ty, tz, 0.032, 0.032, 0.55, 0.88, -2);
+      // Basal leaf pair
+      b.angledBox(bx, 0.08, bz, bx + 0.12, 0.15, bz + 0.04, 0.07, 0.018, 0.65, 0.85, -2);
+      // Warm yellow flower center disc
+      b.ellipsoid(tx, ty + 0.01, tz, 0.045, 0.025, 0.045, 8, 5, -4);
+      // 7 radiating bright white petals
+      for (let p = 0; p < 7; p++) {
+        const pa = (p / 7) * Math.PI * 2 + bx * 3.0;
+        const px = tx + Math.cos(pa) * 0.135;
+        const pz = tz + Math.sin(pa) * 0.135;
+        b.angledBox(tx, ty + 0.005, tz, px, ty + 0.015, pz, 0.042, 0.014, 0.88, 1.0, -3);
+      }
+    }
+    meshes.forageWhiteAster = b.build();
+
+    // 3. Malachite Shard: 3 angled, faceted hexagonal prism crystals in rich emerald/teal
+    b = makeBuilder(gl);
+    b.ellipsoid(0, 0.05, 0, 0.22, 0.08, 0.19, 8, 5, -1); // Dark host rock matrix
+    b.hexCrystal(0.0, 0.04, 0.0, 0.105, 0.095, 0.54, 0.1, -0.08, 0.3, -5);
+    b.hexCrystal(0.14, 0.03, 0.05, 0.082, 0.074, 0.39, 0.24, 0.38, 1.4, -5);
+    b.hexCrystal(-0.12, 0.03, -0.06, 0.074, 0.066, 0.31, -0.3, -0.28, 2.5, -5);
+    meshes.forageMalachite = b.build();
+
+    // 4. Tidal Sea Glass: frosted aqua/seafoam beveled wedge with bright rim tint
+    b = makeBuilder(gl);
+    b.taperedBox(0, 0.09, 0, 0.38, 0.28, 0.24, 0.14, 0.16, 0.78, 1.0, -6);
+    b.taperedBox(0.22, 0.065, 0.14, 0.22, 0.16, 0.12, 0.08, 0.11, 0.78, 1.0, -6);
+    meshes.forageSeaGlass = b.build();
+
+    // 5. Alpine Thyme: low bushy mound of deep-green leaves dotted with pale lavender blossoms
+    b = makeBuilder(gl);
+    const thymeMounds = [
+      [0.0, 0.09, 0.0, 0.22, 0.14, 0.20],
+      [-0.17, 0.07, 0.09, 0.15, 0.11, 0.14],
+      [0.16, 0.07, 0.10, 0.15, 0.11, 0.14],
+      [0.05, 0.07, -0.16, 0.16, 0.11, 0.15],
+      [-0.12, 0.06, -0.11, 0.13, 0.10, 0.13],
+      [0.15, 0.06, -0.08, 0.13, 0.10, 0.13],
+    ];
+    for (const [mx, my, mz, rx, ry, rz] of thymeMounds) {
+      b.ellipsoid(mx, my, mz, rx, ry, rz, 8, 6, -7);
+    }
+    const thymeBlooms = [
+      [0.0, 0.23, 0.02],
+      [-0.09, 0.21, 0.07],
+      [0.09, 0.21, -0.04],
+      [-0.17, 0.18, 0.10],
+      [0.16, 0.18, 0.09],
+      [0.04, 0.18, -0.15],
+      [-0.12, 0.16, -0.10],
+      [0.14, 0.16, -0.09],
+      [-0.04, 0.19, 0.15],
+      [0.07, 0.20, 0.13],
+    ];
+    for (const [bx, by, bz] of thymeBlooms) {
+      b.taperedBox(bx, by, bz, 0.045, 0.045, 0.022, 0.022, 0.075, 0.85, 1.0, -8);
+    }
+    meshes.forageAlpineThyme = b.build();
   }
 
   // ─── Ecological Chunk Population ────────────────────────────────────────────
@@ -3231,6 +3531,30 @@
       colliders.push({ x: nGlass.x + 2.6, z: nGlass.z, r: 0.65 });
       colliders.push({ x: nGlass.x, z: nGlass.z - 2.4, r: 0.8 });
     }
+    // Leaning wooden signpost outside the Seed Conservatory pointing directly toward relay_0_1
+    {
+      const gx = nRelay1.x - nGlass.x,
+        gz = nRelay1.z - nGlass.z;
+      const glen = Math.hypot(gx, gz) || 1;
+      const dirX = gx / glen,
+        dirZ = gz / glen;
+      const spX = nGlass.x + dirX * 4.6 - dirZ * 1.9,
+        spZ = nGlass.z + dirZ * 4.6 + dirX * 1.9;
+      if (inChunk(spX, spZ)) {
+        const rot = Math.atan2(-(nRelay1.x - spX), nRelay1.z - spZ);
+        pushInst(
+          "signposts",
+          spX,
+          getTerrainHeight(spX, spZ),
+          spZ,
+          1.0,
+          rot,
+          0,
+          0.53,
+        );
+        colliders.push({ x: spX, z: spZ, r: 0.35 });
+      }
+    }
     // Overflowing wildflowers inside & spilling out of the Old Glasshouse
     if (
       Math.abs(nGlass.x - chunkMidX) < CHUNK_SIZE &&
@@ -3257,7 +3581,9 @@
     }
 
     if (inChunk(nRelay1.x, nRelay1.z)) {
-      const rot = Math.atan2(-(nWs0.x - nRelay1.x), nWs0.z - nRelay1.z);
+      const approachX = nGlass.x * 0.65 + nVillage.x * 0.35,
+        approachZ = nGlass.z * 0.65 + nVillage.z * 0.35;
+      const rot = Math.atan2(-(approachX - nRelay1.x), approachZ - nRelay1.z);
       const ry = getTerrainHeight(nRelay1.x, nRelay1.z);
       pushInst("chalkWalls", nRelay1.x, ry, nRelay1.z, 1.0, rot, 0.85, 0.51);
       colliders.push({ x: nRelay1.x, z: nRelay1.z, r: 1.5 });
@@ -3397,15 +3723,15 @@
       if (W.collectedForage && W.collectedForage.has(fKey)) continue;
       const fDef = W.FORAGE_ITEMS[itemId];
       pushInst(
-        "forageables",
+        `forage_${itemId}`,
         fx,
-        fy + 0.08,
+        fy,
         fz,
-        0.24,
+        0.92 + hash2D(cx, cz, 881 + i) * 0.22,
         hash2D(cx, cz, 877 + i) * 6.28,
-        0,
         fDef ? fDef.tint : 0.2,
-        1.0,
+        hash2D(cx, cz, 887 + i),
+        i,
       );
     }
 

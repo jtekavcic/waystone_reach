@@ -648,6 +648,7 @@
           }
         }
         float conduitGlow = 0.0;
+        vec3 forageEmit = vec3(0.0);
         if(uMatType == 9){
           if(vPartId < -2.5){
             float stonePick = fract(sin(dot(floor(vWorldPos.xz * 3.0), vec2(12.9898, 78.233))) * 43758.5453);
@@ -660,15 +661,22 @@
             float moss = smoothstep(0.58, 0.84, vnoise(vWorldPos.xz * 0.75)) * 0.32;
             alb = mix(alb, vec3(0.30, 0.44, 0.22), moss);
             rough = 0.84; nStr = 0.85;
+          } else if(vPartId < -0.5){
+            // Sera's glossy blue glass marble resting on the 3rd flat stone of the cairn
+            vec3 mN = normalize(vNorm);
+            float mFres = pow(1.0 - max(dot(mN, V), 0.0), 2.5);
+            alb = mix(vec3(0.08, 0.44, 0.96), vec3(0.45, 0.82, 1.0), mFres * 0.65);
+            rough = 0.08; nStr = 0.0;
+            forageEmit = vec3(0.05, 0.22, 0.48) * (0.35 + 0.65 * mFres);
           } else if(vEmissive > 0.05){
             float flow = 0.5 + 0.5 * sin(vWorldPos.x * 0.55 + vWorldPos.z * 0.55 - uTime * 3.4);
             alb = mix(vec3(0.54, 0.48, 0.34), vec3(1.18, 0.92, 0.42), 0.35 + 0.65 * flow);
             conduitGlow = 0.45 + 0.75 * flow;
             rough = 0.28; nStr = 0.2;
           } else if(vTint > 0.5){
-            float chalkMark = smoothstep(0.72, 0.88, sin(vUV.x * 94.0)) * smoothstep(0.22, 0.42, vUV.y) * (1.0 - smoothstep(0.66, 0.84, vUV.y));
-            alb = mix(vec3(0.66, 0.63, 0.56), vec3(0.92, 0.93, 0.90), chalkMark * 0.78);
-            rough = 0.86; nStr = 0.45;
+            // Dedicated 256x256 chalkFace texture (weathered stone + 30..1 tally countdown + star/spiral)
+            alb = tex.rgb;
+            rough = 0.88; nStr = 0.35;
           } else {
             alb = vec3(0.46, 0.45, 0.41); rough = 0.74; nStr = 0.45;
           }
@@ -712,9 +720,51 @@
             rough = 0.84; nStr = 0.4;
           }
         }
+        if(uMatType == 12){
+          vec3 fN = normalize(vNorm);
+          float fFres = pow(1.0 - max(dot(fN, V), 0.0), 2.4);
+          if(vPartId > -1.5){
+            // Flat River Stone & host rock matrix (smooth slate-grey)
+            float grain = 0.88 + 0.22 * vnoise(vWorldPos.xz * 9.0);
+            alb = vec3(0.35, 0.38, 0.42) * grain;
+            rough = 0.42; nStr = 0.25;
+          } else if(vPartId > -2.5){
+            // White Aster stems & leaves
+            alb = vec3(0.22, 0.49, 0.20);
+            rough = 0.72; nStr = 0.15;
+          } else if(vPartId > -3.5){
+            // White Aster bright white petals
+            alb = vec3(0.98, 0.98, 0.94);
+            rough = 0.56; nStr = 0.05;
+          } else if(vPartId > -4.5){
+            // White Aster warm yellow center
+            alb = vec3(0.96, 0.76, 0.16);
+            rough = 0.50; nStr = 0.05;
+          } else if(vPartId > -5.5){
+            // Malachite Shard (faceted emerald/teal crystal with mineral banding + specular sheen)
+            float band = 0.5 + 0.5 * sin(vLocalY * 28.0 + vWorldPos.x * 12.0);
+            alb = mix(vec3(0.04, 0.45, 0.32), vec3(0.16, 0.76, 0.50), band);
+            alb += vec3(0.12, 0.32, 0.24) * fFres;
+            rough = 0.20; nStr = 0.0;
+          } else if(vPartId > -6.5){
+            // Tidal Sea Glass (frosted aqua/seafoam beveled wedge with bright rim tint)
+            alb = vec3(0.32, 0.86, 0.82) + vec3(0.26, 0.56, 0.54) * fFres;
+            rough = 0.28; nStr = 0.0;
+            forageEmit = vec3(0.08, 0.28, 0.27) * (0.4 + 0.6 * fFres);
+          } else if(vPartId > -7.5){
+            // Alpine Thyme deep-green bushy foliage
+            float leafN = 0.84 + 0.32 * vnoise(vWorldPos.xz * 14.0);
+            alb = vec3(0.13, 0.30, 0.16) * leafN;
+            rough = 0.84; nStr = 0.2;
+          } else {
+            // Alpine Thyme pale lavender-violet blossom tips
+            alb = vec3(0.78, 0.60, 0.98);
+            rough = 0.60; nStr = 0.05;
+          }
+        }
 
         vec3 N = normalize(gl_FrontFacing ? vNorm : -vNorm);
-        if(uHasNR == 1 && dist < 56.0){
+        if(uHasNR == 1 && dist < 56.0 && nStr > 0.01){
           vec4 nr = texture(uNRTex, vUV);
           rough = nr.a;
           N = perturbNormal(N, vWorldPos, vUV, nr.rgb * 2.0 - 1.0, nStr * (1.0 - smoothstep(28.0, 56.0, dist)));
@@ -763,7 +813,7 @@
 
         vec3 amb = evalAmbientIBL(N, V, alb, rough, vAO);
         vec3 pts = evalPointLights(vWorldPos, N, V, alb, rough);
-        vec3 extraEmit = vec3(0.0);
+        vec3 extraEmit = forageEmit;
         if(uPulseWave.w > 0.001 && uAlphaTest == 1 && uFadeDist > 1.0){
           float pDist = length(vWorldPos.xz - uPulseWave.xy);
           float ring = exp(-pow((pDist - uPulseWave.z) / 10.0, 2.0)) * uPulseWave.w;
@@ -1319,7 +1369,7 @@
           sum += texture(uOccTex, clamp(uv, 0.001, 0.999)).rgb * decay;
           decay *= 0.952;
         }
-        fragColor = vec4(sum * (0.048 * uRayStrength), 1.0);
+        fragColor = vec4(min(sum * (0.036 * uRayStrength), vec3(0.45)), 1.0);
       }
     `,
       "",
@@ -1484,13 +1534,15 @@
         float opt = clamp(uSubsystems.y, 0.0, 1.0);
         float bloomGain = mix(0.22, 0.48, opt);
         float rayGain = uRayGain * mix(0.35, 1.0, opt);
-        vec3 col = scene + texture(uBloomTex, uv).rgb * bloomGain + texture(uRayTex, uv).rgb * rayGain;
+        vec3 rayAdd = min(texture(uRayTex, uv).rgb * rayGain, vec3(0.28));
+        vec3 col = scene + texture(uBloomTex, uv).rgb * bloomGain + rayAdd;
         if(uSunFlare > 0.01){
           vec2 dv = (uv - uSunUV) * vec2(sz.x / sz.y, 1.0);
           float dSun = length(dv);
-          float halo = exp(-dSun * 6.5) * 0.16 + exp(-abs(dSun - 0.18) * 28.0) * 0.045;
-          float occGlow = clamp(dot(texture(uRayTex, clamp(uSunUV, 0.01, 0.99)).rgb, vec3(0.33)), 0.0, 1.2);
-          col += vec3(1.0, 0.82, 0.52) * halo * uSunFlare * (0.35 + 0.65 * occGlow);
+          float halo = exp(-dSun * 7.2) * 0.14 + exp(-abs(dSun - 0.18) * 28.0) * 0.038;
+          float occGlow = clamp(dot(texture(uRayTex, clamp(uSunUV, 0.01, 0.99)).rgb, vec3(0.33)), 0.0, 0.85);
+          vec3 flareAdd = vec3(1.0, 0.82, 0.52) * halo * uSunFlare * (0.35 + 0.65 * occGlow);
+          col += min(flareAdd, vec3(0.22));
         }
         if(uUnderwater > 0.01) col = mix(col, col * vec3(0.32, 0.72, 0.82) + vec3(0.02, 0.12, 0.16), uUnderwater * 0.65);
         col = aces(col * uExposure);
