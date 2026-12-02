@@ -104,11 +104,11 @@
       mat2 rot = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
       vec2 ts = 1.65 / vec2(textureSize(uShadowMap, 0));
       float s = 0.0;
-      for(int i=0; i<12; i++){
+      for(int i=0; i<8; i++){
         float d = texture(uShadowMap, p.xy + (rot * POISSON[i]) * ts).r;
         s += (p.z - 0.0016 <= d) ? 1.0 : 0.0;
       }
-      return mix(s / 12.0, 1.0, smoothstep(0.80, 0.98, edge));
+      return mix(s / 8.0, 1.0, smoothstep(0.80, 0.98, edge));
     }
   `;
   const GLSL_INST = `
@@ -274,7 +274,7 @@
         float slope = 1.0 - clamp(N.y, 0.0, 1.0);
         vec2 uv = vWorldPos.xz * 0.16;
         vec3 soilA = mix(texture(uSoilAlb, uv).rgb, texture(uSoilAlb, uv*0.37 + 0.41).rgb, 0.45);
-        vec4 soilNR = texture(uSoilNR, uv);
+        vec4 soilNR = mix(texture(uSoilNR, uv), texture(uSoilNR, uv*0.37 + 0.41), 0.45);
         vec3 rockBase = triplanarCol(uRockAlb, vWorldPos, N, 0.14);
 
         // Region-tied rock palettes: warm valley sandstone, dark columnar basalt, pale Dolomites limestone
@@ -563,11 +563,12 @@
             float tileWave = 0.90 + 0.10 * sin(vUV.x * 42.0);
             alb = vec3(0.74, 0.46, 0.34) * (0.85 + 0.20 * smoothstep(0.0, 0.15, sh)) * tileWave; rough = 0.72; nStr = 0.6;
           } else if(uMatType == 1){
-            float ivyNoise = vnoise(vWorldPos.xz * 1.1 + vWorldPos.y * 0.7) * 0.65 + vnoise(vWorldPos.xz * 3.4 + vWorldPos.y * 2.6) * 0.35;
-            float ivyMask = smoothstep(0.50, 0.72, ivyNoise) * (1.0 - smoothstep(1.2, 3.2, vLocalY)) * smoothstep(0.1, 0.45, vLocalY);
-            float blossom = smoothstep(0.84, 0.95, vnoise(vWorldPos.xz * 6.8 + vWorldPos.y * 5.4));
-            vec3 ivyCol = mix(vec3(0.18, 0.42, 0.16), vec3(0.96, 0.94, 0.84), blossom);
-            alb = mix(alb, ivyCol, ivyMask * 0.88);
+            vec2 wallP = abs(vNorm.x) > 0.5 ? vWorldPos.zy : vWorldPos.xy;
+            float ivyNoise = vnoise(vec2(wallP.x * 1.15, vLocalY * 0.65)) * 0.65 + vnoise(vec2(wallP.x * 3.4, vLocalY * 2.4)) * 0.35;
+            float ivyMask = smoothstep(0.54, 0.76, ivyNoise) * (1.0 - smoothstep(0.95, 2.5, vLocalY)) * smoothstep(0.08, 0.38, vLocalY);
+            float blossom = smoothstep(0.84, 0.95, vnoise(wallP * 6.2));
+            vec3 ivyCol = mix(vec3(0.18, 0.40, 0.16), vec3(0.94, 0.92, 0.82), blossom);
+            alb = mix(alb, ivyCol, ivyMask * 0.85);
             rough = mix(rough, 0.74, ivyMask * 0.5);
             if(uSubsystems.y > 0.05 && abs(vNorm.y) < 0.5){
               float optVis = smoothstep(0.05, 0.85, uSubsystems.y) * 0.45;

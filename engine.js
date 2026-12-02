@@ -182,14 +182,14 @@
   // ─── Presets & State ────────────────────────────────────────────────────
   const ATMOS = {
     quietMorning: {
-      sunElev: 0.24,
+      sunElev: 0.27,
       sunAz: 1.18,
-      sunCol: [2.15, 2.18, 2.28],
-      zenith: [0.24, 0.36, 0.56],
-      horizon: [0.68, 0.76, 0.84],
-      fog: [0.64, 0.73, 0.82],
-      fogDensity: 0.0044,
-      exp: 1.03,
+      sunCol: [2.48, 2.38, 2.18],
+      zenith: [0.2, 0.38, 0.64],
+      horizon: [0.7, 0.79, 0.88],
+      fog: [0.64, 0.74, 0.84],
+      fogDensity: 0.0026,
+      exp: 1.04,
     },
     golden: {
       sunElev: 0.28,
@@ -198,7 +198,7 @@
       zenith: [0.14, 0.42, 0.84],
       horizon: [0.98, 0.78, 0.56],
       fog: [0.8, 0.76, 0.68],
-      fogDensity: 0.003,
+      fogDensity: 0.0022,
       exp: 1.04,
     },
     morning: {
@@ -208,7 +208,7 @@
       zenith: [0.18, 0.48, 0.88],
       horizon: [0.8, 0.9, 0.98],
       fog: [0.74, 0.84, 0.92],
-      fogDensity: 0.0032,
+      fogDensity: 0.0022,
       exp: 1.02,
     },
     noon: {
@@ -254,7 +254,7 @@
       viewRadius: 4,
       shadowSize: 2048,
       shadowRadius: 54,
-      maxDpr: 1.35,
+      maxDpr: 1.15,
       gridN: 20,
     },
     ultra: {
@@ -276,6 +276,24 @@
   let userPickedAtmo = false;
   let act2AtmoApplied = false;
   let introBannerTimer = null;
+  const completedTasks = new Set();
+  const collectedForage = new Set();
+  W.completedTasks = completedTasks;
+  W.collectedForage = collectedForage;
+  const satchel = {
+    river_stone: 0,
+    white_aster: 0,
+    malachite_shard: 0,
+    sea_glass: 0,
+    alpine_thyme: 0,
+  };
+  const playerCairns = [];
+  const infusedFires = new Map();
+  const skippingStones = [];
+  let bestStoneSkips = 0;
+  let waystoneHoldTimer = 0;
+  let activeWorldPlay = null;
+  let journalTab = "journal";
   const isTelemetryOnline = () => !storyMode || subsystems[2] >= 0.5;
   function syncSubsystemHUD() {
     const offline = !isTelemetryOnline();
@@ -495,8 +513,8 @@
       hh = Math.max(1, h >> 1);
     const qw = Math.max(1, w >> 2),
       qh = Math.max(1, h >> 2);
-    mkSimple(hw, hh, "ssaoFBO", "ssaoTex");
-    mkSimple(hw, hh, "ssaoBlurFBO", "ssaoBlurTex");
+    mkSimple(qw, qh, "ssaoFBO", "ssaoTex");
+    mkSimple(qw, qh, "ssaoBlurFBO", "ssaoBlurTex");
     mkSimple(hw, hh, "rayFBO", "rayTex");
     mkSimple(hw, hh, "rayBlurFBO", "rayBlurTex");
     mkSimple(qw, qh, "bFBO1", "bTex1");
@@ -758,6 +776,25 @@
       }
     }
   }
+  function refreshTaskVisual(tn) {
+    const pType = tn.propType || "cairns";
+    for (const ch of chunks.values()) {
+      const list = ch.lists[pType];
+      const ib = ch.instBufs[pType];
+      if (!list || !list.length || !ib) continue;
+      let dirty = false;
+      for (let j = 0; j < list.length; j += 8) {
+        if (Math.hypot(list[j] - tn.x, list[j + 2] - tn.z) < 2.2) {
+          list[j + 7] = 1.0;
+          dirty = true;
+        }
+      }
+      if (dirty) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, ib.buf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(list));
+      }
+    }
+  }
   function refreshConduitVisual(relayId) {
     const segs = getWorldGraph().conduitSegments.filter(
       (s) => s.relayId === relayId,
@@ -832,8 +869,8 @@
       for (const b of distantSkirt.bufs) gl.deleteBuffer(b);
     }
 
-    const step = 20;
-    const outerR = 960;
+    const step = 30;
+    const outerR = 1800;
     const ox = pcx * CHUNK_SIZE - outerR;
     const oz = pcz * CHUNK_SIZE - outerR;
     const M = Math.round((outerR * 2) / step);
@@ -1467,10 +1504,15 @@
   function saveProgress() {
     try {
       const payload = {
-        v: 1,
+        v: 2,
         waystones: [...discoveredWaystones.keys()],
         relays: [...attunedRelays],
         journal: [...discoveredJournal.keys()],
+        tasks: [...completedTasks],
+        forage: [...collectedForage],
+        satchel: { ...satchel },
+        cairns: playerCairns.slice(0, 64),
+        bestSkips: bestStoneSkips,
         targetSubsystems: [...targetSubsystems],
         targetProvincePower: [...targetProvincePower],
         player: {
@@ -1587,6 +1629,37 @@
         refreshConduitVisual(rId);
       }
 
+      completedTasks.clear();
+      if (Array.isArray(data.tasks)) {
+        for (const tId of data.tasks) {
+          const tn = wg.nodeById[tId];
+          if (tn) {
+            completedTasks.add(tId);
+            refreshTaskVisual(tn);
+          }
+        }
+      }
+      collectedForage.clear();
+      if (Array.isArray(data.forage)) {
+        for (const fKey of data.forage) collectedForage.add(fKey);
+      }
+      for (const k in satchel) {
+        satchel[k] =
+          data.satchel && Number.isFinite(data.satchel[k])
+            ? Math.max(0, Math.floor(data.satchel[k]))
+            : 0;
+      }
+      playerCairns.length = 0;
+      if (Array.isArray(data.cairns)) {
+        for (const c of data.cairns) {
+          if (c && Number.isFinite(c.x) && Number.isFinite(c.z)) {
+            playerCairns.push(c);
+          }
+        }
+      }
+      bestStoneSkips = Number.isFinite(data.bestSkips) ? data.bestSkips : 0;
+      updateObjectivePill();
+
       syncSubsystemHUD();
       updateJournalTelemetry();
       return true;
@@ -1606,13 +1679,14 @@
     if (isNew) {
       discoveredJournal.set(nodeId, node.journal);
       updateJournalTelemetry();
+      updateObjectivePill();
       if (persist) saveProgress();
     }
     if (showBanner) {
       const j = node.journal;
       showLoreBanner(
         `${String(j.order).padStart(2, "0")}. ${j.title}`,
-        j.body,
+        j.summary || j.body,
         `Act ${j.act} · ${j.author}`,
       );
     }
@@ -1625,8 +1699,65 @@
     introBannerTimer = setTimeout(() => {
       const j = sp && sp.journal;
       if (j)
-        showLoreBanner(`01. ${j.title}`, j.body, `Act ${j.act} · ${j.author}`);
+        showLoreBanner(
+          `01. ${j.title}`,
+          j.summary || j.body,
+          `Act ${j.act} · ${j.author}`,
+        );
+      updateObjectivePill();
     }, delayMs);
+  }
+  function getProvinceTasks(wg, prov) {
+    return (wg.nodes || []).filter(
+      (n) => n.role === "task" && n.province === prov,
+    );
+  }
+  function isTaskAssigned(taskNode) {
+    if (!storyMode) return true;
+    return !taskNode.assignBy || discoveredJournal.has(taskNode.assignBy);
+  }
+  function areProvinceTasksDone(wg, prov) {
+    if (!storyMode) return true;
+    const tasks = getProvinceTasks(wg, prov);
+    return tasks.every((t) => completedTasks.has(t.id));
+  }
+  function updateObjectivePill() {
+    const el = $("objective-pill");
+    if (!el) return;
+    if (!storyMode) {
+      el.innerHTML = `<b>Free Explore:</b> Roam the Reach · Gather &amp; skip stones ([R])`;
+      return;
+    }
+    const wg = getWorldGraph();
+    const wsOrder = [
+      { prov: 0, wsId: "act1_terraces", assignId: "village_0", assignLabel: "Explore Terrace Hamlet", taskLabel: "Light Terrace Hearths", relayLabel: "Attune Terrace Relays", wsLabel: "Awaken Wind-Step Waystone" },
+      { prov: 1, wsId: "act2_glade", assignId: "maren_workshop", assignLabel: "Inspect Maren's Workshop in the Glade", taskLabel: "Align Sun-Prisms", relayLabel: "Attune Glade Relays", wsLabel: "Awaken Sun-Spring Waystone" },
+      { prov: 2, wsId: "act3_bay", assignId: "dock_2", assignLabel: "Visit Halcyon Dry-Dock on Mirror-Tide Bay", taskLabel: "Light Channel Lanterns", relayLabel: "Attune Bay Relays", wsLabel: "Awaken Mirror-Tide Waystone" },
+      { prov: 3, wsId: "act4_spires", assignId: "weather_3", assignLabel: "Climb to Weather Station Alpha", taskLabel: "Clear Ridge Anemometers", relayLabel: "Attune Caldera Relay", wsLabel: "Awaken Cloud-Crowned Waystone" },
+    ];
+    for (const act of wsOrder) {
+      if (discoveredWaystones.has(act.wsId)) continue;
+      const actNum = act.prov + 1;
+      if (!discoveredJournal.has(act.assignId)) {
+        el.innerHTML = `<b>Act ${actNum}:</b> ${act.assignLabel}`;
+        return;
+      }
+      const tasks = getProvinceTasks(wg, act.prov);
+      const doneT = tasks.filter((t) => completedTasks.has(t.id)).length;
+      if (doneT < tasks.length) {
+        el.innerHTML = `<b>Act ${actNum}:</b> ${act.taskLabel} (${doneT}/${tasks.length})`;
+        return;
+      }
+      const relays = getProvinceRelays(wg, act.prov);
+      const doneR = relays.filter((r) => attunedRelays.has(r.id)).length;
+      if (doneR < relays.length) {
+        el.innerHTML = `<b>Act ${actNum}:</b> ${act.relayLabel} (${doneR}/${relays.length})`;
+        return;
+      }
+      el.innerHTML = `<b>Act ${actNum}:</b> Hold [E] to ${act.wsLabel}`;
+      return;
+    }
+    el.innerHTML = `<b>Reach Synchronized:</b> Fly ([F]) to find high-altitude caches or forage ([R])`;
   }
   function findDrySpawn(scheduleBanner = true) {
     const wg = getWorldGraph();
@@ -1733,6 +1864,24 @@
     const totalRelays = (wg.relays || []).length;
     const totalWs = (wg.waystones || []).length;
     status.textContent = `${discoveredJournal.size}/${totalJ} Discoveries · ${attunedRelays.size}/${totalRelays} Relays · ${discoveredWaystones.size}/${totalWs} Waystones`;
+    if ($("tab-journal")) $("tab-journal").classList.toggle("active", journalTab === "journal");
+    if ($("tab-satchel")) $("tab-satchel").classList.toggle("active", journalTab === "satchel");
+    if (journalTab === "satchel") {
+      const items = Object.values(W.FORAGE_ITEMS || {});
+      const totalCarried = Object.values(satchel).reduce((a, b) => a + b, 0);
+      list.innerHTML = `<div class="journal-meta" style="margin-bottom:6px">Carried Items: ${totalCarried} · Cairns Stacked: ${playerCairns.length} · Best Stone Skip: ${bestStoneSkips} ${bestStoneSkips === 1 ? "skip" : "skips"}</div>`;
+      const grid = document.createElement("div");
+      grid.className = "satchel-grid";
+      for (const it of items) {
+        const count = satchel[it.id] || 0;
+        const card = document.createElement("div");
+        card.className = "satchel-card";
+        card.innerHTML = `<div class="satchel-card-head"><b>${it.name}</b><span class="satchel-count">×${count}</span></div><div class="satchel-meta">${it.region}</div><div class="satchel-note">${it.note}</div>`;
+        grid.appendChild(card);
+      }
+      list.appendChild(grid);
+      return;
+    }
     if (!discoveredJournal.size && !discoveredWaystones.size) {
       list.innerHTML = `<div class="journal-empty">No discoveries logged yet.<br>Explore the island paths and press <b>E</b> at landmarks, relays, and Waystones.</div>`;
       return;
@@ -2057,6 +2206,22 @@
           };
         }
       } else if (
+        node.role === "task" &&
+        !completedTasks.has(node.id) &&
+        dist < 5.2 &&
+        dy < 5.0
+      ) {
+        if (dist3 < bestDist3) {
+          bestDist3 = dist3;
+          const assigned = isTaskAssigned(node);
+          nextInteract = {
+            kind: "task",
+            node,
+            assigned,
+            prompt: assigned ? `[E] ${node.actionVerb}` : node.unassignedHint,
+          };
+        }
+      } else if (
         node.role === "relay" &&
         !attunedRelays.has(node.id) &&
         dist < 6.2 &&
@@ -2064,10 +2229,14 @@
       ) {
         if (dist3 < bestDist3) {
           bestDist3 = dist3;
+          const tasksDone = areProvinceTasksDone(wg, node.province);
           nextInteract = {
             kind: "relay",
             node,
-            prompt: `[E] Attune ${title}`,
+            tasksDone,
+            prompt: tasksDone
+              ? `[E] Attune ${title}`
+              : `${title} — Complete province task first`,
           };
         }
       } else if (node.role === "waystone" && dist < 6.2 && dy < 6.0) {
@@ -2083,35 +2252,259 @@
           const unattuned = reqRelays.filter(
             (r) => !attunedRelays.has(r.id),
           ).length;
-          const prompt =
-            storyMode && unattuned > 0
-              ? `${title} — ${unattuned} of ${reqRelays.length} province ${reqRelays.length === 1 ? "relay" : "relays"} still quiet`
-              : `[E] Awaken ${title}`;
-          nextInteract = { kind: "waystone", node, prompt };
+          const ready = !storyMode || unattuned === 0;
+          const prompt = ready
+            ? `Hold [E] to Awaken ${title}`
+            : `${title} — ${unattuned} of ${reqRelays.length} province ${reqRelays.length === 1 ? "relay" : "relays"} still quiet`;
+          nextInteract = { kind: "waystone", node, ready, prompt };
+        }
+      }
+    }
+
+    // Check nearby ground forageables (always available outside the main story)
+    if (!nextInteract) {
+      const pCx = Math.floor(player.x / CHUNK_SIZE);
+      const pCz = Math.floor(player.z / CHUNK_SIZE);
+      let bestFDist = 3.2;
+      for (let dcz = -1; dcz <= 1; dcz++) {
+        for (let dcx = -1; dcx <= 1; dcx++) {
+          const ch = chunks.get(`${pCx + dcx},${pCz + dcz}`);
+          if (!ch || !ch.lists.forageables || !ch.lists.forageables.length)
+            continue;
+          const list = ch.lists.forageables;
+          for (let j = 0; j < list.length; j += 8) {
+            const fd = Math.hypot(player.x - list[j], player.z - list[j + 2]);
+            if (fd < bestFDist && Math.abs(player.y - (list[j + 1] + 1.4)) < 3.2) {
+              bestFDist = fd;
+              const tint = list[j + 6];
+              let fItem = W.FORAGE_ITEMS.river_stone;
+              for (const it of Object.values(W.FORAGE_ITEMS)) {
+                if (Math.abs(it.tint - tint) < 0.08) {
+                  fItem = it;
+                  break;
+                }
+              }
+              nextInteract = {
+                kind: "forage",
+                ch,
+                idx: j,
+                item: fItem,
+                x: list[j],
+                z: list[j + 2],
+                prompt: `[E] Gather ${fItem.name}`,
+              };
+            }
+          }
         }
       }
     }
 
     activeInteract = nextInteract;
     const promptEl = $("interact-prompt");
-    if (activeInteract) promptEl.textContent = activeInteract.prompt;
+    const promptTextEl = $("interact-text");
+    const progWrap = $("interact-progress-wrap");
+    const progBar = $("interact-progress-bar");
+    if (activeInteract) promptTextEl.textContent = activeInteract.prompt;
     promptEl.classList.toggle("show", !!activeInteract);
+
+    // Hold [E] ritual for Waystone Awakening (1.35s)
+    if (
+      activeInteract &&
+      activeInteract.kind === "waystone" &&
+      activeInteract.ready &&
+      keys["KeyE"]
+    ) {
+      waystoneHoldTimer += dt;
+      progWrap.classList.add("active");
+      progBar.style.width = `${clamp((waystoneHoldTimer / 1.35) * 100, 0, 100)}%`;
+      if (waystoneHoldTimer >= 1.35) {
+        waystoneHoldTimer = 0;
+        progWrap.classList.remove("active");
+        progBar.style.width = "0%";
+        keys["KeyE"] = false;
+        attuneWaystone(true);
+      }
+    } else {
+      waystoneHoldTimer = 0;
+      progWrap.classList.remove("active");
+      progBar.style.width = "0%";
+    }
+
+    updateWorldPlay(dt);
   }
 
-  function attuneWaystone() {
+  function updateWorldPlay(dt) {
+    // Update skipping stones physics
+    for (let i = skippingStones.length - 1; i >= 0; i--) {
+      const s = skippingStones[i];
+      s.x += s.vx * dt;
+      s.z += s.vz * dt;
+      s.vy -= 12.5 * dt;
+      s.y += s.vy * dt;
+      const th = getTerrainHeight(s.x, s.z);
+      if (s.y <= WATER_LEVEL + 0.05 && th < WATER_LEVEL - 0.05) {
+        if (s.skips < 5 && Math.hypot(s.vx, s.vz) > 4.2) {
+          s.y = WATER_LEVEL + 0.08;
+          s.vy = Math.abs(s.vy) * 0.62 + 1.1;
+          s.vx *= 0.84;
+          s.vz *= 0.84;
+          s.skips++;
+          bestStoneSkips = Math.max(bestStoneSkips, s.skips);
+          playTone(340 + s.skips * 75, 0.14, 0.035, "sine");
+          if (s.skips >= 2) showToast(`${s.skips}x Stone Skip!`);
+        } else {
+          playTone(180, 0.18, 0.03, "sine");
+          skippingStones.splice(i, 1);
+          saveProgress();
+        }
+      } else if (s.y <= th + 0.05) {
+        skippingStones.splice(i, 1);
+      }
+    }
+
+    // Contextual [R] World Play prompt
+    let nextWP = null;
+    const lookX = player.x + Math.sin(player.yaw) * 14;
+    const lookZ = player.z - Math.cos(player.yaw) * 14;
+    const lookH = getTerrainHeight(lookX, lookZ);
+    const nearFire = (() => {
+      for (const ch of chunks.values()) {
+        for (let j = 0; j < ch.lists.campfires.length; j += 8) {
+          if (ch.lists.campfires[j + 7] < 0) continue;
+          const d = Math.hypot(player.x - ch.lists.campfires[j], player.z - ch.lists.campfires[j + 2]);
+          if (d < 4.5) return { x: ch.lists.campfires[j], z: ch.lists.campfires[j + 2] };
+        }
+      }
+      return null;
+    })();
+    const alchemyItem = ["malachite_shard", "sea_glass", "alpine_thyme"].find(
+      (id) => satchel[id] > 0,
+    );
+    if (nearFire && alchemyItem) {
+      const it = W.FORAGE_ITEMS[alchemyItem];
+      nextWP = { kind: "alchemy", itemId: alchemyItem, fire: nearFire, prompt: `[R] Toss ${it.name} into Fire` };
+    } else if (satchel.river_stone > 0 && !player.flying && lookH < WATER_LEVEL - 0.15) {
+      nextWP = { kind: "skip", prompt: `[R] Skip River Stone (${satchel.river_stone})` };
+    } else if (satchel.river_stone >= 2 && player.onGround && !player.flying) {
+      nextWP = { kind: "cairn", prompt: `[R] Stack Stone Cairn (2 Stones)` };
+    }
+    activeWorldPlay = nextWP;
+    const wpEl = $("world-play-prompt");
+    if (wpEl) {
+      if (activeWorldPlay) wpEl.textContent = activeWorldPlay.prompt;
+      wpEl.classList.toggle("show", !!activeWorldPlay);
+    }
+  }
+
+  function triggerWorldPlay() {
+    if (!activeWorldPlay) return;
+    ensureAudioStarted();
+    if (activeWorldPlay.kind === "skip" && satchel.river_stone > 0) {
+      satchel.river_stone--;
+      const spd = 16.5;
+      skippingStones.push({
+        x: player.x + Math.sin(player.yaw) * 1.1,
+        y: player.y - 0.35,
+        z: player.z - Math.cos(player.yaw) * 1.1,
+        vx: Math.sin(player.yaw) * spd,
+        vy: -0.6,
+        vz: -Math.cos(player.yaw) * spd,
+        skips: 0,
+      });
+      playTone(480, 0.08, 0.025, "triangle");
+      saveProgress();
+    } else if (activeWorldPlay.kind === "alchemy") {
+      const { itemId, fire } = activeWorldPlay;
+      if (satchel[itemId] > 0) {
+        satchel[itemId]--;
+        const fKey = `${Math.round(fire.x)}_${Math.round(fire.z)}`;
+        infusedFires.set(fKey, { itemId, timer: 45 });
+        playTone(587.33, 0.4, 0.035, "triangle");
+        showToast(`Embers shimmer with ${W.FORAGE_ITEMS[itemId].name}!`);
+        saveProgress();
+      }
+    } else if (activeWorldPlay.kind === "cairn" && satchel.river_stone >= 2) {
+      satchel.river_stone -= 2;
+      const cx = player.x + Math.sin(player.yaw) * 1.4;
+      const cz = player.z - Math.cos(player.yaw) * 1.4;
+      const cy = getTerrainHeight(cx, cz);
+      playerCairns.push({ x: cx, y: cy, z: cz });
+      const ch = chunks.get(`${Math.floor(cx / CHUNK_SIZE)},${Math.floor(cz / CHUNK_SIZE)}`);
+      if (ch && ch.lists.cairns && ch.instBufs.cairns) {
+        ch.lists.cairns.push(cx, cy, cz, 1.1, Math.random() * 6.28, 0, 0.55, 1.0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, ch.instBufs.cairns.buf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(ch.lists.cairns), gl.STATIC_DRAW);
+        ch.instBufs.cairns.count = ch.lists.cairns.length / 8;
+      }
+      playTone(329.63, 0.25, 0.03, "sine");
+      showToast("Stacked a stone cairn.");
+      saveProgress();
+    }
+  }
+
+  function attuneWaystone(fromHold = false) {
     if (!activeInteract) return;
     ensureAudioStarted();
     const { kind, node } = activeInteract;
+    if (kind === "forage") {
+      const { ch, idx, item } = activeInteract;
+      const pCx = ch.cx, pCz = ch.cz;
+      collectedForage.add(`${pCx}_${pCz}_${Math.floor(idx / 8)}`);
+      satchel[item.id] = (satchel[item.id] || 0) + 1;
+      ch.lists.forageables.splice(idx, 8);
+      if (ch.instBufs.forageables) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, ch.instBufs.forageables.buf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(ch.lists.forageables), gl.STATIC_DRAW);
+        ch.instBufs.forageables.count = ch.lists.forageables.length / 8;
+      }
+      playTone(698.46, 0.18, 0.03, "sine");
+      showToast(`Gathered ${item.name} (×${satchel[item.id]})`);
+      saveProgress();
+      activeInteract = null;
+      $("interact-prompt").classList.remove("show");
+      return;
+    }
+    if (kind === "task") {
+      if (!activeInteract.assigned) {
+        playTone(130.81, 0.2, 0.03, "sine");
+        showToast(node.unassignedHint);
+        return;
+      }
+      completedTasks.add(node.id);
+      refreshTaskVisual(node);
+      updateObjectivePill();
+      saveProgress();
+      [329.63, 440.0, 523.25].forEach((f, i) =>
+        setTimeout(() => playTone(f, 0.45, 0.035, "triangle"), i * 70),
+      );
+      const wg = getWorldGraph();
+      const tasks = getProvinceTasks(wg, node.province);
+      const doneCount = tasks.filter((t) => completedTasks.has(t.id)).length;
+      showToast(
+        doneCount >= tasks.length
+          ? `${node.title} complete — province relays unlocked!`
+          : `${node.title} (${doneCount}/${tasks.length})`,
+      );
+      activeInteract = null;
+      $("interact-prompt").classList.remove("show");
+      return;
+    }
     if (kind === "landmark" || kind === "cache") {
       recordJournalNode(node.id, true);
       playTone(node.role === "cache" ? 659.25 : 587.33, 0.28, 0.03, "triangle");
       return;
     }
     if (kind === "relay") {
+      if (storyMode && !activeInteract.tasksDone) {
+        playTone(130.81, 0.2, 0.035, "sine");
+        showToast("Complete this province's task before attuning relays.");
+        return;
+      }
       attunedRelays.add(node.id);
       refreshRelayVisual(node);
       refreshConduitVisual(node.id);
       recordJournalNode(node.id, true);
+      updateObjectivePill();
       saveProgress();
       [293.66, 440.0, 587.33].forEach((f, i) =>
         setTimeout(() => playTone(f, 0.9, 0.04, "triangle"), i * 85),
@@ -2130,6 +2523,10 @@
       );
       return;
     }
+    if (!fromHold) {
+      showToast("Hold [E] to awaken the Waystone");
+      return;
+    }
     const islandWs = getIslandWaystoneForNode(node);
     const wsTarget = islandWs || node;
     const lore = getWaystoneLore(wsTarget);
@@ -2143,6 +2540,7 @@
     });
     refreshWaystoneVisual(wsTarget);
     recordJournalNode(node.id, true);
+    updateObjectivePill();
     if (node.journal && node.journal.diagnostic) {
       showDiagFlash(node.journal.diagnostic, 1800);
     }
@@ -2496,6 +2894,7 @@
     }
     for (const ch of visChunks) {
       for (let j = 0; j < ch.lists.campfires.length; j += 8) {
+        if (ch.lists.campfires[j + 7] < 0) continue;
         const x = ch.lists.campfires[j],
           y = ch.lists.campfires[j + 1] + 0.65,
           z = ch.lists.campfires[j + 2];
@@ -2505,6 +2904,15 @@
         if (d2 < 10000) {
           lights.push([d2 * 0.5, x, y, z, 4.6 + Math.sin(t * 9.2 + x) * 0.55]);
           fires.push([d2, x, ch.lists.campfires[j + 1], z]);
+        }
+      }
+      for (let j = 0; j < ch.lists.relays.length; j += 8) {
+        if (ch.lists.relays[j + 7] < 0.5) {
+          const rx = ch.lists.relays[j],
+            ry = ch.lists.relays[j + 1],
+            rz = ch.lists.relays[j + 2];
+          const rd2 = (rx - camPos[0]) ** 2 + (rz - camPos[2]) ** 2;
+          if (rd2 < 22500) beacons.push([rd2, rx, ry, rz]);
         }
       }
       for (let j = 0; j < ch.lists.waystones.length; j += 8) {
@@ -2766,7 +3174,7 @@
       (player.fov * Math.PI) / 180,
       canvas.width / canvas.height,
       0.2,
-      1200,
+      2400,
     );
     const camUp = [
       Math.cos(player.yaw) * Math.sin(player.roll),
@@ -3253,6 +3661,31 @@
       0.0,
       1,
     );
+    if (meshes.cairn) {
+      drawPropType(
+        meshes.cairn,
+        "cairns",
+        visChunks,
+        textures.rock.alb,
+        textures.rock.nr,
+        0,
+        0,
+        0.0,
+      );
+    }
+    if (meshes.boulder) {
+      drawPropType(
+        meshes.boulder,
+        "forageables",
+        visChunks,
+        textures.rock.alb,
+        textures.rock.nr,
+        0,
+        0,
+        0.0,
+        6,
+      );
+    }
     drawPropType(
       meshes.aqueductArch,
       "aqueductArches",
@@ -3422,7 +3855,7 @@
       textures.grass,
       null,
       1,
-      34,
+      28,
       0.12,
     );
     drawPropType(
@@ -3432,7 +3865,7 @@
       textures.wildflower,
       null,
       1,
-      34,
+      28,
       0.14,
     );
 
@@ -3655,10 +4088,10 @@
 
     gl.bindVertexArray(emptyVAO);
 
-    // Half-Res 8-Sample SSAO + Depth-Aware Blur
+    // Quarter-Res 8-Sample SSAO + Depth-Aware Blur
     const invProj = invertM4(proj);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.ssaoFBO);
-    gl.viewport(0, 0, hw, hh);
+    gl.viewport(0, 0, qw, qh);
     gl.useProgram(progs.ssao);
     bindTex(progs.ssao, 0, "uDepthTex", fbos.hdrDepth);
     gl.uniformMatrix4fv(uLoc(progs.ssao, "uProj"), false, proj);
@@ -3964,6 +4397,13 @@
     discoveredWaystones.clear();
     attunedRelays.clear();
     discoveredJournal.clear();
+    completedTasks.clear();
+    collectedForage.clear();
+    for (const k in satchel) satchel[k] = 0;
+    playerCairns.length = 0;
+    infusedFires.clear();
+    skippingStones.length = 0;
+    bestStoneSkips = 0;
     subsystems.fill(0);
     targetSubsystems.fill(0);
     provincePower.fill(0);
@@ -3983,6 +4423,7 @@
     }
     syncSubsystemHUD();
     updateJournalTelemetry();
+    updateObjectivePill();
     findDrySpawn();
     updateChunks(99, Infinity);
     drawMinimap(true);
@@ -4065,6 +4506,18 @@
     $("tour-btn").onclick = toggleTour;
     $("journal-btn").onclick = toggleJournal;
     $("story-mode-btn").onclick = toggleStoryMode;
+    if ($("tab-journal")) {
+      $("tab-journal").onclick = () => {
+        journalTab = "journal";
+        renderJournal();
+      };
+    }
+    if ($("tab-satchel")) {
+      $("tab-satchel").onclick = () => {
+        journalTab = "satchel";
+        renderJournal();
+      };
+    }
     $("relic-pill").onclick = toggleJournal;
     $("journal-close").onclick = () =>
       $("journal-modal").classList.remove("open");
@@ -4150,6 +4603,7 @@
       if (e.code === "KeyF") toggleFlight();
       else if (e.code === "KeyL") toggleLantern();
       else if (e.code === "KeyE") attuneWaystone();
+      else if (e.code === "KeyR") triggerWorldPlay();
       else if (e.code === "KeyG") startSwoopToLandmark();
       else if (e.code === "KeyX") startSwoopToRegion();
       else if (e.code === "KeyV") toggleTour();

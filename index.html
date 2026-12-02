@@ -106,13 +106,42 @@
     #minimap-wrap:hover { border-color: rgba(242, 184, 102, 0.55); }
 
     /* Prompts, Lore & Journal */
+    #objective-pill {
+      position: fixed; top: 52px; left: 16px; max-width: min(360px, 84vw);
+      padding: 6px 12px; border-radius: 999px; background: rgba(10, 16, 22, 0.78);
+      border: 1px solid rgba(94, 234, 212, 0.34); color: #dbe4ef; font-size: 11px;
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      pointer-events: none; z-index: 25; transition: opacity 0.25s;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    #objective-pill b { color: var(--cyan); font-weight: 600; }
+    body.hud-hidden #objective-pill { opacity: 0; }
+
     #interact-prompt {
       position: fixed; bottom: 86px; left: 50%; transform: translateX(-50%) translateY(6px);
       padding: 8px 16px; border-radius: 999px; background: rgba(10, 16, 22, 0.84);
       border: 1px solid rgba(94, 234, 212, 0.5); color: var(--cyan); font-size: 12px; font-weight: 500;
       backdrop-filter: blur(10px); opacity: 0; pointer-events: none; transition: opacity 0.25s, transform 0.25s; z-index: 30;
+      display: flex; flex-direction: column; align-items: center; gap: 5px;
     }
     #interact-prompt.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    #interact-progress-wrap {
+      width: 140px; height: 3px; border-radius: 999px; background: rgba(255,255,255,0.14);
+      overflow: hidden; display: none;
+    }
+    #interact-progress-wrap.active { display: block; }
+    #interact-progress-bar {
+      width: 0%; height: 100%; background: linear-gradient(90deg, var(--cyan), var(--accent));
+      transition: width 0.04s linear;
+    }
+
+    #world-play-prompt {
+      position: fixed; bottom: 126px; left: 50%; transform: translateX(-50%) translateY(4px);
+      padding: 5px 12px; border-radius: 999px; background: rgba(10, 16, 22, 0.78);
+      border: 1px solid rgba(242, 184, 102, 0.42); color: #ffe3b3; font-size: 11px; font-weight: 500;
+      backdrop-filter: blur(10px); opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; z-index: 29;
+    }
+    #world-play-prompt.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
     #toast {
       position: fixed; bottom: 44px; left: 50%; transform: translateX(-50%);
@@ -134,6 +163,17 @@
     #lore-title { font-size: 13px; font-weight: 600; color: var(--cyan); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 2px; }
     #lore-author { font-size: 10.5px; color: var(--accent); letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 6px; }
     #lore-text { font-size: 12px; color: #dbe4ef; font-style: italic; line-height: 1.5; }
+    #lore-hint { font-size: 10px; color: var(--muted); margin-top: 6px; letter-spacing: 0.05em; text-transform: uppercase; }
+    .journal-tabs { display: flex; gap: 6px; padding: 10px 18px 0; border-bottom: 1px solid var(--border); }
+    .journal-tab { padding: 6px 12px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); background: transparent; border: none; border-bottom: 2px solid transparent; cursor: pointer; }
+    .journal-tab.active { color: var(--cyan); border-bottom-color: var(--cyan); }
+    .satchel-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+    .satchel-card { padding: 11px 13px; border-radius: 10px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09); }
+    .satchel-card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+    .satchel-card-head b { font-size: 12px; color: var(--text); }
+    .satchel-count { font-size: 11px; font-weight: 600; color: var(--accent); }
+    .satchel-meta { font-size: 10px; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 4px; }
+    .satchel-note { font-size: 11.5px; color: #cbd5e1; line-height: 1.45; }
 
     /* Discovery Journal Modal */
     #journal-modal {
@@ -357,9 +397,11 @@
   </aside>
 
   <div id="minimap-wrap" class="hud-layer subsystem-offline" title="Click to swoop to nearest landmark"><canvas id="minimap" width="124" height="124"></canvas></div>
+  <div id="objective-pill" class="hud-layer"><b>Objective:</b> Follow the stone aqueduct NE</div>
   <div id="diag-flash"></div>
-  <div id="interact-prompt">Press [E] to Attune Ancient Waystone</div>
-  <div id="lore-banner"><div id="lore-title"></div><div id="lore-author"></div><div id="lore-text"></div></div>
+  <div id="world-play-prompt"></div>
+  <div id="interact-prompt"><span id="interact-text">Press [E] to Attune Ancient Waystone</span><div id="interact-progress-wrap"><div id="interact-progress-bar"></div></div></div>
+  <div id="lore-banner"><div id="lore-title"></div><div id="lore-author"></div><div id="lore-text"></div><div id="lore-hint">Press [J] for full journal entry</div></div>
   <div id="toast"></div>
 
   <div id="journal-modal">
@@ -370,6 +412,10 @@
           <div id="journal-status">Act 1: The Wind-Step Terraces — The Quiet Morning</div>
         </div>
         <button id="journal-close" class="btn" type="button">Close</button>
+      </div>
+      <div class="journal-tabs">
+        <button id="tab-journal" class="journal-tab active" type="button">Journal</button>
+        <button id="tab-satchel" class="journal-tab" type="button">Field Satchel</button>
       </div>
       <div id="journal-list"></div>
     </div>
