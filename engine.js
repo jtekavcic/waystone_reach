@@ -10,6 +10,7 @@
     CHUNK_SIZE,
     ISLAND,
     PROP_TYPES,
+    KEEPSAKE_ITEMS,
     discoveredWaystones,
     attunedRelays,
     discoveredJournal,
@@ -320,10 +321,10 @@
     "The Spires Waystone is silent. Clear rime ice from the two wind-vanes and wake the ridge singing stone.",
   ];
   const COTTAGE_DOOR_NOTES = [
-    "Latched neatly from the outside. Through the dusty glass, chairs are tucked beneath the table.",
-    "Barred tight against the frost. A copper kettle sits dry on a cold stove inside.",
-    "Sealed with waxed cord—whoever lived here expected to come back.",
-    "The shutters are bolted shut. Nothing inside is disturbed.",
+    "Latched neatly outside; chairs sit tucked beneath a dusty table.",
+    "Barred against frost; a dry copper kettle rests on a cold stove.",
+    "Sealed with waxed cord—whoever lived here meant to return.",
+    "Shutters bolted tight. Nothing inside is disturbed.",
   ];
   let visualUnlockedStage = 0.0;
   let boundaryMist = 0.0;
@@ -405,6 +406,36 @@
     sea_glass: 0,
     alpine_thyme: 0,
   };
+  const TOOL_ORDER = [
+    "white_aster",
+    "malachite_shard",
+    "sea_glass",
+    "alpine_thyme",
+    "river_stone",
+  ];
+  let activeTool = "white_aster";
+  const marbleState = {
+    hasBlue: false,
+    hasGreen: false,
+    pineEchoSeen: false,
+    reunited: false,
+    reunionSite: "cliff",
+  };
+  const mirrorAlign = new Map();
+  const vaneChips = new Map();
+  W.marbleState = marbleState;
+  W.mirrorAlign = mirrorAlign;
+  const buffs = {
+    seaGlassTimer: 0,
+    thymeTimer: 0,
+    malachitePulseTimer: 0,
+  };
+  const windPetals = [];
+  const gustState = { timer: 4.5, active: 0, dirX: 1, dirZ: 0 };
+  const lookBeat = { active: false, yaw: 0, pitch: 0, t: 0, dur: 2.0 };
+  let painterFlash = 0.0;
+  let pulseWaveColor = [1.55, 1.15, 0.42];
+  let ritualHoldTimer = 0;
   const playerCairns = [];
   const infusedFires = new Map();
   const skippingStones = [];
@@ -932,7 +963,11 @@
         ? hs && hs.lit
           ? Math.max(0.02, smoothstep(0, 1, hs.igniteT / 0.6))
           : 0.0
-        : 1.0;
+        : tn.taskKey === "prisms"
+          ? completedTasks.has(tn.id)
+            ? 1.0
+            : (mirrorAlign.get(tn.id) || 0) / (tn.alignSteps || 3)
+          : 1.0;
     for (const ch of chunks.values()) {
       const list = ch.lists[pType];
       const ib = ch.instBufs[pType];
@@ -948,6 +983,17 @@
         gl.bindBuffer(gl.ARRAY_BUFFER, ib.buf);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(list));
       }
+    }
+  }
+  function refreshChalkWallMarble() {
+    const em = marbleState.hasBlue ? 1.0 : 0.0;
+    for (const ch of chunks.values()) {
+      const list = ch.lists.chalkWalls;
+      const ib = ch.instBufs.chalkWalls;
+      if (!list || !list.length || !ib) continue;
+      for (let j = 0; j < list.length; j += 8) list[j + 7] = em;
+      gl.bindBuffer(gl.ARRAY_BUFFER, ib.buf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(list));
     }
   }
   function refreshConduitVisual(relayId) {
@@ -1024,8 +1070,8 @@
       for (const b of distantSkirt.bufs) gl.deleteBuffer(b);
     }
 
-    const step = 30;
-    const outerR = 1800;
+    const step = 36;
+    const outerR = 2400;
     const ox = pcx * CHUNK_SIZE - outerR;
     const oz = pcz * CHUNK_SIZE - outerR;
     const M = Math.round((outerR * 2) / step);
@@ -1189,29 +1235,97 @@
     };
   }
 
-  // ─── Web Audio Procedural Soundscape (Wind, Water, Fire, Thunder, Chimes) ──
+  // ─── Web Audio Procedural Soundscape & Generative Modal Score ─────────────
   let audioCtx = null,
     audioOn = false,
+    musicOn = true,
     windGain = null,
     windFilter = null,
     waterGain = null,
     fireGain = null,
-    droneGain = null,
-    airyGain = null,
     compassGain = null,
-    padGain = null,
-    flightGain = null,
     leavesGain = null,
     leavesFilter = null,
-    noiseStepBuf = null;
+    noiseStepBuf = null,
+    musicBus = null,
+    musicMasterGain = null,
+    musicDelaySend = null;
   let stepDist = 0,
     nearestFireDist = 999,
-    nextBirdTime = 3.5,
-    nextMotifTime = 1.4,
-    motifIdx = 0,
-    crystalStep = 0;
-  const ACT1_MOTIF = [293.66, 329.63, 369.99, 440.0, 493.88, 587.33];
-  const ACT3_CRYSTAL = [880.0, 1174.66, 1318.51, 1479.98, 1760.0];
+    nextBirdTime = 3.5;
+
+  // 4 Biome-Specific Modal Chord Progressions (bass, lush mid voicing, upper scale)
+  const BIOME_SCORES = {
+    terraces: {
+      barSec: 6.4,
+      scale: [293.66, 329.63, 369.99, 415.30, 440.0, 493.88, 554.37, 587.33, 659.25, 739.99, 880.0],
+      chords: [
+        { bass: 73.42, pad: [146.83, 220.0, 277.18, 329.63, 369.99] }, // Dmaj9
+        { bass: 82.41, pad: [146.83, 207.65, 246.94, 329.63] },        // E6/D
+        { bass: 92.50, pad: [185.0, 220.0, 277.18, 329.63, 415.30] },  // F#m11
+        { bass: 110.0, pad: [164.81, 220.0, 246.94, 329.63] },         // Asus2
+      ],
+    },
+    glade: {
+      barSec: 6.8,
+      scale: [277.18, 293.66, 329.63, 369.99, 440.0, 493.88, 554.37, 587.33, 659.25, 739.99, 880.0],
+      chords: [
+        { bass: 92.50, pad: [185.0, 220.0, 277.18, 329.63, 493.88] },  // F#m11
+        { bass: 73.42, pad: [146.83, 220.0, 277.18, 369.99] },         // Dmaj7
+        { bass: 110.0, pad: [164.81, 220.0, 277.18, 493.88] },         // Aadd9
+        { bass: 82.41, pad: [164.81, 220.0, 246.94, 329.63] },         // Esus4
+      ],
+    },
+    bay: {
+      barSec: 7.2,
+      scale: [246.94, 293.66, 329.63, 369.99, 392.0, 440.0, 493.88, 587.33, 659.25, 739.99, 783.99],
+      chords: [
+        { bass: 82.41, pad: [164.81, 196.0, 246.94, 369.99] },         // Em9
+        { bass: 98.00, pad: [146.83, 196.0, 246.94, 369.99] },         // Gmaj7
+        { bass: 110.0, pad: [164.81, 220.0, 277.18, 369.99] },         // A6
+        { bass: 123.47, pad: [146.83, 220.0, 246.94, 329.63] },        // Bm7(11)
+      ],
+    },
+    spires: {
+      barSec: 7.4,
+      scale: [246.94, 277.18, 293.66, 329.63, 369.99, 392.0, 440.0, 493.88, 587.33, 659.25, 739.99],
+      chords: [
+        { bass: 61.74, pad: [146.83, 220.0, 277.18, 369.99] },         // Bm9
+        { bass: 98.00, pad: [146.83, 196.0, 246.94, 329.63] },         // Gmaj13
+        { bass: 82.41, pad: [164.81, 196.0, 246.94, 440.0] },          // Em11
+        { bass: 92.50, pad: [164.81, 220.0, 277.18, 369.99] },         // F#m7
+      ],
+    },
+  };
+  const scoreDirector = {
+    chordIdx: 0,
+    barTimer: 0.8,
+    silenceTimer: 0,
+    barsRemaining: 3,
+    phraseTimer: 1.6,
+    phraseStep: 0,
+    phraseQueue: [],
+    lastBiome: "terraces",
+  };
+
+  function createReverbIR(ctx, dur = 3.2, decay = 2.8) {
+    const sr = ctx.sampleRate;
+    const len = Math.floor(sr * dur);
+    const ir = ctx.createBuffer(2, len, sr);
+    const preDelay = Math.floor(sr * 0.026);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = ir.getChannelData(ch);
+      let lp = 0;
+      for (let i = preDelay; i < len; i++) {
+        const t = (i - preDelay) / (len - preDelay);
+        const env = Math.pow(1 - t, decay) * Math.min(1, (i - preDelay) / (sr * 0.04));
+        const raw = (Math.random() * 2 - 1) * env;
+        lp = lp * 0.68 + raw * 0.32;
+        data[i] = lp * 0.65;
+      }
+    }
+    return ir;
+  }
 
   function initAudio() {
     if (audioCtx) return;
@@ -1229,7 +1343,7 @@
       b2 = 0.95 * b2 + w * 0.048;
       data[i] = (b0 + b1 + b2 + w * 0.018) * 1.4;
     }
-    // Reusable short white-noise buffer for surface-aware footsteps
+    // Reusable short white-noise buffer for surface-aware footsteps & felt hammer
     const stepLen = Math.floor(audioCtx.sampleRate * 0.16);
     noiseStepBuf = audioCtx.createBuffer(1, stepLen, audioCtx.sampleRate);
     const stepData = noiseStepBuf.getChannelData(0);
@@ -1288,7 +1402,6 @@
     waterSrc.start();
 
     fireGain = mkBed("highpass", 1450, 0.9).g;
-    airyGain = mkBed("bandpass", 1650, 0.7).g;
 
     // Rustling leaves high-bandpass shimmer bed
     const leaves = mkBed("bandpass", 2800, 1.35);
@@ -1302,102 +1415,79 @@
     leavesLfoG.connect(leavesFilter.frequency);
     leavesLfo.start();
 
-    // Act 1 Low Harmonic Drone (D2 + A2, pure sine + slow 0.06 Hz breathing LFO)
-    const droneFlt = audioCtx.createBiquadFilter();
-    droneFlt.type = "lowpass";
-    droneFlt.frequency.value = 185;
-    const droneBreath = audioCtx.createGain();
-    droneBreath.gain.value = 0.775;
-    const droneLfo = audioCtx.createOscillator(),
-      droneLfoG = audioCtx.createGain();
-    droneLfo.frequency.value = 0.06;
-    droneLfoG.gain.value = 0.225;
-    droneLfo.connect(droneLfoG);
-    droneLfoG.connect(droneBreath.gain);
-    droneLfo.start();
-    droneGain = audioCtx.createGain();
-    droneGain.gain.value = 0;
-    droneFlt.connect(droneBreath);
-    droneBreath.connect(droneGain);
-    droneGain.connect(audioCtx.destination);
-    for (const [f, tp] of [
-      [73.42, "sine"],
-      [110.0, "sine"],
-    ]) {
-      const osc = audioCtx.createOscillator();
-      osc.type = tp;
-      osc.frequency.value = f;
-      osc.connect(droneFlt);
-      osc.start();
-    }
+    // Master Music Bus: Dry + Stereo Convolution Reverb + Dotted-Eighth Tape Delay + Gentle Limiter
+    const comp = audioCtx.createDynamicsCompressor();
+    comp.threshold.value = -14;
+    comp.knee.value = 18;
+    comp.ratio.value = 3.2;
+    comp.attack.value = 0.015;
+    comp.release.value = 0.25;
+    comp.connect(audioCtx.destination);
 
-    // Diegetic Audio Compass (slightly detuned harmonic hum)
+    musicMasterGain = audioCtx.createGain();
+    musicMasterGain.gain.value = musicOn ? 0.92 : 0.0;
+    musicMasterGain.connect(comp);
+
+    musicBus = audioCtx.createGain();
+    musicBus.gain.value = 1.0;
+
+    const dryGain = audioCtx.createGain();
+    dryGain.gain.value = 0.56;
+    musicBus.connect(dryGain);
+    dryGain.connect(musicMasterGain);
+
+    const reverbNode = audioCtx.createConvolver();
+    reverbNode.buffer = createReverbIR(audioCtx, 3.2, 2.8);
+    const revWet = audioCtx.createGain();
+    revWet.gain.value = 0.62;
+    musicBus.connect(reverbNode);
+    reverbNode.connect(revWet);
+    revWet.connect(musicMasterGain);
+
+    // Stereo tape echo (380ms L / 570ms R) damped at 1750Hz
+    musicDelaySend = audioCtx.createGain();
+    musicDelaySend.gain.value = 0.34;
+    const delayL = audioCtx.createDelay(1.0);
+    const delayR = audioCtx.createDelay(1.0);
+    delayL.delayTime.value = 0.38;
+    delayR.delayTime.value = 0.57;
+    const delLP = audioCtx.createBiquadFilter();
+    delLP.type = "lowpass";
+    delLP.frequency.value = 1750;
+    const fbL = audioCtx.createGain();
+    const fbR = audioCtx.createGain();
+    fbL.gain.value = 0.24;
+    fbR.gain.value = 0.22;
+    const delMerge = audioCtx.createChannelMerger(2);
+    const delOut = audioCtx.createGain();
+    delOut.gain.value = 0.38;
+    musicDelaySend.connect(delLP);
+    delLP.connect(delayL);
+    delLP.connect(delayR);
+    delayL.connect(fbR);
+    fbR.connect(delayR);
+    delayR.connect(fbL);
+    fbL.connect(delayL);
+    delayL.connect(delMerge, 0, 0);
+    delayR.connect(delMerge, 0, 1);
+    delMerge.connect(delOut);
+    delOut.connect(reverbNode);
+    delOut.connect(musicMasterGain);
+
+    // Diegetic Audio Compass (soft warm harmonic shimmer, zero beating dissonance)
     const compFlt = audioCtx.createBiquadFilter();
     compFlt.type = "bandpass";
-    compFlt.frequency.value = 300;
-    compFlt.Q.value = 2.2;
+    compFlt.frequency.value = 440;
+    compFlt.Q.value = 3.2;
     compassGain = audioCtx.createGain();
     compassGain.gain.value = 0;
     compFlt.connect(compassGain);
-    compassGain.connect(audioCtx.destination);
-    for (const f of [293.66, 295.4]) {
+    compassGain.connect(reverbNode);
+    for (const f of [293.66, 440.0]) {
       const osc = audioCtx.createOscillator();
       osc.type = "sine";
       osc.frequency.value = f;
       osc.connect(compFlt);
-      osc.start();
-    }
-
-    // Act 2 (optical): Soft slow-breathing warm synth pad (detuned triangle/sine fifths)
-    const padFlt = audioCtx.createBiquadFilter();
-    padFlt.type = "lowpass";
-    padFlt.frequency.value = 620;
-    padFlt.Q.value = 0.7;
-    const padLfo = audioCtx.createOscillator();
-    const padLfoG = audioCtx.createGain();
-    padLfo.frequency.value = 0.08;
-    padLfoG.gain.value = 180;
-    padLfo.connect(padLfoG);
-    padLfoG.connect(padFlt.frequency);
-    padLfo.start();
-    padGain = audioCtx.createGain();
-    padGain.gain.value = 0;
-    padFlt.connect(padGain);
-    padGain.connect(audioCtx.destination);
-    for (const [f, tp, det] of [
-      [146.83, "triangle", -5],
-      [146.83, "sine", 5],
-      [220.0, "triangle", -4],
-      [220.0, "sine", 6],
-    ]) {
-      const osc = audioCtx.createOscillator();
-      osc.type = tp;
-      osc.frequency.value = f;
-      osc.detune.value = det;
-      osc.connect(padFlt);
-      osc.start();
-    }
-
-    // Act 4 (flight): Subtle resonant upper-harmonic chordal swell
-    const flightFlt = audioCtx.createBiquadFilter();
-    flightFlt.type = "lowpass";
-    flightFlt.frequency.value = 1800;
-    flightFlt.Q.value = 0.6;
-    flightGain = audioCtx.createGain();
-    flightGain.gain.value = 0;
-    flightFlt.connect(flightGain);
-    flightGain.connect(audioCtx.destination);
-    for (const [f, det] of [
-      [587.33, -3],
-      [739.99, 4],
-      [880.0, -2],
-      [1318.51, 5],
-    ]) {
-      const osc = audioCtx.createOscillator();
-      osc.type = "sine";
-      osc.frequency.value = f;
-      osc.detune.value = det;
-      osc.connect(flightFlt);
       osc.start();
     }
   }
@@ -1407,8 +1497,22 @@
       audioOn = true;
       $("audio-btn").textContent = "Audio: On";
       $("audio-btn").classList.add("cyan-active");
+      if ($("music-btn")) {
+        $("music-btn").textContent = musicOn ? "Music: On" : "Music: Off";
+        $("music-btn").classList.toggle("cyan-active", musicOn);
+      }
     }
     if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+  }
+  function makePanDest(pan = 0) {
+    if (!audioCtx || !musicBus) return null;
+    if (audioCtx.createStereoPanner) {
+      const p = audioCtx.createStereoPanner();
+      p.pan.value = clamp(pan, -0.85, 0.85);
+      p.connect(musicBus);
+      return p;
+    }
+    return musicBus;
   }
   function playTone(freq, dur, vol, type = "sine") {
     if (!audioOn || !audioCtx) return;
@@ -1417,68 +1521,301 @@
       g = audioCtx.createGain();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, t);
-    g.gain.setValueAtTime(vol, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.01);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     osc.connect(g);
-    g.connect(audioCtx.destination);
+    g.connect(musicBus || audioCtx.destination);
     osc.start(t);
-    osc.stop(t + dur);
+    osc.stop(t + dur + 0.02);
   }
-  function playPluckedNote(freq, vol) {
-    if (!audioOn || !audioCtx) return;
-    const t = audioCtx.currentTime,
-      osc = audioCtx.createOscillator(),
+  // 1. Warm Felt Piano (soft hammer thud + fundamental + warm 2nd/3rd harmonics + velocity LP)
+  function playFeltPiano(freq, dur = 3.2, vol = 0.045, pan = 0) {
+    if (!audioOn || !audioCtx || !musicBus) return;
+    const t = audioCtx.currentTime;
+    const dest = makePanDest(pan);
+    const flt = audioCtx.createBiquadFilter();
+    flt.type = "lowpass";
+    flt.frequency.setValueAtTime(Math.min(3400, freq * 4.4), t);
+    flt.frequency.exponentialRampToValueAtTime(Math.max(240, freq * 1.15), t + dur * 0.72);
+    flt.Q.value = 0.65;
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.018);
+    g.gain.exponentialRampToValueAtTime(vol * 0.34, t + 0.48);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    flt.connect(g);
+    g.connect(dest);
+    for (const [mult, amp, tp, det] of [
+      [1.0, 1.0, "sine", -2],
+      [1.0, 0.42, "triangle", 3],
+      [2.0, 0.24, "sine", 1],
+      [3.0, 0.07, "sine", -1],
+    ]) {
+      const osc = audioCtx.createOscillator(),
+        og = audioCtx.createGain();
+      osc.type = tp;
+      osc.frequency.setValueAtTime(freq * mult, t);
+      osc.detune.setValueAtTime(det, t);
+      og.gain.value = amp;
+      osc.connect(og);
+      og.connect(flt);
+      osc.start(t);
+      osc.stop(t + dur + 0.04);
+    }
+    if (noiseStepBuf) {
+      const nSrc = audioCtx.createBufferSource();
+      nSrc.buffer = noiseStepBuf;
+      const nFlt = audioCtx.createBiquadFilter();
+      nFlt.type = "bandpass";
+      nFlt.frequency.value = Math.min(1100, freq * 1.4);
+      nFlt.Q.value = 1.8;
+      const ng = audioCtx.createGain();
+      ng.gain.setValueAtTime(vol * 0.28, t);
+      ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.032);
+      nSrc.connect(nFlt);
+      nFlt.connect(ng);
+      ng.connect(dest);
+      nSrc.start(t);
+      nSrc.stop(t + 0.04);
+    }
+  }
+  // 2. Slow-Breathing Warm Bowed Strings / Cello Pad (tracks live chord progression)
+  function playStringSwell(freqs, dur = 6.2, vol = 0.022) {
+    if (!audioOn || !audioCtx || !musicBus) return;
+    const t = audioCtx.currentTime;
+    const flt = audioCtx.createBiquadFilter();
+    flt.type = "lowpass";
+    flt.frequency.setValueAtTime(420, t);
+    flt.frequency.linearRampToValueAtTime(980, t + dur * 0.42);
+    flt.frequency.linearRampToValueAtTime(380, t + dur);
+    flt.Q.value = 0.6;
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + Math.min(2.1, dur * 0.34));
+    g.gain.setValueAtTime(vol * 0.9, t + dur * 0.56);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    flt.connect(g);
+    g.connect(musicBus);
+    for (let i = 0; i < freqs.length; i++) {
+      const f = freqs[i];
+      for (const det of [-6, 6]) {
+        const osc = audioCtx.createOscillator(),
+          og = audioCtx.createGain();
+        osc.type = i === 0 ? "triangle" : "sawtooth";
+        osc.frequency.setValueAtTime(f, t);
+        osc.detune.setValueAtTime(det, t);
+        og.gain.value = (i === 0 ? 0.55 : 0.22) / freqs.length;
+        osc.connect(og);
+        og.connect(flt);
+        osc.start(t);
+        osc.stop(t + dur + 0.05);
+      }
+    }
+  }
+  // 3. Nylon Harp / Acoustic Pluck (routed through stereo tape delay & reverb)
+  function playHarpPluck(freq, dur = 2.4, vol = 0.036, pan = 0) {
+    if (!audioOn || !audioCtx || !musicBus) return;
+    const t = audioCtx.currentTime;
+    const dest = makePanDest(pan);
+    const osc = audioCtx.createOscillator(),
+      ov = audioCtx.createOscillator(),
       flt = audioCtx.createBiquadFilter(),
       g = audioCtx.createGain();
     osc.type = "triangle";
     osc.frequency.setValueAtTime(freq, t);
-    flt.type = "lowpass";
-    flt.frequency.setValueAtTime(freq * 5.2, t);
-    flt.frequency.exponentialRampToValueAtTime(freq * 1.15, t + 1.45);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.95);
-    osc.connect(flt);
-    flt.connect(g);
-    g.connect(audioCtx.destination);
-    osc.start(t);
-    osc.stop(t + 2.0);
-    // Subtle 2nd-harmonic shimmer so the plucked melody leads clearly
-    const ov = audioCtx.createOscillator(),
-      og = audioCtx.createGain();
     ov.type = "sine";
     ov.frequency.setValueAtTime(freq * 2.0, t);
-    og.gain.setValueAtTime(0.0001, t);
-    og.gain.linearRampToValueAtTime(vol * 0.16, t + 0.01);
-    og.gain.exponentialRampToValueAtTime(0.0001, t + 0.44);
-    ov.connect(og);
-    og.connect(audioCtx.destination);
-    ov.start(t);
-    ov.stop(t + 0.46);
-  }
-  function playCrystalPluck(freq, vol) {
-    if (!audioOn || !audioCtx) return;
-    const t = audioCtx.currentTime,
-      osc = audioCtx.createOscillator(),
-      g = audioCtx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(freq, t);
+    flt.type = "lowpass";
+    flt.frequency.setValueAtTime(freq * 5.8, t);
+    flt.frequency.exponentialRampToValueAtTime(Math.max(260, freq * 1.1), t + dur * 0.65);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.25);
-    osc.connect(g);
-    g.connect(audioCtx.destination);
+    g.gain.linearRampToValueAtTime(vol, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const ovG = audioCtx.createGain();
+    ovG.gain.value = 0.22;
+    osc.connect(flt);
+    ov.connect(ovG);
+    ovG.connect(flt);
+    flt.connect(g);
+    g.connect(dest);
+    if (musicDelaySend) g.connect(musicDelaySend);
     osc.start(t);
-    osc.stop(t + 1.3);
+    ov.start(t);
+    osc.stop(t + dur + 0.03);
+    ov.stop(t + dur + 0.03);
+  }
+  // 4. Expressive Breathy Wooden Flute (delayed vibrato + subtle breath chiff)
+  function playAirFlute(freq, dur = 2.6, vol = 0.026, pan = 0) {
+    if (!audioOn || !audioCtx || !musicBus) return;
+    const t = audioCtx.currentTime;
+    const dest = makePanDest(pan);
+    const car = audioCtx.createOscillator(),
+      h2 = audioCtx.createOscillator(),
+      vib = audioCtx.createOscillator(),
+      vibG = audioCtx.createGain(),
+      g = audioCtx.createGain();
+    car.type = "sine";
+    car.frequency.setValueAtTime(freq * 0.985, t);
+    car.frequency.exponentialRampToValueAtTime(freq, t + 0.14);
+    h2.type = "sine";
+    h2.frequency.setValueAtTime(freq * 2.0, t);
+    vib.frequency.value = 4.8;
+    vibG.gain.setValueAtTime(0.0, t);
+    vibG.gain.linearRampToValueAtTime(freq * 0.009, t + 0.55);
+    vib.connect(vibG);
+    vibG.connect(car.frequency);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.24);
+    g.gain.setValueAtTime(vol * 0.88, t + dur * 0.65);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const h2G = audioCtx.createGain();
+    h2G.gain.value = 0.14;
+    car.connect(g);
+    h2.connect(h2G);
+    h2G.connect(g);
+    g.connect(dest);
+    if (musicDelaySend) g.connect(musicDelaySend);
+    car.start(t);
+    h2.start(t);
+    vib.start(t);
+    car.stop(t + dur + 0.04);
+    h2.stop(t + dur + 0.04);
+    vib.stop(t + dur + 0.04);
+  }
+  function updateMusicScore(dt, speed, regId) {
+    if (!audioOn || !audioCtx || !musicOn || !musicBus) return;
+    const songMix = storyMode ? subsystems[0] : 1.0;
+    const opticalMix = storyMode ? subsystems[1] : 1.0;
+    const telemMix = storyMode ? subsystems[2] : 1.0;
+    const flightMix = storyMode ? subsystems[3] : 1.0;
+    const prog = BIOME_SCORES[regId] || BIOME_SCORES.terraces;
+
+    if (scoreDirector.lastBiome !== regId) {
+      scoreDirector.lastBiome = regId;
+      scoreDirector.chordIdx = 0;
+    }
+
+    // Breathing silence between musical passages so nature stays present
+    if (scoreDirector.silenceTimer > 0) {
+      scoreDirector.silenceTimer -= dt;
+      return;
+    }
+
+    // Advance harmonic chord progression
+    scoreDirector.barTimer -= dt;
+    if (scoreDirector.barTimer <= 0) {
+      if (scoreDirector.barsRemaining <= 0) {
+        scoreDirector.silenceTimer = songMix > 0.3 ? 6.5 + Math.random() * 6.5 : 10.0 + Math.random() * 6.0;
+        scoreDirector.barsRemaining = 2 + Math.floor(Math.random() * 3);
+        return;
+      }
+      scoreDirector.barsRemaining--;
+      scoreDirector.chordIdx = (scoreDirector.chordIdx + 1) % prog.chords.length;
+      const chord = prog.chords[scoreDirector.chordIdx];
+      scoreDirector.barTimer = prog.barSec;
+
+      // Grounding bass piano note on bar downbeat
+      const baseVol = songMix > 0.3 ? 0.038 : 0.022;
+      playFeltPiano(chord.bass * 2.0, prog.barSec * 0.92, baseVol, -0.25);
+
+      // Act 2+: Warm bowed string ensemble swells through live chord voicings
+      if (opticalMix > 0.2) {
+        playStringSwell(chord.pad, prog.barSec * 0.96, opticalMix * 0.022);
+      }
+
+      // Queue a composed 3-to-5 note lyrical motif over this bar
+      const scale = prog.scale;
+      const rootIdx = Math.floor(Math.random() * Math.max(1, scale.length - 4));
+      const shape = Math.random() < 0.5 ? [0, 2, 4, 3] : [0, 1, 3, 5, 4];
+      const count = songMix > 0.3 ? shape.length : 2;
+      scoreDirector.phraseQueue = [];
+      let accum = 0.75 + Math.random() * 0.45;
+      for (let k = 0; k < count; k++) {
+        const noteFreq = scale[(rootIdx + shape[k]) % scale.length];
+        const stepDur = k === count - 1 ? 1.45 : 0.55 + Math.random() * 0.55;
+        scoreDirector.phraseQueue.push({
+          delay: accum,
+          freq: noteFreq,
+          pan: (k / Math.max(1, count - 1) - 0.5) * 0.7,
+          vel: k === 0 || k === count - 1 ? 1.0 : 0.76,
+        });
+        accum += stepDur;
+      }
+      scoreDirector.phraseTimer = 0;
+      scoreDirector.phraseStep = 0;
+    }
+
+    // Dispatch queued notes in the active lyrical phrase
+    if (scoreDirector.phraseStep < scoreDirector.phraseQueue.length) {
+      scoreDirector.phraseTimer += dt;
+      const nxt = scoreDirector.phraseQueue[scoreDirector.phraseStep];
+      if (scoreDirector.phraseTimer >= nxt.delay) {
+        scoreDirector.phraseStep++;
+        const sprinting = !player.flying && speed > 7.5;
+        if (songMix > 0.3) {
+          if (Math.random() < 0.55 || telemMix > 0.3) {
+            playHarpPluck(
+              nxt.freq,
+              2.6,
+              (0.028 + telemMix * 0.01) * nxt.vel,
+              nxt.pan,
+            );
+          }
+          if (scoreDirector.phraseStep % 2 === 1) {
+            playFeltPiano(nxt.freq * 0.5, 3.0, 0.032 * nxt.vel, -nxt.pan * 0.6);
+          }
+          // Act 4 / Flight: soaring wooden flute voice on phrase peaks
+          if (
+            (flightMix > 0.4 || player.flying || sprinting) &&
+            scoreDirector.phraseStep === scoreDirector.phraseQueue.length
+          ) {
+            playAirFlute(nxt.freq, 2.7, 0.022 * Math.max(0.55, flightMix), nxt.pan);
+          }
+        } else {
+          // Quiet pre-Waystone morning: lonely sparse felt piano notes
+          playFeltPiano(nxt.freq, 3.6, 0.024 * nxt.vel, nxt.pan);
+        }
+      }
+    }
   }
   function playWindChimeChord() {
-    [293.66, 369.99, 440.0, 587.33, 739.99, 880.0].forEach((f, i) =>
-      setTimeout(() => playTone(f, 1.8, 0.036, "sine"), i * 115),
+    const notes = [293.66, 369.99, 440.0, 554.37, 659.25, 880.0];
+    notes.forEach((f, i) =>
+      setTimeout(() => {
+        playHarpPluck(f, 2.8, 0.042, (i / 5 - 0.5) * 0.8);
+        if (i === 0 || i === 3) playFeltPiano(f * 0.5, 3.6, 0.038, 0);
+      }, i * 110),
     );
   }
   function playDiscoveryChime() {
-    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
-      setTimeout(() => playTone(f, 0.85, 0.06, "triangle"), i * 95),
+    [440.0, 554.37, 659.25, 880.0].forEach((f, i) =>
+      setTimeout(() => playHarpPluck(f, 2.1, 0.04, (i / 3 - 0.5) * 0.6), i * 95),
+    );
+  }
+  function playMarbleChime(reunion = false) {
+    if (reunion) {
+      const seq = [293.66, 440.0, 554.37, 659.25, 880.0, 1174.66];
+      seq.forEach((f, i) =>
+        setTimeout(() => {
+          playFeltPiano(f * 0.5, 4.2, 0.048, (i / 5 - 0.5) * 0.6);
+          playHarpPluck(f, 3.2, 0.044, -(i / 5 - 0.5) * 0.6);
+        }, i * 160),
+      );
+      setTimeout(() => playAirFlute(880.0, 3.4, 0.028, 0.15), 520);
+      setTimeout(() => playStringSwell([146.83, 220.0, 277.18, 369.99], 5.5, 0.026), 120);
+    } else {
+      [587.33, 739.99, 880.0, 1174.66].forEach((f, i) =>
+        setTimeout(() => playHarpPluck(f, 2.3, 0.038, (i / 3 - 0.5) * 0.7), i * 85),
+      );
+    }
+  }
+  function playSingingStoneChord() {
+    [293.66, 440.0, 554.37, 659.25].forEach((f, i) =>
+      setTimeout(() => {
+        playFeltPiano(f, 3.2, 0.04, (i / 3 - 0.5) * 0.5);
+        playHarpPluck(f * 2.0, 2.2, 0.026, -(i / 3 - 0.5) * 0.5);
+      }, i * 90),
     );
   }
   function playThunderRumble() {
@@ -1810,31 +2147,8 @@
       }
     }
     const songMix = storyMode ? subsystems[0] : 1.0;
-    const opticalMix = storyMode ? subsystems[1] : 1.0;
-    const telemMix = storyMode ? subsystems[2] : 1.0;
-    const flightMix = storyMode ? subsystems[3] : 1.0;
 
-    if (droneGain) droneGain.gain.setTargetAtTime(songMix * 0.022, now, 0.3);
-    if (airyGain)
-      airyGain.gain.setTargetAtTime(
-        songMix * (0.011 + clamp(speed * 0.0014, 0, 0.016)),
-        now,
-        0.25,
-      );
-    if (padGain)
-      padGain.gain.setTargetAtTime(
-        opticalMix * 0.024 * (0.78 + 0.22 * Math.sin(simTime * 0.35)),
-        now,
-        0.35,
-      );
-    if (flightGain) {
-      const altFactor = player.flying
-        ? clamp(smoothstep(4.0, 58.0, player.y), 0.12, 1.0)
-        : 0.0;
-      flightGain.gain.setTargetAtTime(flightMix * altFactor * 0.026, now, 0.35);
-    }
-
-    // Diegetic Audio Compass: soft detuned hum when facing <= 25 deg of nearest active task, unattuned relay, or locked waystone within 140m
+    // Diegetic Audio Compass: soft warm harmonic breath when facing <= 25 deg of nearest active task/stone/waystone within 220m
     if (compassGain) {
       let compTarget = 0;
       if (songMix > 0.05) {
@@ -1846,14 +2160,14 @@
         if (guidance && guidance.kind === "task" && guidance.nodes.length) {
           for (const tn of guidance.nodes) {
             const d = Math.hypot(tn.x - player.x, tn.z - player.z);
-            if (d <= 140 && (!candT || d < candT.dist)) candT = { ...tn, dist: d };
+            if (d <= 220 && (!candT || d < candT.dist)) candT = { ...tn, dist: d };
           }
         }
         const nr = getNearestRelay(player.x, player.z, true);
         const nw = getNearestWaystone(player.x, player.z, true);
-        const candR = nr && nr.dist <= 140 ? nr : null;
+        const candR = nr && nr.dist <= 220 ? nr : null;
         let candW = null;
-        if (nw && nw.dist <= 140) {
+        if (nw && nw.dist <= 220) {
           const wsNode = wg.nodeById[nw.nodeId || nw.id];
           const reqRelays = wsNode
             ? getProvinceRelays(wg, wsNode.province)
@@ -1875,36 +2189,16 @@
             compTarget =
               songMix *
               smoothstep(0.9063, 0.992, dot) *
-              (1.0 - tgt.dist / 140.0) *
-              0.038;
+              (1.0 - tgt.dist / 220.0) *
+              0.022;
           }
         }
       }
-      compassGain.gain.setTargetAtTime(compTarget, now, 0.12);
+      compassGain.gain.setTargetAtTime(compTarget, now, 0.14);
     }
 
-    // Minimal Plucked Acoustic Motif (Act 1) + Crystalline High-Register Arpeggio (Act 3)
-    if (songMix > 0.05 || telemMix > 0.05) {
-      nextMotifTime -= dt * (sprinting ? 1.65 : 1.0);
-      if (nextMotifTime <= 0) {
-        nextMotifTime = sprinting
-          ? 0.95 + Math.random() * 1.1
-          : 2.1 + Math.random() * 2.4;
-        if (songMix > 0.05) {
-          const f = ACT1_MOTIF[motifIdx % ACT1_MOTIF.length];
-          motifIdx += Math.random() < 0.7 ? 1 : 2;
-          playPluckedNote(f, songMix * (sprinting ? 0.056 : 0.038));
-        }
-        if (telemMix > 0.05 && crystalStep++ % 2 === 0) {
-          const baseIdx = Math.floor(Math.random() * ACT3_CRYSTAL.length);
-          const count = Math.random() < 0.5 ? 2 : 3;
-          for (let k = 0; k < count; k++) {
-            const cf = ACT3_CRYSTAL[(baseIdx + k) % ACT3_CRYSTAL.length];
-            setTimeout(() => playCrystalPluck(cf, telemMix * 0.016), k * 115);
-          }
-        }
-      }
-    }
+    // Generative Biome-Aware Modal Score (Felt Piano, Bowed Strings, Nylon Harp & Wooden Flute)
+    updateMusicScore(dt, speed, regId);
 
     nextBirdTime -= dt;
     const birdsUnlocked = !storyMode || subsystems[0] >= 0.5;
@@ -2162,21 +2456,28 @@
     return relays.filter((r) => r.province === province);
   }
   function getTotalJournalCount() {
-    return getWorldGraph().nodes.filter((n) => !!n.journal).length;
+    return (
+      getWorldGraph().nodes.filter((n) => !!n.journal).length +
+      (discoveredJournal.has("marbles_reunited") ? 1 : 0)
+    );
   }
   function getSaveKey() {
-    return `waystone_reach_save_${W.seed}`;
+    return `waystone_reach_save_v3_${W.seed}`;
   }
   function saveProgress() {
     try {
       const payload = {
-        v: 2,
+        v: 3,
         waystones: [...discoveredWaystones.keys()],
         relays: [...attunedRelays],
         journal: [...discoveredJournal.keys()],
         tasks: [...completedTasks],
         forage: [...collectedForage],
         satchel: { ...satchel },
+        activeTool,
+        marbleState: { ...marbleState },
+        mirrorAlign: [...mirrorAlign.entries()],
+        vaneChips: [...vaneChips.entries()],
         cairns: playerCairns.slice(0, 64),
         bestSkips: bestStoneSkips,
         targetSubsystems: [...targetSubsystems],
@@ -2233,7 +2534,26 @@
       if (Array.isArray(data.journal)) {
         for (const jId of data.journal) {
           const n = wg.nodeById[jId];
-          if (n && n.journal) discoveredJournal.set(jId, n.journal);
+          if (n && n.journal) {
+            discoveredJournal.set(jId, n.journal);
+          } else if (jId === "marbles_reunited" && W.JOURNAL_TEMPLATES && W.JOURNAL_TEMPLATES.marbles_reunited) {
+            const tpl = W.JOURNAL_TEMPLATES.marbles_reunited;
+            const rc = wg.reunionCairnPos || { x: -310, y: 29, z: 378 };
+            discoveredJournal.set(jId, {
+              id: jId,
+              order: 21,
+              act: tpl.act,
+              province: tpl.province,
+              author: tpl.author,
+              title: tpl.title,
+              diagnostic: tpl.diagnostic || null,
+              summary: tpl.summary,
+              body: tpl.body,
+              x: rc.x,
+              y: rc.y,
+              z: rc.z,
+            });
+          }
         }
       }
       const sp =
@@ -2288,6 +2608,22 @@
         }
       }
 
+      marbleState.hasBlue = !!(data.marbleState && data.marbleState.hasBlue);
+      marbleState.hasGreen = !!(data.marbleState && data.marbleState.hasGreen);
+      marbleState.pineEchoSeen = !!(data.marbleState && data.marbleState.pineEchoSeen);
+      marbleState.reunited = !!(data.marbleState && data.marbleState.reunited);
+      marbleState.reunionSite =
+        (data.marbleState && data.marbleState.reunionSite) || "cliff";
+
+      mirrorAlign.clear();
+      if (Array.isArray(data.mirrorAlign)) {
+        for (const [k, v] of data.mirrorAlign) mirrorAlign.set(k, v);
+      }
+      vaneChips.clear();
+      if (Array.isArray(data.vaneChips)) {
+        for (const [k, v] of data.vaneChips) vaneChips.set(k, v);
+      }
+
       for (const w of discoveredWaystones.values()) refreshWaystoneVisual(w);
       for (const rId of attunedRelays) {
         const r = wg.nodeById[rId];
@@ -2309,6 +2645,10 @@
           }
         }
       }
+      for (const [mId] of mirrorAlign) {
+        const tn = wg.nodeById[mId];
+        if (tn && !completedTasks.has(mId)) refreshTaskVisual(tn);
+      }
       collectedForage.clear();
       if (Array.isArray(data.forage)) {
         for (const fKey of data.forage) collectedForage.add(fKey);
@@ -2318,6 +2658,9 @@
           data.satchel && Number.isFinite(data.satchel[k])
             ? Math.max(0, Math.floor(data.satchel[k]))
             : 0;
+      }
+      if (data.activeTool && TOOL_ORDER.includes(data.activeTool)) {
+        activeTool = data.activeTool;
       }
       playerCairns.length = 0;
       if (Array.isArray(data.cairns)) {
@@ -2331,6 +2674,8 @@
       visualUnlockedStage = getUnlockedStage();
       boundaryMist = 0.0;
       updateObjectivePill();
+      renderSatchelBar();
+      refreshChalkWallMarble();
 
       syncSubsystemHUD();
       updateJournalTelemetry();
@@ -2345,24 +2690,126 @@
   }
   function recordJournalNode(nodeId, showBanner = true, persist = true) {
     const wg = getWorldGraph();
+    let jEntry = null;
     const node = wg.nodeById[nodeId];
-    if (!node || !node.journal) return false;
+    if (node && node.journal) {
+      jEntry = node.journal;
+    } else if (
+      nodeId === "marbles_reunited" &&
+      W.JOURNAL_TEMPLATES &&
+      W.JOURNAL_TEMPLATES.marbles_reunited
+    ) {
+      const tpl = W.JOURNAL_TEMPLATES.marbles_reunited;
+      const rc = wg.reunionCairnPos || { x: -310, y: 29, z: 378 };
+      jEntry = {
+        id: nodeId,
+        order: 21,
+        act: tpl.act,
+        province: tpl.province,
+        author: tpl.author,
+        title: tpl.title,
+        diagnostic: tpl.diagnostic || null,
+        summary: tpl.summary,
+        body: tpl.body,
+        x: rc.x,
+        y: rc.y,
+        z: rc.z,
+      };
+    }
+    if (!jEntry) return false;
     const isNew = !discoveredJournal.has(nodeId);
     if (isNew) {
-      discoveredJournal.set(nodeId, node.journal);
+      discoveredJournal.set(nodeId, jEntry);
       updateJournalTelemetry();
       updateObjectivePill();
+      if (jEntry.stamp) showDiagFlash(jEntry.stamp, 2600);
       if (persist) saveProgress();
     }
     if (showBanner) {
-      const j = node.journal;
       showLoreBanner(
-        `${String(j.order).padStart(2, "0")}. ${j.title}`,
-        j.summary || j.body,
-        `Act ${j.act} · ${j.author}`,
+        `${String(jEntry.order).padStart(2, "0")}. ${jEntry.title}`,
+        jEntry.summary || jEntry.body,
+        `Act ${jEntry.act} · ${jEntry.author}`,
       );
     }
     return isNew;
+  }
+  function triggerLookBeat(tx, ty, tz, dur = 2.0) {
+    const dx = tx - player.x,
+      dz = tz - player.z;
+    const hDist = Math.hypot(dx, dz) || 1;
+    lookBeat.active = true;
+    lookBeat.t = 0;
+    lookBeat.dur = dur;
+    lookBeat.yaw = Math.atan2(dx, -dz);
+    lookBeat.pitch = clamp(Math.atan2(ty - player.y, hDist), -0.65, 0.55);
+  }
+  function cycleActiveTool(dir = 1) {
+    const available = TOOL_ORDER.filter((id) => (satchel[id] || 0) > 0);
+    if (!available.length) {
+      showToast("Satchel empty — gather flowers, shards, sea glass, thyme, or river stones");
+      return;
+    }
+    const idx = available.indexOf(activeTool);
+    activeTool = available[(idx + dir + available.length) % available.length];
+    renderSatchelBar();
+    const def = W.FORAGE_ITEMS[activeTool];
+    if (def) showToast(`Selected: ${def.name} ([R] to use)`);
+  }
+  function renderSatchelBar() {
+    const bar = $("satchel-bar");
+    if (!bar) return;
+    const TOOL_SHORT = {
+      white_aster: "Aster",
+      malachite_shard: "Malachite",
+      sea_glass: "Sea Glass",
+      alpine_thyme: "Thyme",
+      river_stone: "Stone",
+    };
+    const available = TOOL_ORDER.filter((id) => (satchel[id] || 0) > 0);
+    if (!available.includes(activeTool) && available.length > 0) {
+      activeTool = available[0];
+    }
+    bar.innerHTML = "";
+    for (const id of available) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "satchel-chip" + (id === activeTool ? " active" : "");
+      chip.title = (W.FORAGE_ITEMS[id] && W.FORAGE_ITEMS[id].note) || id;
+      chip.innerHTML = `<span>${TOOL_SHORT[id]}</span><b>×${satchel[id]}</b>`;
+      chip.onclick = () => {
+        activeTool = id;
+        renderSatchelBar();
+        updateWorldPlay(0);
+      };
+      bar.appendChild(chip);
+    }
+    if (marbleState.hasBlue || marbleState.hasGreen) {
+      const mChip = document.createElement("span");
+      mChip.className = "satchel-chip keepsake";
+      mChip.title = marbleState.reunited
+        ? "Sera's Twin Marbles reunited"
+        : marbleState.hasBlue && marbleState.hasGreen
+          ? "Bring both marbles to the Terrace Rim Overlook cairn"
+          : "Sera's Blue Marble — follow its glint";
+      const dots =
+        (marbleState.hasBlue ? '<i class="m-dot blue"></i>' : "") +
+        (marbleState.hasGreen ? '<i class="m-dot green"></i>' : "");
+      mChip.innerHTML = `${dots}<span>${marbleState.reunited ? "Reunited" : "Marbles"}</span>`;
+      bar.appendChild(mChip);
+    }
+    if (buffs.seaGlassTimer > 0) {
+      const b = document.createElement("span");
+      b.className = "satchel-chip buff";
+      b.textContent = `Prism ${Math.ceil(buffs.seaGlassTimer)}s`;
+      bar.appendChild(b);
+    }
+    if (buffs.thymeTimer > 0) {
+      const b = document.createElement("span");
+      b.className = "satchel-chip buff";
+      b.textContent = `Wind ${Math.ceil(buffs.thymeTimer)}s`;
+      bar.appendChild(b);
+    }
   }
   function scheduleIntroLoreBanner(delayMs = 1200) {
     clearTimeout(introBannerTimer);
@@ -2600,7 +3047,15 @@
     if (journalTab === "satchel") {
       const items = Object.values(W.FORAGE_ITEMS || {});
       const totalCarried = Object.values(satchel).reduce((a, b) => a + b, 0);
-      list.innerHTML = `<div class="journal-meta" style="margin-bottom:6px">Carried Items: ${totalCarried} · Cairns Stacked: ${playerCairns.length} · Best Stone Skip: ${bestStoneSkips} ${bestStoneSkips === 1 ? "skip" : "skips"}</div>`;
+      const keepHtml =
+        `<div class="journal-meta" style="margin-bottom:6px">Keepsakes</div>` +
+        `<div class="satchel-grid" style="margin-bottom:12px">` +
+        `<div class="satchel-card"><div class="satchel-card-head"><b>Sera's Blue Marble</b><span class="satchel-count">${marbleState.hasBlue ? "Carried" : "Chalk Wall Cairn"}</span></div><div class="satchel-meta">Act 1 · Keepsake</div><div class="satchel-note">${W.KEEPSAKE_ITEMS.blue_marble.note}</div></div>` +
+        `<div class="satchel-card"><div class="satchel-card-head"><b>Sera's Green Marble</b><span class="satchel-count">${marbleState.reunited ? "Reunited" : marbleState.hasGreen ? "Carried" : "Sea-Stack Eaves"}</span></div><div class="satchel-meta">Act 4 · Keepsake</div><div class="satchel-note">${W.KEEPSAKE_ITEMS.green_marble.note}</div></div>` +
+        `</div>`;
+      list.innerHTML =
+        keepHtml +
+        `<div class="journal-meta" style="margin-bottom:6px">Carried Reagents: ${totalCarried} · Cairns Stacked: ${playerCairns.length} · Best Stone Skip: ${bestStoneSkips} ${bestStoneSkips === 1 ? "skip" : "skips"}</div>`;
       const grid = document.createElement("div");
       grid.className = "satchel-grid";
       for (const it of items) {
@@ -2834,12 +3289,27 @@
       if (isTelemetryOnline()) drawMinimap(true);
     }
     if (pulseWave.active) {
-      pulseWave.radius += dt * 92;
-      pulseWave.intensity = clamp(1.0 - pulseWave.radius / 260, 0, 1);
-      if (pulseWave.radius >= 260) {
+      pulseWave.radius += dt * 125;
+      pulseWave.intensity = clamp(1.0 - pulseWave.radius / 420, 0, 1);
+      if (pulseWave.radius >= 420) {
         pulseWave.active = false;
         pulseWave.intensity = 0;
       }
+    }
+    if (painterFlash > 0) painterFlash = Math.max(0, painterFlash - dt * 0.65);
+    const prevBuffActive = buffs.seaGlassTimer > 0 || buffs.thymeTimer > 0;
+    if (buffs.seaGlassTimer > 0) buffs.seaGlassTimer = Math.max(0, buffs.seaGlassTimer - dt);
+    if (buffs.thymeTimer > 0) buffs.thymeTimer = Math.max(0, buffs.thymeTimer - dt);
+    if (buffs.malachitePulseTimer > 0) buffs.malachitePulseTimer = Math.max(0, buffs.malachitePulseTimer - dt);
+    if (prevBuffActive && buffs.seaGlassTimer <= 0 && buffs.thymeTimer <= 0) renderSatchelBar();
+    if (lookBeat.active && !swoop.active && !tourMode) {
+      lookBeat.t += dt;
+      let dYaw = lookBeat.yaw - player.yaw;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      player.yaw += dYaw * clamp(dt * 3.2, 0, 1);
+      player.pitch = lerp(player.pitch, lookBeat.pitch, clamp(dt * 3.2, 0, 1));
+      if (lookBeat.t >= lookBeat.dur) lookBeat.active = false;
     }
 
     if (swoop.active) {
@@ -2916,6 +3386,7 @@
     if (keys["ArrowLeft"]) keyTurn -= 1.95 * dt;
     if (keys["ArrowRight"]) keyTurn += 1.95 * dt;
     if (keyTurn !== 0) {
+      lookBeat.active = false;
       player.yaw += keyTurn;
       const prevLook = playerLookRadians;
       playerLookRadians += Math.abs(keyTurn);
@@ -2959,7 +3430,8 @@
         lastGovToast = simTime;
         showToast("Your stride feels heavy in the morning chill. Explore the terraces.");
       }
-      const spd = sprintHeld && canSprint ? 10.5 : 5.4;
+      const spdMul = buffs.thymeTimer > 0 ? 1.25 : 1.0;
+      const spd = (sprintHeld && canSprint ? 12.2 : 6.2) * spdMul;
       const len = Math.max(1, Math.hypot(mx, mz));
       player.vx = lerp(
         player.vx,
@@ -2971,6 +3443,29 @@
         ((fwd[2] * mz + right[2] * mx) / len) * (mx || mz ? spd : 0),
         clamp(dt * 10, 0, 1),
       );
+      // Alpine crosswind gusts on Cloud-Crowned Spires ridge before Waystone IV awakens
+      const regNow = getRegionInfo(player.x, player.z);
+      if (
+        regNow.id === "spires" &&
+        player.y > 32 &&
+        !discoveredWaystones.has("act4_spires")
+      ) {
+        gustState.timer -= dt;
+        if (gustState.timer <= 0) {
+          gustState.active = 1.8;
+          gustState.timer = 6.5 + Math.random() * 4.5;
+          const ga = Math.random() * Math.PI * 2;
+          gustState.dirX = Math.cos(ga);
+          gustState.dirZ = Math.sin(ga);
+        }
+        if (gustState.active > 0) {
+          gustState.active -= dt;
+          const gustResist = buffs.thymeTimer > 0 ? 0.2 : 1.0;
+          const gForce = Math.sin(clamp(gustState.active / 1.8, 0, 1) * Math.PI) * 5.2 * gustResist;
+          player.vx += gustState.dirX * gForce * dt * 3.0;
+          player.vz += gustState.dirZ * gForce * dt * 3.0;
+        }
+      }
       if (jumpPressed && player.onGround) {
         player.vy = 6.8;
         player.onGround = false;
@@ -3132,11 +3627,41 @@
         if (dist3 < bestDist3) {
           bestDist3 = dist3;
           const assigned = isTaskAssigned(node);
+          let tPrompt = assigned ? `[E] ${node.actionVerb}` : node.unassignedHint;
+          if (assigned) {
+            if (node.taskKey === "hearths") {
+              tPrompt =
+                satchel.white_aster > 0
+                  ? `[E] Kindle Hearth (White Aster)`
+                  : `Need White Aster (gather nearby)`;
+            } else if (node.taskKey === "prisms") {
+              const step = mirrorAlign.get(node.id) || 0;
+              if (step === 0) {
+                tPrompt =
+                  satchel.malachite_shard > 0
+                    ? `[E] Polish Sun-Mirror (Malachite)`
+                    : `Need Malachite Shard (gather nearby)`;
+              } else {
+                tPrompt = `[E] Align Brass Mirror (${step}/${node.alignSteps || 3})`;
+              }
+            } else if (node.taskKey === "lanterns") {
+              tPrompt =
+                satchel.sea_glass > 0
+                  ? `Hold [E] Focus Lantern (Sea Glass)`
+                  : `Need Tidal Sea Glass (gather nearby)`;
+            } else if (node.taskKey === "anemometers") {
+              const chips = vaneChips.get(node.id) || 0;
+              tPrompt =
+                satchel.alpine_thyme > 0
+                  ? `[E] Thaw Wind-Vane (Alpine Thyme)`
+                  : `[E] Chip Rime Ice (${chips}/3)`;
+            }
+          }
           nextInteract = {
             kind: "task",
             node,
             assigned,
-            prompt: assigned ? `[E] ${node.actionVerb}` : node.unassignedHint,
+            prompt: tPrompt,
           };
         }
       } else if (
@@ -3153,8 +3678,24 @@
             node,
             tasksDone,
             prompt: tasksDone
-              ? `[E] Touch Singing Stone`
+              ? `Hold [E] Wake Singing Stone`
               : STONE_LOCKED_HINTS[node.province] || STONE_LOCKED_HINTS[0],
+          };
+        }
+      } else if (
+        node.id === "relay_1_2" &&
+        attunedRelays.has("relay_1_2") &&
+        marbleState.hasBlue &&
+        !marbleState.pineEchoSeen &&
+        dist < 5.0 &&
+        dy < 5.0
+      ) {
+        if (dist3 < bestDist3) {
+          bestDist3 = dist3;
+          nextInteract = {
+            kind: "pine_echo",
+            node,
+            prompt: `[E] Inspect Pebbles in Mortar`,
           };
         }
       } else if (node.role === "waystone" && dist < 6.2 && dy < 6.0) {
@@ -3180,6 +3721,51 @@
             : WAYSTONE_LOCKED_PROMPTS[node.province] || WAYSTONE_LOCKED_PROMPTS[0];
           nextInteract = { kind: "waystone", node, ready, prompt };
         }
+      }
+    }
+
+    // Sera's Blue Marble (Chalk Wall cairn), Green Marble (Lighthouse gallery) & Twin Reunion
+    if (wg.blueMarblePos && !marbleState.hasBlue) {
+      const bm = wg.blueMarblePos;
+      const bd = Math.hypot(player.x - bm.x, player.z - bm.z);
+      if (bd < 3.6 && Math.abs(player.y - (bm.y + 1.0)) < 3.5) {
+        nextInteract = {
+          kind: "blue_marble",
+          pos: bm,
+          prompt: `[E] Take Sera's Blue Marble`,
+        };
+      }
+    }
+    if (wg.greenMarblePos && !marbleState.hasGreen) {
+      const gm = wg.greenMarblePos;
+      const gd = Math.hypot(player.x - gm.x, player.z - gm.z);
+      if (gd < 4.4 && Math.abs(player.y - (gm.y + 0.8)) < 4.5) {
+        nextInteract = {
+          kind: "green_marble",
+          pos: gm,
+          prompt: `[E] Take Sera's Green Marble`,
+        };
+      }
+    }
+    if (marbleState.hasBlue && marbleState.hasGreen && !marbleState.reunited) {
+      const rc = wg.reunionCairnPos;
+      const bm = wg.blueMarblePos;
+      const dCliff = rc ? Math.hypot(player.x - rc.x, player.z - rc.z) : 999;
+      const dChalk = bm ? Math.hypot(player.x - bm.x, player.z - bm.z) : 999;
+      if (dCliff < 4.5 && Math.abs(player.y - (rc.y + 0.8)) < 4.0) {
+        nextInteract = {
+          kind: "reunite_marbles",
+          site: "cliff",
+          pos: rc,
+          prompt: `[E] Place Sera's Twin Marbles`,
+        };
+      } else if (dChalk < 3.8 && Math.abs(player.y - (bm.y + 1.0)) < 3.5) {
+        nextInteract = {
+          kind: "reunite_marbles",
+          site: "chalk",
+          pos: bm,
+          prompt: `[E] Place Sera's Twin Marbles`,
+        };
       }
     }
 
@@ -3245,18 +3831,29 @@
     if (activeInteract) promptTextEl.textContent = activeInteract.prompt;
     promptEl.classList.toggle("show", !!activeInteract);
 
-    // Hold [E] / Interact ritual for Waystone Awakening (1.35s)
-    if (
+    // Hold [E] / Interact ritual for Waystones (1.35s), Singing Stones (0.85s) & Channel Lanterns (0.75s)
+    const isHoldRelay =
       activeInteract &&
-      activeInteract.kind === "waystone" &&
-      activeInteract.ready &&
+      activeInteract.kind === "relay" &&
+      (!storyMode || activeInteract.tasksDone);
+    const isHoldLantern =
+      activeInteract &&
+      activeInteract.kind === "task" &&
+      activeInteract.assigned &&
+      activeInteract.node.taskKey === "lanterns" &&
+      satchel.sea_glass > 0;
+    const isHoldWaystone =
+      activeInteract && activeInteract.kind === "waystone" && activeInteract.ready;
+    const holdDur = isHoldWaystone ? 1.35 : isHoldRelay ? 0.85 : isHoldLantern ? 0.75 : 0;
+    if (
+      holdDur > 0 &&
       (keys["KeyE"] || touchInteractHeld || gamepadInteractHeld)
     ) {
-      waystoneHoldTimer += dt;
+      ritualHoldTimer += dt;
       progWrap.classList.add("active");
-      progBar.style.width = `${clamp((waystoneHoldTimer / 1.35) * 100, 0, 100)}%`;
-      if (waystoneHoldTimer >= 1.35) {
-        waystoneHoldTimer = 0;
+      progBar.style.width = `${clamp((ritualHoldTimer / holdDur) * 100, 0, 100)}%`;
+      if (ritualHoldTimer >= holdDur) {
+        ritualHoldTimer = 0;
         progWrap.classList.remove("active");
         progBar.style.width = "0%";
         keys["KeyE"] = false;
@@ -3264,7 +3861,7 @@
         attuneWaystone(true);
       }
     } else {
-      waystoneHoldTimer = 0;
+      ritualHoldTimer = 0;
       progWrap.classList.remove("active");
       progBar.style.width = "0%";
     }
@@ -3273,7 +3870,8 @@
   }
 
   function updateWorldPlay(dt) {
-    // Update skipping & tossed river stones physics
+    // Update skipping & tossed river stones physics (+ check frozen wind-vane ice impact!)
+    const wgWp = getWorldGraph();
     for (let i = skippingStones.length - 1; i >= 0; i--) {
       const s = skippingStones[i];
       if (s.settled) {
@@ -3285,6 +3883,27 @@
       s.z += s.vz * dt;
       s.vy -= 12.5 * dt;
       s.y += s.vy * dt;
+      // Check if tossed stone strikes a frozen Act 4 wind-vane mast
+      if (!s.landed) {
+        let hitVane = false;
+        for (const tn of wgWp.nodes) {
+          if (tn.role === "task" && tn.taskKey === "anemometers" && !completedTasks.has(tn.id)) {
+            const vd = Math.hypot(s.x - tn.x, s.z - tn.z);
+            if (vd < 2.1 && Math.abs(s.y - (tn.y + 2.4)) < 2.6) {
+              completedTasks.add(tn.id);
+              refreshTaskVisual(tn);
+              updateObjectivePill();
+              saveProgress();
+              playHarpPluck(659.25, 1.8, 0.04, 0);
+              showToast(`Stone cracked the rime ice off ${tn.title}!`, 3200);
+              skippingStones.splice(i, 1);
+              hitVane = true;
+              break;
+            }
+          }
+        }
+        if (hitVane) continue;
+      }
       const th = getTerrainHeight(s.x, s.z);
       if (s.y <= WATER_LEVEL + 0.05 && th < WATER_LEVEL - 0.05) {
         const nextVy = Math.abs(s.vy) * 0.42;
@@ -3329,7 +3948,21 @@
       }
     }
 
-    // Contextual [R] World Play prompt
+    // Update drifting White Aster Wind-Petals
+    for (let i = windPetals.length - 1; i >= 0; i--) {
+      const p = windPetals[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        windPetals.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.z += p.vz * dt;
+      p.y += (p.vy + Math.sin(simTime * 5.0 + p.phase) * 0.45) * dt;
+      p.yaw += dt * 3.2;
+    }
+
+    // Contextual [R] World Play / Active Satchel Tool prompt
     let nextWP = null;
     const lookX = player.x + Math.sin(player.yaw) * 14;
     const lookZ = player.z - Math.cos(player.yaw) * 14;
@@ -3350,16 +3983,35 @@
     if (nearFire && alchemyItem) {
       const it = W.FORAGE_ITEMS[alchemyItem];
       nextWP = { kind: "alchemy", itemId: alchemyItem, fire: nearFire, prompt: `[R] Toss ${it.name} into Fire` };
-    } else if (satchel.river_stone >= 2 && player.onGround && !player.flying && player.pitch < -0.45 && lookH >= WATER_LEVEL - 0.15) {
-      nextWP = { kind: "cairn", prompt: `[R] Stack Stone Cairn (2 Stones)` };
-    } else if (satchel.river_stone > 0 && !player.flying) {
-      const overWater = lookH < WATER_LEVEL - 0.15;
-      nextWP = {
-        kind: "skip",
-        prompt: overWater
-          ? `[R] Skip River Stone (${satchel.river_stone})`
-          : `[R] Toss River Stone (${satchel.river_stone})`,
-      };
+    } else {
+      // Fall back to first carried item if selected tool is depleted
+      if ((satchel[activeTool] || 0) <= 0) {
+        const avail = TOOL_ORDER.find((id) => (satchel[id] || 0) > 0);
+        if (avail) activeTool = avail;
+      }
+      if ((satchel[activeTool] || 0) > 0) {
+        if (activeTool === "white_aster") {
+          nextWP = { kind: "petals", prompt: `[R] Scatter Wind-Petals (${satchel.white_aster})` };
+        } else if (activeTool === "malachite_shard") {
+          nextWP = { kind: "pulse", prompt: `[R] Resonance Pulse (${satchel.malachite_shard})` };
+        } else if (activeTool === "sea_glass") {
+          nextWP = { kind: "prism", prompt: `[R] Raise Sea-Glass Prism (${satchel.sea_glass})` };
+        } else if (activeTool === "alpine_thyme") {
+          nextWP = { kind: "thyme", prompt: `[R] Crush Thyme: Second-Wind (${satchel.alpine_thyme})` };
+        } else if (activeTool === "river_stone") {
+          if (satchel.river_stone >= 2 && player.onGround && !player.flying && player.pitch < -0.45 && lookH >= WATER_LEVEL - 0.15) {
+            nextWP = { kind: "cairn", prompt: `[R] Stack Wayfinder Cairn (2 Stones)` };
+          } else if (!player.flying) {
+            const overWater = lookH < WATER_LEVEL - 0.15;
+            nextWP = {
+              kind: "skip",
+              prompt: overWater
+                ? `[R] Skip River Stone (${satchel.river_stone})`
+                : `[R] Toss River Stone (${satchel.river_stone})`,
+            };
+          }
+        }
+      }
     }
     activeWorldPlay = nextWP;
     const wpEl = $("world-play-prompt");
@@ -3372,15 +4024,16 @@
   function triggerWorldPlay() {
     if (!activeWorldPlay) return;
     ensureAudioStarted();
-    if (activeWorldPlay.kind === "skip" && satchel.river_stone > 0) {
+    const kind = activeWorldPlay.kind;
+    if (kind === "skip" && satchel.river_stone > 0) {
       satchel.river_stone--;
-      const spd = 15.5;
+      const spd = 16.5;
       skippingStones.push({
         x: player.x + Math.sin(player.yaw) * 1.1,
         y: player.y - 0.35,
         z: player.z - Math.cos(player.yaw) * 1.1,
         vx: Math.sin(player.yaw) * spd,
-        vy: -0.65,
+        vy: -0.45,
         vz: -Math.cos(player.yaw) * spd,
         yaw: player.yaw,
         skips: 0,
@@ -3389,18 +4042,16 @@
         settleTimer: 0,
       });
       playTone(480, 0.08, 0.025, "triangle");
-      saveProgress();
-    } else if (activeWorldPlay.kind === "alchemy") {
+    } else if (kind === "alchemy") {
       const { itemId, fire } = activeWorldPlay;
       if (satchel[itemId] > 0) {
         satchel[itemId]--;
         const fKey = `${Math.round(fire.x)}_${Math.round(fire.z)}`;
         infusedFires.set(fKey, { itemId, timer: 45 });
-        playTone(587.33, 0.4, 0.035, "triangle");
+        playHarpPluck(587.33, 1.4, 0.035, 0);
         showToast(`Embers shimmer with ${W.FORAGE_ITEMS[itemId].name}!`);
-        saveProgress();
       }
-    } else if (activeWorldPlay.kind === "cairn" && satchel.river_stone >= 2) {
+    } else if (kind === "cairn" && satchel.river_stone >= 2) {
       satchel.river_stone -= 2;
       const cx = player.x + Math.sin(player.yaw) * 1.4;
       const cz = player.z - Math.cos(player.yaw) * 1.4;
@@ -3414,18 +4065,134 @@
         ch.instBufs.cairns.count = ch.lists.cairns.length / 8;
       }
       playTone(329.63, 0.25, 0.03, "sine");
-      showToast("Stacked a stone cairn.");
-      saveProgress();
+      showToast("Wayfinder Cairn stacked — marked on your compass & chart.");
+      drawMinimap(true);
+    } else if (kind === "petals" && satchel.white_aster > 0) {
+      satchel.white_aster--;
+      const guidance = getActiveStoryGuidance();
+      let dirX = Math.sin(player.yaw),
+        dirZ = -Math.cos(player.yaw);
+      if (guidance && guidance.nodes && guidance.nodes.length) {
+        let best = null,
+          bestD = Infinity;
+        for (const n of guidance.nodes) {
+          const d = Math.hypot(n.x - player.x, n.z - player.z);
+          if (d < bestD) {
+            bestD = d;
+            best = n;
+          }
+        }
+        if (best && bestD > 1) {
+          dirX = (best.x - player.x) / bestD;
+          dirZ = (best.z - player.z) / bestD;
+        }
+      }
+      for (let i = 0; i < 14; i++) {
+        const spread = (Math.random() - 0.5) * 0.45;
+        const cs = Math.cos(spread),
+          sn = Math.sin(spread);
+        const vx = (dirX * cs - dirZ * sn) * (6.5 + Math.random() * 4.0);
+        const vz = (dirX * sn + dirZ * cs) * (6.5 + Math.random() * 4.0);
+        windPetals.push({
+          x: player.x + (Math.random() - 0.5) * 1.2,
+          y: player.y - 0.25 + (Math.random() - 0.5) * 0.4,
+          z: player.z + (Math.random() - 0.5) * 1.2,
+          vx,
+          vy: 0.7 + Math.random() * 0.65,
+          vz,
+          yaw: Math.random() * 6.28,
+          phase: Math.random() * 6.28,
+          life: 3.4 + Math.random() * 1.2,
+        });
+      }
+      playHarpPluck(739.99, 1.8, 0.032, 0.2);
+      showToast("White aster petals drift into the breeze toward the next spire.");
+    } else if (kind === "pulse" && satchel.malachite_shard > 0) {
+      satchel.malachite_shard--;
+      buffs.malachitePulseTimer = 14.0;
+      pulseWave.active = true;
+      pulseWave.x = player.x;
+      pulseWave.z = player.z;
+      pulseWave.radius = 1.0;
+      pulseWave.intensity = 1.0;
+      pulseWaveColor = [0.22, 1.48, 0.92];
+      playSingingStoneChord();
+      showToast("Malachite Resonance reveals nearby stones and keepsakes.");
+    } else if (kind === "prism" && satchel.sea_glass > 0) {
+      satchel.sea_glass--;
+      buffs.seaGlassTimer = 45.0;
+      if (!lanternOn) toggleLantern();
+      playHarpPluck(880.0, 2.2, 0.036, 0);
+      showToast("Sea-Glass Prism raised — fog-piercing glow for 45s.");
+    } else if (kind === "thyme" && satchel.alpine_thyme > 0) {
+      satchel.alpine_thyme--;
+      buffs.thymeTimer = 30.0;
+      playAirFlute(587.33, 2.2, 0.026, 0);
+      showToast("Alpine Second-Wind — +25% stride & steady mountain footing (30s).");
     }
+    renderSatchelBar();
+    saveProgress();
   }
 
   function attuneWaystone(fromHold = false) {
     if (!activeInteract) return;
     ensureAudioStarted();
     const { kind, node } = activeInteract;
+    const wg = getWorldGraph();
     if (kind === "door") {
       playDoorLatchRattle();
       showToast(COTTAGE_DOOR_NOTES[activeInteract.door.msgIdx], 4800);
+      return;
+    }
+    if (kind === "blue_marble") {
+      marbleState.hasBlue = true;
+      refreshChalkWallMarble();
+      renderSatchelBar();
+      playMarbleChime(false);
+      showToast("Picked up Sera's Blue Marble — it hums faintly toward the woods.", 4200);
+      saveProgress();
+      activeInteract = null;
+      $("interact-prompt").classList.remove("show");
+      return;
+    }
+    if (kind === "green_marble") {
+      marbleState.hasGreen = true;
+      renderSatchelBar();
+      recordJournalNode("cache_lighthouse_roof", true);
+      playMarbleChime(false);
+      showToast("Found Sera's Green Marble beneath the copper eaves!", 4200);
+      saveProgress();
+      activeInteract = null;
+      $("interact-prompt").classList.remove("show");
+      return;
+    }
+    if (kind === "reunite_marbles") {
+      marbleState.reunited = true;
+      marbleState.reunionSite = activeInteract.site || "cliff";
+      renderSatchelBar();
+      recordJournalNode("marbles_reunited", true);
+      const rc = activeInteract.pos || wg.reunionCairnPos;
+      pulseWave.active = true;
+      pulseWave.x = rc.x;
+      pulseWave.z = rc.z;
+      pulseWave.radius = 1.0;
+      pulseWave.intensity = 1.0;
+      pulseWaveColor = [0.48, 1.45, 1.95];
+      playMarbleChime(true);
+      saveProgress();
+      activeInteract = null;
+      $("interact-prompt").classList.remove("show");
+      return;
+    }
+    if (kind === "pine_echo") {
+      marbleState.pineEchoSeen = true;
+      const lh = wg.nodeById.mirror_lighthouse;
+      if (lh) triggerLookBeat(lh.x, lh.y + 18, lh.z, 2.4);
+      playMarbleChime(false);
+      showToast("The blue marble catches a distant emerald glint out on the sea-stack.", 4600);
+      saveProgress();
+      activeInteract = null;
+      $("interact-prompt").classList.remove("show");
       return;
     }
     if (kind === "forage") {
@@ -3435,12 +4202,14 @@
       const slotIdx = Math.round(list[idx + 7]);
       collectedForage.add(`${pCx}_${pCz}_${slotIdx}`);
       satchel[item.id] = (satchel[item.id] || 0) + 1;
+      activeTool = item.id;
       list.splice(idx, 8);
       if (ch.instBufs[listKey]) {
         gl.bindBuffer(gl.ARRAY_BUFFER, ch.instBufs[listKey].buf);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(list), gl.STATIC_DRAW);
         ch.instBufs[listKey].count = list.length / 8;
       }
+      renderSatchelBar();
       playTone(698.46, 0.18, 0.03, "sine");
       showToast(`Gathered ${item.name} (×${satchel[item.id]})`);
       saveProgress();
@@ -3454,19 +4223,82 @@
         showToast(node.unassignedHint);
         return;
       }
-      completedTasks.add(node.id);
       if (node.taskKey === "hearths") {
+        if (satchel.white_aster <= 0) {
+          playTone(130.81, 0.2, 0.03, "sine");
+          showToast("Gather dried White Aster nearby to kindle this hearth.");
+          return;
+        }
+        satchel.white_aster--;
+        completedTasks.add(node.id);
         hearthStates.set(node.id, { lit: true, igniteT: 0, channelWaveT: 0 });
         playHearthIgniteSound();
+      } else if (node.taskKey === "prisms") {
+        const curStep = mirrorAlign.get(node.id) || 0;
+        const maxSteps = node.alignSteps || 3;
+        if (curStep === 0) {
+          if (satchel.malachite_shard <= 0) {
+            playTone(130.81, 0.2, 0.03, "sine");
+            showToast("Gather a Malachite Shard nearby to polish this brass mirror.");
+            return;
+          }
+          satchel.malachite_shard--;
+        }
+        const nextStep = curStep + 1;
+        mirrorAlign.set(node.id, nextStep);
+        const notes = [293.66, 369.99, 440.0];
+        playHarpPluck(notes[Math.min(2, curStep)], 1.6, 0.038, 0);
+        if (nextStep < maxSteps) {
+          refreshTaskVisual(node);
+          renderSatchelBar();
+          saveProgress();
+          showToast(
+            curStep === 0
+              ? `Polished brass mirror! Press [E] again to align toward the Singing Stone (${nextStep}/${maxSteps})`
+              : `Turning brass gimbal (${nextStep}/${maxSteps})`,
+            2800,
+          );
+          return;
+        }
+        completedTasks.add(node.id);
+        playSingingStoneChord();
+      } else if (node.taskKey === "lanterns") {
+        if (satchel.sea_glass <= 0) {
+          playTone(130.81, 0.2, 0.03, "sine");
+          showToast("Gather Tidal Sea Glass along the shore to focus this lantern.");
+          return;
+        }
+        if (!fromHold) {
+          showToast("Hold [E] to focus the sea-glass lens and light the lantern.");
+          return;
+        }
+        satchel.sea_glass--;
+        completedTasks.add(node.id);
+        playSingingStoneChord();
+      } else if (node.taskKey === "anemometers") {
+        if (satchel.alpine_thyme > 0) {
+          satchel.alpine_thyme--;
+          completedTasks.add(node.id);
+          playSingingStoneChord();
+        } else {
+          const chips = (vaneChips.get(node.id) || 0) + 1;
+          vaneChips.set(node.id, chips);
+          playStoneThud();
+          if (chips < 3) {
+            saveProgress();
+            showToast(`Chipped rime ice (${chips}/3) — or gather Alpine Thyme / toss a River Stone!`, 3000);
+            return;
+          }
+          completedTasks.add(node.id);
+          playSingingStoneChord();
+        }
       } else {
-        [329.63, 440.0, 523.25].forEach((f, i) =>
-          setTimeout(() => playTone(f, 0.45, 0.035, "triangle"), i * 70),
-        );
+        completedTasks.add(node.id);
       }
       refreshTaskVisual(node);
+      renderSatchelBar();
       updateObjectivePill();
       saveProgress();
-      const wg = getWorldGraph();
       const tasks = getProvinceTasks(wg, node.province);
       const doneCount = tasks.filter((t) => completedTasks.has(t.id)).length;
       showToast(
@@ -3481,7 +4313,7 @@
     }
     if (kind === "landmark" || kind === "cache") {
       recordJournalNode(node.id, true);
-      playTone(node.role === "cache" ? 659.25 : 587.33, 0.28, 0.03, "triangle");
+      playDiscoveryChime();
       return;
     }
     if (kind === "relay") {
@@ -3490,20 +4322,21 @@
         showToast(STONE_LOCKED_HINTS[node.province] || STONE_LOCKED_HINTS[0]);
         return;
       }
+      if (!fromHold) {
+        showToast("Hold [E] to wake the Singing Stone");
+        return;
+      }
       attunedRelays.add(node.id);
       refreshRelayVisual(node);
       refreshConduitVisual(node.id);
       recordJournalNode(node.id, true);
       updateObjectivePill();
       saveProgress();
-      [293.66, 440.0, 587.33].forEach((f, i) =>
-        setTimeout(() => playTone(f, 0.9, 0.04, "triangle"), i * 85),
-      );
+      playSingingStoneChord();
       activeInteract = null;
       $("interact-prompt").classList.remove("show");
       return;
     }
-    const wg = getWorldGraph();
     const reqRelays = getProvinceRelays(wg, node.province);
     const unattuned = reqRelays.filter((r) => !attunedRelays.has(r.id));
     if (storyMode && unattuned.length > 0) {
@@ -3555,7 +4388,7 @@
     recordJournalNode(node.id, true);
     updateObjectivePill();
     if (node.journal && node.journal.diagnostic) {
-      showDiagFlash(node.journal.diagnostic, 400);
+      showDiagFlash(node.journal.diagnostic, 1600);
     }
     const prov = clamp(node.province ?? 0, 0, 3);
     targetSubsystems[prov] = 1.0;
@@ -3565,6 +4398,23 @@
     pulseWave.z = node.z;
     pulseWave.radius = 1.0;
     pulseWave.intensity = 1.0;
+    pulseWaveColor = [1.55, 1.15, 0.42];
+    if (prov === 1) painterFlash = 1.0;
+    const nextLookTargets = [
+      ISLAND.regions.glade,
+      ISLAND.regions.bay,
+      ISLAND.regions.spires,
+      wg.nodeById.cache_lighthouse_roof,
+    ];
+    const lookTgt = nextLookTargets[prov];
+    if (lookTgt) {
+      triggerLookBeat(
+        lookTgt.x,
+        getTerrainHeight(lookTgt.x, lookTgt.z) + (prov === 3 ? 18 : 10),
+        lookTgt.z,
+        2.3,
+      );
+    }
     if (
       prov === 0 &&
       storyMode &&
@@ -3601,7 +4451,7 @@
 
   function drawMinimap(force = false, now = performance.now()) {
     if (!isTelemetryOnline()) return;
-    const range = player.flying ? 185 : 105;
+    const range = player.flying ? 260 : 160;
     if (
       force ||
       range !== lastMmRange ||
@@ -3696,6 +4546,14 @@
     }
     const nl = getNearestLighthouse(player.x, player.z);
     if (nl) plot(nl.x, nl.z, "#ff7b72", 4.2);
+    for (const c of playerCairns) {
+      plot(c.x, c.z, "#e2e8f0", 2.8, "diamond");
+    }
+    if (marbleState.hasBlue && !marbleState.reunited) {
+      const wgMm = getWorldGraph();
+      const mTgt = !marbleState.hasGreen ? wgMm.greenMarblePos : wgMm.reunionCairnPos;
+      if (mTgt) plot(mTgt.x, mTgt.z, marbleState.hasGreen ? "#60a5fa" : "#34d399", 3.6);
+    }
     const guidance = getActiveStoryGuidance();
     if (guidance && (guidance.kind === "task" || guidance.kind === "relay" || guidance.kind === "assign")) {
       for (const n of guidance.nodes) {
@@ -3779,6 +4637,27 @@
         "#ff7b72",
         true,
       );
+    for (const c of playerCairns) {
+      drawMark(
+        Math.atan2(c.x - player.x, -(c.z - player.z)),
+        "",
+        "#e2e8f0",
+        true,
+        true,
+      );
+    }
+    if (marbleState.hasBlue && !marbleState.reunited) {
+      const wgC = getWorldGraph();
+      const mTgt = !marbleState.hasGreen ? wgC.greenMarblePos : wgC.reunionCairnPos;
+      if (mTgt) {
+        drawMark(
+          Math.atan2(mTgt.x - player.x, -(mTgt.z - player.z)),
+          "",
+          marbleState.hasGreen ? "#60a5fa" : "#34d399",
+          true,
+        );
+      }
+    }
     const guidance = getActiveStoryGuidance();
     if (guidance && (guidance.kind === "task" || guidance.kind === "relay" || guidance.kind === "assign")) {
       for (const n of guidance.nodes) {
@@ -3902,6 +4781,7 @@
     if (uiTimer > 0.3) {
       uiTimer = 0;
       updateRegionHUD();
+      if (buffs.seaGlassTimer > 0 || buffs.thymeTimer > 0) renderSatchelBar();
       $("biome-val").textContent = getBiomeName(
         player.x,
         player.z,
@@ -3941,15 +4821,16 @@
       beacons = [],
       lighthouses = [];
     nearestFireDist = 999;
-    if (lanternOn) {
+    if (lanternOn || buffs.seaGlassTimer > 0) {
       const fx = Math.sin(player.yaw) * 0.9 + Math.cos(player.yaw) * 0.35;
       const fz = -Math.cos(player.yaw) * 0.9 + Math.sin(player.yaw) * 0.35;
+      const prismBoost = buffs.seaGlassTimer > 0 ? 3.4 : 0.0;
       lights.push([
         0,
         camPos[0] + fx,
         camPos[1] - 0.25,
         camPos[2] + fz,
-        3.2 + Math.sin(t * 11.3) * 0.22,
+        3.2 + prismBoost + Math.sin(t * 11.3) * 0.22,
       ]);
     }
     for (const ch of visChunks) {
@@ -3993,12 +4874,14 @@
       }
       if (ch.lists.sunMirrors) {
         for (let j = 0; j < ch.lists.sunMirrors.length; j += 8) {
-          if (ch.lists.sunMirrors[j + 7] < 0.5) {
-            const mx = ch.lists.sunMirrors[j],
-              my = ch.lists.sunMirrors[j + 1],
-              mz = ch.lists.sunMirrors[j + 2];
-            const md2 = (mx - camPos[0]) ** 2 + (mz - camPos[2]) ** 2;
-            if (md2 < 12100) beacons.push([md2, mx, my, mz, 2.0, 9.5, 1.0, 0.45]);
+          const mx = ch.lists.sunMirrors[j],
+            my = ch.lists.sunMirrors[j + 1],
+            mz = ch.lists.sunMirrors[j + 2];
+          const md2 = (mx - camPos[0]) ** 2 + (mz - camPos[2]) ** 2;
+          if (ch.lists.sunMirrors[j + 7] < 0.95) {
+            if (md2 < 22500) beacons.push([md2, mx, my, mz, 2.0, 9.5, 1.0, 0.45]);
+          } else if (md2 < 32400) {
+            beacons.push([md2, mx, my, mz, 2.1, 22.0, 1.0, 0.72]);
           }
         }
       }
@@ -4077,6 +4960,34 @@
           }
         }
       }
+      if (buffs.malachitePulseTimer > 0) {
+        for (const [listKey] of FORAGE_DRAW_DEFS) {
+          const flist = ch.lists[listKey];
+          if (!flist) continue;
+          for (let j = 0; j < flist.length; j += 8) {
+            const fx = flist[j],
+              fy = flist[j + 1],
+              fz = flist[j + 2];
+            const fd2 = (fx - camPos[0]) ** 2 + (fz - camPos[2]) ** 2;
+            if (fd2 < 7225) beacons.push([fd2, fx, fy, fz, 0.15, 3.6, 3.0, 0.42]);
+          }
+        }
+      }
+    }
+    // Sera's Blue/Green Marble Glint beacons
+    const wgB = getWorldGraph();
+    if (!marbleState.hasBlue && wgB.blueMarblePos) {
+      const bm = wgB.blueMarblePos;
+      const bd2 = (bm.x - camPos[0]) ** 2 + (bm.z - camPos[2]) ** 2;
+      if (bd2 < 19600) beacons.push([bd2, bm.x, bm.y, bm.z, 0.05, 4.8, 3.0, 0.46]);
+    } else if (marbleState.hasBlue && !marbleState.hasGreen && wgB.greenMarblePos) {
+      const gm = wgB.greenMarblePos;
+      const gd2 = (gm.x - camPos[0]) ** 2 + (gm.z - camPos[2]) ** 2;
+      if (gd2 < 32400) beacons.push([gd2, gm.x, gm.y, gm.z, 0.05, 7.5, 3.0, 0.55]);
+    } else if (marbleState.hasBlue && marbleState.hasGreen && !marbleState.reunited && wgB.reunionCairnPos) {
+      const rc = wgB.reunionCairnPos;
+      const rd2 = (rc.x - camPos[0]) ** 2 + (rc.z - camPos[2]) ** 2;
+      if (rd2 < 32400) beacons.push([rd2, rc.x, rc.y, rc.z, 0.05, 8.0, 3.0, 0.62]);
     }
     lights.sort((a, b) => a[0] - b[0]);
     chimneys.sort((a, b) => a[0] - b[0]);
@@ -4519,6 +5430,7 @@
       currentAtmo.fogDensity *
       0.34 *
       fogMultiplier *
+      (buffs.seaGlassTimer > 0 ? 0.62 : 1.0) *
       (1 + weatherState.rain * 0.42 + weatherState.snow * 0.35) *
       (1 + boundaryMist * 1.8) *
       clamp(1 - Math.max(0, player.y - 16) * 0.0085, 0.42, 1);
@@ -4582,6 +5494,8 @@
       pulseWave.radius,
       pulseWave.intensity,
     );
+    const locTerrPCol = uLoc(progs.terrain, "uPulseColor");
+    if (locTerrPCol) gl.uniform3fv(locTerrPCol, pulseWaveColor);
     bindTex(progs.terrain, 0, "uSoilAlb", textures.soil.alb);
     bindTex(progs.terrain, 1, "uSoilNR", textures.soil.nr);
     bindTex(progs.terrain, 2, "uRockAlb", textures.rock.alb);
@@ -4633,6 +5547,8 @@
       pulseWave.radius,
       pulseWave.intensity,
     );
+    const locPropPCol = uLoc(progs.prop, "uPulseColor");
+    if (locPropPCol) gl.uniform3fv(locPropPCol, pulseWaveColor);
     bindTex(progs.prop, 2, "uShadowMap", fbos.shTex);
 
     drawPropType(
@@ -4715,6 +5631,79 @@
       gl.drawElementsInstanced(
         gl.TRIANGLES,
         meshes.boulder.count,
+        gl.UNSIGNED_SHORT,
+        0,
+        cnt,
+      );
+    }
+    // Sera's Green Marble (on Lighthouse gallery) & Reunited Twin Marbles
+    if (meshes.glassMarble) {
+      const wgM = getWorldGraph();
+      const mInst = [];
+      if (!marbleState.hasGreen && wgM.greenMarblePos) {
+        const gm = wgM.greenMarblePos;
+        mInst.push(gm.x, gm.y, gm.z, 1.0, 0, 0.85, 0.5, 1.0);
+      }
+      if (marbleState.reunited) {
+        const base =
+          marbleState.reunionSite === "chalk"
+            ? wgM.blueMarblePos
+            : wgM.reunionCairnPos;
+        if (base) {
+          mInst.push(base.x - 0.11, base.y, base.z, 1.0, 0, 0.15, 0.4, 1.0);
+          mInst.push(base.x + 0.11, base.y, base.z + 0.04, 1.0, 0, 0.85, 0.5, 1.0);
+        }
+      }
+      if (mInst.length > 0) {
+        if (!render._marbleBuf) render._marbleBuf = gl.createBuffer();
+        gl.bindVertexArray(meshes.glassMarble.vao);
+        bindTex(progs.prop, 0, "uAlbTex", textures.rock.alb);
+        gl.uniform1i(uLoc(progs.prop, "uHasNR"), 0);
+        gl.uniform1i(uLoc(progs.prop, "uAlphaTest"), 0);
+        gl.uniform1f(uLoc(progs.prop, "uFadeDist"), 0);
+        gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), 0);
+        gl.uniform1i(uLoc(progs.prop, "uMatType"), 15);
+        gl.bindBuffer(gl.ARRAY_BUFFER, render._marbleBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mInst), gl.DYNAMIC_DRAW);
+        bindInstAttribs(render._marbleBuf);
+        gl.drawElementsInstanced(
+          gl.TRIANGLES,
+          meshes.glassMarble.count,
+          gl.UNSIGNED_SHORT,
+          0,
+          mInst.length / 8,
+        );
+      }
+    }
+    // Floating White Aster Wind-Petals ([R] directional breeze)
+    if (windPetals.length > 0 && meshes.windPetal) {
+      if (!render._petalBuf) render._petalBuf = gl.createBuffer();
+      const cnt = Math.min(32, windPetals.length);
+      const arr = new Float32Array(cnt * 8);
+      for (let i = 0; i < cnt; i++) {
+        const p = windPetals[i];
+        arr[i * 8] = p.x;
+        arr[i * 8 + 1] = p.y;
+        arr[i * 8 + 2] = p.z;
+        arr[i * 8 + 3] = 1.0;
+        arr[i * 8 + 4] = p.yaw;
+        arr[i * 8 + 5] = 0.2;
+        arr[i * 8 + 6] = 0.5;
+        arr[i * 8 + 7] = 1.0;
+      }
+      gl.bindVertexArray(meshes.windPetal.vao);
+      bindTex(progs.prop, 0, "uAlbTex", textures.rock.alb);
+      gl.uniform1i(uLoc(progs.prop, "uHasNR"), 0);
+      gl.uniform1i(uLoc(progs.prop, "uAlphaTest"), 0);
+      gl.uniform1f(uLoc(progs.prop, "uFadeDist"), 0);
+      gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), 0);
+      gl.uniform1i(uLoc(progs.prop, "uMatType"), 15);
+      gl.bindBuffer(gl.ARRAY_BUFFER, render._petalBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW);
+      bindInstAttribs(render._petalBuf);
+      gl.drawElementsInstanced(
+        gl.TRIANGLES,
+        meshes.windPetal.count,
         gl.UNSIGNED_SHORT,
         0,
         cnt,
@@ -5408,6 +6397,8 @@
     );
     const locCompSubs = uLoc(progs.composite, "uSubsystems");
     if (locCompSubs) gl.uniform4fv(locCompSubs, effSubs);
+    const locPFlash = uLoc(progs.composite, "uPainterFlash");
+    if (locPFlash) gl.uniform1f(locPFlash, painterFlash);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     if (capturePhotoNextFrame) {
@@ -5623,6 +6614,20 @@
     conduitAnimDirty = false;
     collectedForage.clear();
     for (const k in satchel) satchel[k] = 0;
+    activeTool = "white_aster";
+    marbleState.hasBlue = false;
+    marbleState.hasGreen = false;
+    marbleState.pineEchoSeen = false;
+    marbleState.reunited = false;
+    marbleState.reunionSite = "cliff";
+    mirrorAlign.clear();
+    vaneChips.clear();
+    buffs.seaGlassTimer = 0;
+    buffs.thymeTimer = 0;
+    buffs.malachitePulseTimer = 0;
+    windPetals.length = 0;
+    painterFlash = 0;
+    lookBeat.active = false;
     playerCairns.length = 0;
     infusedFires.clear();
     skippingStones.length = 0;
@@ -5649,6 +6654,8 @@
     syncSubsystemHUD();
     updateJournalTelemetry();
     updateObjectivePill();
+    renderSatchelBar();
+    refreshChalkWallMarble();
     findDrySpawn();
     updateChunks(99, Infinity);
     drawMinimap(true);
@@ -5705,21 +6712,35 @@
       initAudio();
       if (audioCtx.state === "suspended") audioCtx.resume();
       audioOn = !audioOn;
+      const now = audioCtx ? audioCtx.currentTime : 0;
       if (!audioOn && audioCtx) {
-        const now = audioCtx.currentTime;
         windGain.gain.setTargetAtTime(0, now, 0.1);
         waterGain.gain.setTargetAtTime(0, now, 0.1);
         fireGain.gain.setTargetAtTime(0, now, 0.1);
-        if (droneGain) droneGain.gain.setTargetAtTime(0, now, 0.1);
-        if (airyGain) airyGain.gain.setTargetAtTime(0, now, 0.1);
         if (compassGain) compassGain.gain.setTargetAtTime(0, now, 0.1);
-        if (padGain) padGain.gain.setTargetAtTime(0, now, 0.1);
-        if (flightGain) flightGain.gain.setTargetAtTime(0, now, 0.1);
         if (leavesGain) leavesGain.gain.setTargetAtTime(0, now, 0.1);
+        if (musicMasterGain) musicMasterGain.gain.setTargetAtTime(0, now, 0.1);
+      } else if (audioOn && audioCtx && musicMasterGain) {
+        musicMasterGain.gain.setTargetAtTime(musicOn ? 0.92 : 0.0, now, 0.2);
       }
       $("audio-btn").textContent = audioOn ? "Audio: On" : "Audio: Off";
       $("audio-btn").classList.toggle("cyan-active", audioOn);
     };
+    if ($("music-btn")) {
+      $("music-btn").onclick = () => {
+        ensureAudioStarted();
+        musicOn = !musicOn;
+        if (audioCtx && musicMasterGain) {
+          musicMasterGain.gain.setTargetAtTime(
+            musicOn ? 0.92 : 0.0,
+            audioCtx.currentTime,
+            0.25,
+          );
+        }
+        $("music-btn").textContent = musicOn ? "Music: On" : "Music: Off";
+        $("music-btn").classList.toggle("cyan-active", musicOn);
+      };
+    }
 
     $("flight-btn").onclick = toggleFlight;
     $("t-fly").onclick = toggleFlight;
@@ -5906,6 +6927,7 @@
         else if (e.code === "KeyL") toggleLantern();
         else if (e.code === "KeyE") attuneWaystone();
         else if (e.code === "KeyR") triggerWorldPlay();
+        else if (e.code === "KeyQ") cycleActiveTool(1);
         else if (e.code === "KeyG") startSwoopToLandmark();
         else if (e.code === "KeyX") startSwoopToRegion();
         else if (e.code === "KeyV") toggleTour();
@@ -5952,6 +6974,7 @@
       const prevLook = playerLookRadians;
       if (document.pointerLockElement === canvas) {
         if (wakeUp.active) wakeUp.cancelledPitch = true;
+        lookBeat.active = false;
         const dx = clamp(e.movementX || 0, -120, 120);
         const dy = clamp(e.movementY || 0, -120, 120);
         const s = 0.0024 * controlPrefs.sensitivity;
@@ -5960,6 +6983,7 @@
         playerLookRadians += Math.hypot(dx, dy) * s;
       } else if (dragging) {
         if (wakeUp.active) wakeUp.cancelledPitch = true;
+        lookBeat.active = false;
         const dx = e.clientX - lastMX;
         const dy = e.clientY - lastMY;
         const s = 0.0042 * controlPrefs.sensitivity;
@@ -6096,6 +7120,7 @@
               moveStick(t.clientX, t.clientY);
             } else if (t.identifier === lookId) {
               if (wakeUp.active) wakeUp.cancelledPitch = true;
+              lookBeat.active = false;
               const dx = t.clientX - lx;
               const dy = t.clientY - ly;
               player.yaw += dx * s;
@@ -6189,6 +7214,7 @@
     hasLoadedSave = loadProgress();
     updateJournalTelemetry();
     syncSubsystemHUD();
+    renderSatchelBar();
     updateChunks(99, Infinity);
     drawMinimap(true);
     bindUI();

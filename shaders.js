@@ -95,14 +95,14 @@
       float lockG = 1.0 - smoothstep(0.0, 1.0, uUnlockedStage);
       float lockB = 1.0 - smoothstep(1.0, 2.0, uUnlockedStage);
       float lockS = 1.0 - smoothstep(2.0, 3.0, uUnlockedStage);
-      float dGlade = length(vec2(xz.x + 10.0, (xz.y + 15.0) * 1.05));
-      float wGlade = (1.0 - smoothstep(72.0, 148.0, dGlade)) + 0.04 * (1.0 - smoothstep(0.0, 140.0, xz.y));
-      float dBay = length(vec2((xz.x - 228.0) * 0.92, (xz.y - 86.0) * 1.05));
-      float wBay = (1.0 - smoothstep(95.0, 195.0, dBay)) * smoothstep(55.0, 140.0, xz.x);
-      float dCaldera = length(vec2((xz.x + 12.0) * 0.88, (xz.y + 28.0) * 1.05));
-      float wSpires = smoothstep(-25.0, -115.0, xz.y) * smoothstep(105.0, 178.0, dCaldera) * (1.0 - smoothstep(325.0, 420.0, dCaldera));
-      float dTerr = length(vec2((xz.x + 55.0) * 0.85, (xz.y - 175.0) * 0.95));
-      float wTerr = (1.0 - smoothstep(125.0, 255.0, dTerr)) * smoothstep(15.0, 105.0, xz.y) * (1.0 - wBay * 0.85) + 0.04 * smoothstep(-40.0, 120.0, xz.y);
+      float dGlade = length(vec2(xz.x + 15.0, (xz.y + 22.0) * 1.05));
+      float wGlade = (1.0 - smoothstep(108.0, 222.0, dGlade)) + 0.04 * (1.0 - smoothstep(0.0, 210.0, xz.y));
+      float dBay = length(vec2((xz.x - 342.0) * 0.92, (xz.y - 128.0) * 1.05));
+      float wBay = (1.0 - smoothstep(142.0, 292.0, dBay)) * smoothstep(82.0, 210.0, xz.x);
+      float dCaldera = length(vec2((xz.x + 18.0) * 0.88, (xz.y + 42.0) * 1.05));
+      float wSpires = smoothstep(-38.0, -172.0, xz.y) * smoothstep(158.0, 268.0, dCaldera) * (1.0 - smoothstep(488.0, 630.0, dCaldera));
+      float dTerr = length(vec2((xz.x + 82.0) * 0.85, (xz.y - 262.0) * 0.95));
+      float wTerr = (1.0 - smoothstep(188.0, 382.0, dTerr)) * smoothstep(22.0, 158.0, xz.y) * (1.0 - wBay * 0.85) + 0.04 * smoothstep(-60.0, 180.0, xz.y);
       float wSum = max(wTerr + wGlade + wBay + wSpires, 0.001);
       float rawLocked = (wGlade * lockG + wBay * lockB + wSpires * lockS) / wSum;
       return smoothstep(0.18, 0.52, rawLocked);
@@ -274,6 +274,7 @@
       uniform sampler2D uSoilAlb, uSoilNR, uRockAlb, uRockNR, uPathMask;
       uniform float uWetness, uRain, uTime;
       uniform vec4 uProvincePower, uPulseWave, uPathBounds, uSubsystems;
+      uniform vec3 uPulseColor;
       in vec3 vWorldPos, vNorm; in vec4 vBiome; in float vAO, vBay, vSpires;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
 
@@ -320,10 +321,15 @@
         float macro = vnoise(vWorldPos.xz * 0.032);
         soilA *= mix(0.90, 1.14, macro);
 
-        // Biome Albedo Blending (Wind-Step Terraces, Sun-Spring Glade, Mirror-Tide Sand, Alpine Snow, Path)
+        // Biome Albedo Blending (Wind-Step Terraces, Sun-Spring Glade, Mirror-Tide Sand, Alpine Snow, Organic Footpaths)
         vec2 pathUv = (vWorldPos.xz - uPathBounds.xy) * uPathBounds.z;
         float bakedPath = (pathUv.x > 0.0 && pathUv.x < 1.0 && pathUv.y > 0.0 && pathUv.y < 1.0) ? texture(uPathMask, pathUv).r : 0.0;
-        float pathMask = max(vBiome.w, bakedPath);
+        float rawPath = max(vBiome.w, bakedPath);
+        float pathEdgeN = fbm2D(vWorldPos.xz * 0.34) * 0.58 + vnoise(vWorldPos.xz * 1.65) * 0.42;
+        float pathFadeSlope = 1.0 - smoothstep(0.22, 0.42, slope);
+        float pathFadeWater = smoothstep(0.15, 0.72, vWorldPos.y);
+        float pathMask = smoothstep(0.16, 0.74, rawPath + (pathEdgeN - 0.48) * 0.36 * smoothstep(0.04, 0.25, rawPath)) * pathFadeSlope * pathFadeWater;
+        float pathCore = smoothstep(0.55, 0.94, rawPath + (pathEdgeN - 0.5) * 0.16);
         float sandM = 1.0 - smoothstep(-0.2, 1.35, vWorldPos.y);
         float snowM = smoothstep(0.45, 0.85, vBiome.z) * (1.0 - smoothstep(0.32, 0.58, slope));
 
@@ -336,7 +342,17 @@
         grassTint = mix(grassTint, gladeTint, clamp(vBiome.y, 0.0, 1.0));
 
         vec3 alb = soilA * grassTint;
-        alb = mix(alb, soilA * vec3(1.52, 1.42, 1.24), pathMask * 0.82);
+        // Biome-matched trodden earth & crushed gravel rather than uniform light ribbons
+        float pathGrit = 0.86 + 0.28 * vnoise(vWorldPos.xz * 8.5);
+        vec3 pathTerr = soilA * vec3(1.06, 0.98, 0.82) * pathGrit;
+        vec3 pathGlade = soilA * vec3(0.74, 0.68, 0.54) * pathGrit;
+        vec3 pathBay = soilA * vec3(0.72, 0.75, 0.78) * pathGrit;
+        vec3 pathSpires = soilA * vec3(0.96, 0.97, 1.00) * pathGrit;
+        vec3 pathCol = mix(pathTerr, pathGlade, clamp(vBiome.y, 0.0, 1.0));
+        pathCol = mix(pathCol, pathBay, clamp(vBay * 1.25, 0.0, 1.0));
+        pathCol = mix(pathCol, pathSpires, clamp(vSpires * 1.2, 0.0, 1.0));
+        pathCol *= mix(1.0, 0.86, pathCore * 0.65);
+        alb = mix(alb, pathCol, pathMask * 0.86);
 
         // Luminous ivory-cream sand flats & pale travertine mineral pool rims
         vec3 ivorySand = vec3(0.84, 0.80, 0.68) * (0.94 + 0.12 * macro);
@@ -409,8 +425,9 @@
         vec3 direct = evalPBR(N, V, uSunDir, alb, rough, uSunCol * sh);
         if(uPulseWave.w > 0.001){
           float pDist = length(vWorldPos.xz - uPulseWave.xy);
-          float ring = exp(-pow((pDist - uPulseWave.z) / 10.0, 2.0)) * uPulseWave.w * clamp(vBiome.x + 0.2, 0.0, 1.0);
-          direct += vec3(1.55, 1.15, 0.42) * ring * 0.75;
+          float ring = exp(-pow((pDist - uPulseWave.z) / 11.0, 2.0)) * uPulseWave.w;
+          vec3 pCol = length(uPulseColor) > 0.01 ? uPulseColor : vec3(1.55, 1.15, 0.42);
+          direct += pCol * ring * 0.75;
         }
 
         // Subtle Snow Glint
@@ -468,8 +485,11 @@
             ln.xz = vec2(ln.x * cs - ln.z * sn, ln.x * sn + ln.z * cs);
           }
         }
-        if(uMatType == 14 && aSway < -2.5 && aInstMeta.w > 0.5){
-          float turnAng = 0.78;
+        if(uMatType == 9 && aSway < -0.5 && aSway > -1.5 && aInstMeta.w > 0.5){
+          lp = vec3(0.0);
+        }
+        if(uMatType == 14 && aSway < -2.5){
+          float turnAng = (1.0 - clamp(aInstMeta.w, 0.0, 1.0)) * 1.65;
           float cs = cos(turnAng), sn = sin(turnAng);
           lp.xz = vec2(lp.x * cs - lp.z * sn, lp.x * sn + lp.z * cs);
           ln.xz = vec2(ln.x * cs - ln.z * sn, ln.x * sn + ln.z * cs);
@@ -512,6 +532,7 @@
       uniform int uAlphaTest, uHasNR, uMatType;
       uniform float uFadeDist, uGlowIntensity, uWetness, uTime;
       uniform vec4 uProvincePower, uPulseWave, uSubsystems;
+      uniform vec3 uPulseColor;
       in vec3 vWorldPos, vNorm; in vec2 vUV; in float vAO, vTint, vPartId, vEmissive, vSeed, vLocalY;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
       vec3 perturbNormal(vec3 N, vec3 p, vec2 uv, vec3 mapN, float str){
@@ -839,7 +860,27 @@
           } else {
             alb = mix(vec3(0.96, 0.84, 0.46), vec3(1.0, 0.96, 0.78), mFres * 0.6);
             rough = 0.08; nStr = 0.0;
-            forageEmit = mix(vec3(0.32, 0.22, 0.05), vec3(1.15, 0.88, 0.32), step(0.5, vEmissive)) * (0.45 + 0.55 * mFres);
+            forageEmit = mix(vec3(0.24, 0.16, 0.04), vec3(1.25, 0.95, 0.36), step(0.95, vEmissive)) * (0.45 + 0.55 * mFres);
+          }
+        }
+        if(uMatType == 15){
+          vec3 gN = normalize(vNorm);
+          float gFres = pow(1.0 - max(dot(gN, V), 0.0), 2.4);
+          if(vPartId < -2.5){
+            // Floating White Aster Wind-Petal
+            alb = vec3(1.0, 0.98, 0.92);
+            rough = 0.42; nStr = 0.0;
+            forageEmit = vec3(0.55, 0.52, 0.38);
+          } else if(vTint < 0.5){
+            // Sera's Blue Glass Marble
+            alb = mix(vec3(0.08, 0.46, 0.98), vec3(0.52, 0.88, 1.0), gFres * 0.68);
+            rough = 0.07; nStr = 0.0;
+            forageEmit = vec3(0.08, 0.34, 0.72) * (0.45 + 0.65 * gFres);
+          } else {
+            // Sera's Green Glass Marble
+            alb = mix(vec3(0.08, 0.74, 0.46), vec3(0.58, 1.0, 0.78), gFres * 0.68);
+            rough = 0.07; nStr = 0.0;
+            forageEmit = vec3(0.08, 0.62, 0.36) * (0.45 + 0.65 * gFres);
           }
         }
 
@@ -895,10 +936,11 @@
         vec3 amb = evalAmbientIBL(N, V, alb, rough, vAO);
         vec3 pts = evalPointLights(vWorldPos, N, V, alb, rough);
         vec3 extraEmit = forageEmit;
-        if(uPulseWave.w > 0.001 && uAlphaTest == 1 && uFadeDist > 1.0){
+        if(uPulseWave.w > 0.001 && ((uAlphaTest == 1 && uFadeDist > 1.0) || uMatType == 12)){
           float pDist = length(vWorldPos.xz - uPulseWave.xy);
-          float ring = exp(-pow((pDist - uPulseWave.z) / 10.0, 2.0)) * uPulseWave.w;
-          extraEmit += vec3(1.65, 1.22, 0.44) * ring * 0.85;
+          float ring = exp(-pow((pDist - uPulseWave.z) / 11.0, 2.0)) * uPulseWave.w;
+          vec3 pCol = length(uPulseColor) > 0.01 ? uPulseColor : vec3(1.65, 1.22, 0.44);
+          extraEmit += pCol * ring * (uMatType == 12 ? 1.45 : 0.85);
         }
         if(conduitGlow > 0.001){
           extraEmit += (uMatType == 10 ? vec3(2.2, 0.68, 0.12) : vec3(1.35, 0.98, 0.34)) * conduitGlow;
@@ -1405,7 +1447,9 @@
           ? vec3(0.45, 1.95, 2.05)
           : vStyle < 1.5
             ? vec3(2.15, 1.55, 0.55)
-            : vec3(0.62, 1.55, 2.35);
+            : vStyle < 2.5
+              ? vec3(0.62, 1.55, 2.35)
+              : vec3(0.48, 1.85, 1.38);
         fragColor = vec4(col, a); fragOcc = vec4(col * a * 0.2, 1.0);
       }
     `,
@@ -1577,7 +1621,7 @@
       fsQuadVS,
       `
       uniform sampler2D uSceneTex, uBloomTex, uRayTex, uDepthTex, uSsaoTex;
-      uniform float uExposure, uTime, uUnderwater, uDofAmount, uFocusDist, uRayGain, uSunFlare;
+      uniform float uExposure, uTime, uUnderwater, uDofAmount, uFocusDist, uRayGain, uSunFlare, uPainterFlash;
       uniform vec2 uSunUV;
       uniform vec4 uSubsystems;
       in vec2 vUv; out vec4 fragColor;
@@ -1632,10 +1676,19 @@
         }
         if(uUnderwater > 0.01) col = mix(col, col * vec3(0.32, 0.72, 0.82) + vec3(0.02, 0.12, 0.16), uUnderwater * 0.65);
         col = aces(col * uExposure);
-        // Act 2 "Painter's Eye" (OPTICAL_FILTER: PAINTERLY_04) grade
+        // Act 2 "Painter's Eye" (OPTICAL_FILTER: PAINTERLY_04) grade + Blueprint-to-Gold Awakening Flash
         float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
         col = mix(vec3(luma), col, mix(0.82, 1.14, opt));
         col *= mix(vec3(0.95, 0.98, 1.04), vec3(1.03, 1.01, 0.96), opt);
+        if(uPainterFlash > 0.002){
+          float dC = linDepth(texture(uDepthTex, uv).r);
+          float dR = linDepth(texture(uDepthTex, uv + vec2(ts.x * 2.0, 0.0)).r);
+          float dU = linDepth(texture(uDepthTex, uv + vec2(0.0, ts.y * 2.0)).r);
+          float edge = clamp((abs(dR - dC) + abs(dU - dC)) / max(dC * 0.08, 0.35), 0.0, 1.0);
+          vec3 blueprint = vec3(0.05, 0.10, 0.16) + vec3(0.58, 0.94, 0.98) * edge;
+          float pf = smoothstep(0.0, 1.0, uPainterFlash);
+          col = mix(col, blueprint, pf * 0.88);
+        }
         float vig = 1.0 - dot(vUv - 0.5, vUv - 0.5) * 0.36;
         col *= vig;
         col += (hash12(gl_FragCoord.xy + fract(uTime)) - 0.5) * 0.016;

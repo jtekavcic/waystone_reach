@@ -177,17 +177,40 @@
 
     #lore-banner {
       position: fixed; top: 64px; left: 50%; transform: translateX(-50%) translateY(-8px);
-      max-width: 520px; text-align: center; padding: 14px 24px; border-radius: 12px;
-      background: rgba(10, 15, 22, 0.88); border: 1px solid rgba(94, 234, 212, 0.42);
+      max-width: 460px; text-align: center; padding: 10px 20px; border-radius: 12px;
+      background: rgba(10, 15, 22, 0.78); border: 1px solid rgba(94, 234, 212, 0.34);
       backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
       opacity: 0; pointer-events: none; transition: opacity 0.45s ease, transform 0.45s ease; z-index: 32;
-      box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+      box-shadow: 0 12px 32px rgba(0,0,0,0.42);
     }
     #lore-banner.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-    #lore-title { font-size: 13px; font-weight: 600; color: var(--cyan); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 2px; }
-    #lore-author { font-size: 10.5px; color: var(--accent); letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 6px; }
-    #lore-text { font-size: 12px; color: #dbe4ef; font-style: italic; line-height: 1.5; }
-    #lore-hint { font-size: 10px; color: var(--muted); margin-top: 6px; letter-spacing: 0.05em; text-transform: uppercase; }
+    #lore-title { font-size: 12px; font-weight: 600; color: var(--cyan); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 1px; }
+    #lore-author { font-size: 10px; color: var(--accent); letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 4px; }
+    #lore-text { font-size: 11.5px; color: #dbe4ef; font-style: italic; line-height: 1.45; }
+    #lore-hint { font-size: 9.5px; color: var(--muted); margin-top: 5px; letter-spacing: 0.05em; text-transform: uppercase; }
+
+    #satchel-bar {
+      position: fixed; bottom: 50px; left: 16px; display: flex; flex-wrap: wrap; gap: 6px;
+      max-width: min(460px, 76vw); z-index: 21; pointer-events: auto;
+    }
+    #satchel-bar:empty { display: none; }
+    .satchel-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 10px; border-radius: 999px;
+      background: rgba(12, 16, 22, 0.68); border: 1px solid rgba(255,255,255,0.12);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      font-size: 11px; color: #dbe4ef; cursor: pointer;
+      transition: background 0.16s, border-color 0.16s, color 0.16s;
+    }
+    .satchel-chip:hover { background: rgba(255,255,255,0.1); border-color: rgba(255,255,255,0.28); }
+    .satchel-chip.active { background: rgba(94, 234, 212, 0.18); border-color: rgba(94, 234, 212, 0.65); color: #bffaf0; }
+    .satchel-chip.keepsake { border-color: rgba(242, 184, 102, 0.45); color: #ffe3b3; cursor: default; }
+    .satchel-chip.buff { border-color: rgba(94, 234, 212, 0.5); color: var(--cyan); cursor: default; }
+    .satchel-chip b { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+    .m-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .m-dot.blue { background: #38bdf8; box-shadow: 0 0 6px #38bdf8; }
+    .m-dot.green { background: #34d399; box-shadow: 0 0 6px #34d399; }
+    @media (max-width: 820px) { #satchel-bar { bottom: 164px; } }
     .journal-tabs { display: flex; gap: 6px; padding: 10px 18px 0; border-bottom: 1px solid var(--border); }
     .journal-tab { padding: 6px 12px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); background: transparent; border: none; border-bottom: 2px solid transparent; cursor: pointer; }
     .journal-tab.active { color: var(--cyan); border-bottom-color: var(--cyan); }
@@ -348,6 +371,7 @@
         <div class="control-label"><span>Audio &amp; Camera</span></div>
         <div class="btn-grid">
           <button id="audio-btn" class="btn" type="button">Audio: Off</button>
+          <button id="music-btn" class="btn cyan-active" type="button">Music: On</button>
           <button id="lock-btn" class="btn cyan-active" type="button">Look: Click</button>
           <button id="journal-btn" class="btn" type="button">Journal (J)</button>
           <button id="photo-btn" class="btn" type="button">Snapshot (P)</button>
@@ -382,7 +406,7 @@
           <span><b>Shift</b> Sprint</span>
           <span><b>Space</b> Jump</span>
           <span><b>E</b> Interact</span>
-          <span><b>R</b> Stone / Hearth</span>
+          <span><b>Q / R</b> Tool / Use</span>
           <span><b>J</b> Journal</span>
           <span><b>P</b> Snapshot</span>
           <span><b>H</b> Hide HUD</span>
@@ -496,7 +520,8 @@
     </div>
   </div>
 
-  <div id="controls-pill" class="hud-layer"><b>Click Screen</b> to Look · <b>WASD / Arrows</b> Move · <b>E</b> Interact · <b>J</b> Journal</div>
+  <div id="satchel-bar" class="hud-layer"></div>
+  <div id="controls-pill" class="hud-layer"><b>Click Screen</b> to Look · <b>WASD / Arrows</b> Move · <b>E</b> Interact · <b>Q/R</b> Satchel · <b>J</b> Journal</div>
   <div id="loader">
     <div id="loader-content">
       <svg id="loader-emblem" viewBox="0 0 64 64" width="58" height="58" fill="none" aria-hidden="true">
