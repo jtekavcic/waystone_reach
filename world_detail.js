@@ -1483,7 +1483,7 @@
       seed: 0.42,
     });
 
-    const pathMask = bakePathMask(paths);
+    const pathMask = bakePathMask(paths, villages, curatedCottages);
 
     // Exact world coordinates for Sera's Blue Marble (on Chalk Wall cairn) & Green Marble (on Lighthouse gallery)
     const r01 = nodeById.relay_0_1;
@@ -1538,7 +1538,7 @@
     return poiCache;
   }
 
-  function bakePathMask(paths) {
+  function bakePathMask(paths, villages = [], cottages = []) {
     const size = PATH_MASK_SIZE;
     const mask = new Uint8Array(size * size);
     const { minX, minZ, invSize } = PATH_MASK_BOUNDS;
@@ -1553,6 +1553,34 @@
         ctx.fillRect(0, 0, size, size);
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
+
+        // Soft worn-earth courtyard aprons around villages and cottage foundations
+        for (const v of villages) {
+          const vx = (v.x - minX) * invSize * size;
+          const vz = (v.z - minZ) * invSize * size;
+          const vr = Math.max(8, (v.id === "terrace_hamlet" ? 13.5 : 8.5) * pxPerMeter);
+          const g = ctx.createRadialGradient(vx, vz, vr * 0.2, vx, vz, vr);
+          g.addColorStop(0, "rgba(185, 0, 0, 0.72)");
+          g.addColorStop(0.65, "rgba(110, 0, 0, 0.42)");
+          g.addColorStop(1, "rgba(0, 0, 0, 0)");
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(vx, vz, vr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        for (const cot of cottages) {
+          const cx0 = (cot.x - minX) * invSize * size;
+          const cz0 = (cot.z - minZ) * invSize * size;
+          const cr = Math.max(4, 5.2 * cot.sc * pxPerMeter);
+          const g = ctx.createRadialGradient(cx0, cz0, cr * 0.35, cx0, cz0, cr);
+          g.addColorStop(0, "rgba(210, 0, 0, 0.80)");
+          g.addColorStop(0.6, "rgba(120, 0, 0, 0.46)");
+          g.addColorStop(1, "rgba(0, 0, 0, 0)");
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(cx0, cz0, cr, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
         // Draw segmented strokes with subtle width/opacity jitter for natural foot-worn edges
         for (let pass = 0; pass < 2; pass++) {
@@ -1596,6 +1624,25 @@
 
     // Analytical fallback for headless environments without Canvas 2D
     const mPerPx = 1 / pxPerMeter;
+    const paintCircle = (cx0, cz0, rad, peak) => {
+      const x0 = Math.max(0, Math.floor((cx0 - rad - minX) * pxPerMeter));
+      const x1 = Math.min(size - 1, Math.ceil((cx0 + rad - minX) * pxPerMeter));
+      const z0 = Math.max(0, Math.floor((cz0 - rad - minZ) * pxPerMeter));
+      const z1 = Math.min(size - 1, Math.ceil((cz0 + rad - minZ) * pxPerMeter));
+      for (let pz = z0; pz <= z1; pz++) {
+        const wz = minZ + (pz + 0.5) * mPerPx;
+        const row = pz * size;
+        for (let px = x0; px <= x1; px++) {
+          const wx = minX + (px + 0.5) * mPerPx;
+          const d = Math.hypot(wx - cx0, wz - cz0);
+          if (d >= rad) continue;
+          const v = Math.round((1.0 - smoothstep(rad * 0.25, rad, d)) * peak * 255);
+          if (v > mask[row + px]) mask[row + px] = v;
+        }
+      }
+    };
+    for (const v of villages) paintCircle(v.x, v.z, v.id === "terrace_hamlet" ? 13.5 : 8.5, 0.72);
+    for (const cot of cottages) paintCircle(cot.x, cot.z, 5.2 * cot.sc, 0.80);
     for (const p of paths) {
       const pts = p.pts;
       if (!pts || pts.length < 2) continue;
@@ -2138,24 +2185,37 @@
 
     textures.fern = genCanvasTex(gl, 256, (ctx, s) => {
       ctx.clearRect(0, 0, s, s);
-      ctx.strokeStyle = "#3e6e2e";
-      ctx.lineWidth = 4;
+      // Tapered central rachis stem (darker at root, lighter olive toward tip)
+      const stemGrad = ctx.createLinearGradient(s * 0.5, s * 0.98, s * 0.5, s * 0.06);
+      stemGrad.addColorStop(0, "#27451c");
+      stemGrad.addColorStop(1, "#5c8c3a");
+      ctx.strokeStyle = stemGrad;
+      ctx.lineWidth = 3.2;
       ctx.beginPath();
-      ctx.moveTo(s * 0.5, s * 0.96);
-      ctx.lineTo(s * 0.5, s * 0.08);
+      ctx.moveTo(s * 0.5, s * 0.98);
+      ctx.lineTo(s * 0.5, s * 0.06);
       ctx.stroke();
-      for (let i = 0; i < 18; i++) {
-        const t = i / 18,
-          y = s * (0.91 - t * 0.8),
-          w = Math.sin(t * Math.PI) * s * 0.42 + 6;
-        const shade = 0.72 + t * 0.42;
-        ctx.fillStyle = `rgb(${Math.round((58 + (i % 18)) * shade)},${Math.round((118 + (i % 28)) * shade)},${Math.round((46 + (i % 16)) * shade)})`;
-        ctx.beginPath();
-        ctx.ellipse(s * 0.5 - w * 0.48, y, w * 0.46, 3.8, -0.26, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.ellipse(s * 0.5 + w * 0.48, y, w * 0.46, 3.8, 0.26, 0, Math.PI * 2);
-        ctx.fill();
+      // ~22 pairs of serrated, pointed pinnae with fine gaps between leaflets
+      for (let i = 0; i < 22; i++) {
+        const t = i / 21;
+        const y = s * (0.92 - t * 0.84);
+        const w = (Math.sin(Math.pow(t, 0.72) * Math.PI) * 0.42 + (1 - t) * 0.05) * s;
+        const h = (1 - t * 0.48) * 5.2;
+        const shade = 0.60 + t * 0.44;
+        const rC = Math.round((46 + (i % 14)) * shade);
+        const gC = Math.round((96 + (i % 24)) * shade);
+        const bC = Math.round((34 + (i % 12)) * shade);
+        ctx.fillStyle = `rgb(${rC},${gC},${bC})`;
+        for (const dir of [-1, 1]) {
+          const tipX = s * 0.5 + dir * w;
+          const tipY = y - w * 0.22;
+          ctx.beginPath();
+          ctx.moveTo(s * 0.5 + dir * 1.5, y - h * 0.65);
+          ctx.quadraticCurveTo(s * 0.5 + dir * w * 0.55, tipY - h * 0.45, tipX, tipY);
+          ctx.quadraticCurveTo(s * 0.5 + dir * w * 0.48, y + h * 0.35, s * 0.5 + dir * 1.5, y + h * 0.55);
+          ctx.closePath();
+          ctx.fill();
+        }
       }
     });
 
@@ -2165,19 +2225,19 @@
         const x = s * (0.06 + (i / 36) * 0.88) + ((i % 3) - 1) * 2.5,
           lean = (i % 2 ? 1 : -1) * (10 + (i % 5) * 7),
           h = s * (0.38 + ((i * 7) % 11) * 0.05),
-          wBase = 4.2 + (i % 3) * 1.1;
+          wBase = 4.4 + (i % 3) * 1.1;
         const grad = ctx.createLinearGradient(x, s, x + lean, s - h);
         grad.addColorStop(
           0,
-          `rgb(${62 + (i % 14)},${84 + (i % 16)},${38 + (i % 10)})`,
+          `rgb(${44 + (i % 12)},${66 + (i % 14)},${30 + (i % 8)})`,
         );
         grad.addColorStop(
           0.42,
-          `rgb(${92 + (i % 20)},${116 + (i % 20)},${48 + (i % 12)})`,
+          `rgb(${78 + (i % 18)},${106 + (i % 18)},${42 + (i % 10)})`,
         );
         grad.addColorStop(
           1,
-          `rgb(${144 + (i % 26)},${162 + (i % 24)},${68 + (i % 16)})`,
+          `rgb(${132 + (i % 24)},${152 + (i % 22)},${62 + (i % 14)})`,
         );
         ctx.fillStyle = grad;
         ctx.beginPath();
@@ -2297,25 +2357,33 @@
       for (let k = 0; k < 6; k++) {
         ctx.fillRect(s * 0.47, s * (0.58 + k * 0.065), s * 0.05, 1.5);
       }
-      // ~85 painterly leaf-cluster dabs in layered shadow/mid/sunlit sage tones
+      // ~96 painterly leaf-cluster dabs in 4 organic crown sub-lobes with deeper shadow core
+      const lobes = [
+        [0.50, 0.23, 0.21, 0.17],
+        [0.34, 0.35, 0.19, 0.16],
+        [0.66, 0.34, 0.19, 0.16],
+        [0.50, 0.39, 0.22, 0.16],
+      ];
       const dabs = [];
-      for (let i = 0; i < 85; i++) {
+      for (let i = 0; i < 96; i++) {
+        const lobe = lobes[i % lobes.length];
         const a = i * 2.39996;
-        const r = Math.sqrt((i + 0.5) / 85) * 0.34;
-        const bx = 0.5 + Math.cos(a) * r * 1.12;
-        const by = 0.32 + Math.sin(a) * r * 0.82 - (1.0 - r * 2.2) * 0.03;
-        const rad = s * (0.042 + hash2D(i, 19, 733) * 0.045);
-        const shade = (0.38 - by) * 1.8 + (hash2D(i, 37, 739) - 0.5) * 0.35;
+        const r = Math.sqrt(((i >> 2) + 0.5) / 24);
+        const bx = lobe[0] + Math.cos(a) * r * lobe[2];
+        const by = lobe[1] + Math.sin(a) * r * lobe[3];
+        const rad = s * (0.044 + hash2D(i, 19, 733) * 0.042);
+        const coreDist = Math.hypot((bx - 0.5) * 1.1, (by - 0.34) * 1.25);
+        const shade = (0.36 - by) * 1.45 + coreDist * 0.35 + (hash2D(i, 37, 739) - 0.5) * 0.28;
         dabs.push({ bx: bx * s, by: by * s, rad, shade, rot: a });
       }
       dabs.sort((u, v) => u.shade - v.shade);
       for (const d of dabs) {
-        if (d.shade < -0.08) ctx.fillStyle = "rgba(62, 92, 54, 0.92)";
-        else if (d.shade < 0.08) ctx.fillStyle = "rgba(86, 122, 66, 0.92)";
-        else if (d.shade < 0.24) ctx.fillStyle = "rgba(116, 152, 82, 0.90)";
-        else ctx.fillStyle = "rgba(154, 174, 96, 0.88)";
+        if (d.shade < -0.04) ctx.fillStyle = "rgba(42, 66, 36, 0.94)";
+        else if (d.shade < 0.10) ctx.fillStyle = "rgba(62, 94, 48, 0.92)";
+        else if (d.shade < 0.24) ctx.fillStyle = "rgba(86, 118, 60, 0.90)";
+        else ctx.fillStyle = "rgba(112, 138, 70, 0.88)";
         ctx.beginPath();
-        ctx.ellipse(d.bx, d.by, d.rad * 1.25, d.rad * 0.88, d.rot, 0, Math.PI * 2);
+        ctx.ellipse(d.bx, d.by, d.rad * 1.22, d.rad * 0.84, d.rot, 0, Math.PI * 2);
         ctx.fill();
       }
     });
@@ -3170,7 +3238,7 @@
     b = makeBuilder(gl);
     for (let tier = 0; tier < 10; tier++) {
       const y = 2.4 + tier * 0.92,
-        rad = 1.65 - tier * 0.135,
+        rad = 1.75 - tier * 0.14,
         n = 6 - Math.floor(tier * 0.32);
       for (let i = 0; i < n; i++) {
         const a = (i / n) * Math.PI * 2 + tier * 0.92;
@@ -3178,13 +3246,13 @@
           Math.cos(a) * 0.12,
           y,
           Math.sin(a) * 0.12,
-          rad * 1.25,
-          rad * 1.32,
+          rad * 1.28,
+          rad * 1.38,
           a,
-          1.52 + tier * 0.025,
-          0.38,
-          0.14,
-          0.55 + tier * 0.05,
+          1.12 + tier * 0.022,
+          0.34,
+          0.22,
+          0.54 + tier * 0.05,
           0.38 + tier * 0.09,
         );
       }
@@ -3269,37 +3337,51 @@
     b.angledBox(-0.1, 0.07, -0.44, 0.14, 0.26, 0.42, 0.1, 0.1, 0.48, 0.8, -2); // Charred log 4
     meshes.campfire = b.build();
 
-    // Splayed Fern Fronds & Grass/Wildflower Cards
+    // Splayed Fern Fronds (2 concentric arching rings) & Ground-Blended Grass/Wildflower Cards
     b = makeBuilder(gl);
+    for (let i = 0; i < 4; i++)
+      b.curvedCard(
+        0,
+        0.02,
+        0,
+        0.38,
+        0.62,
+        (i * Math.PI) / 2 + 0.35,
+        0.46,
+        0.28,
+        0.16,
+        0.72,
+        0.55,
+      );
     for (let i = 0; i < 6; i++)
       b.curvedCard(
         0,
-        0.04,
+        0.02,
         0,
-        0.62,
-        1.02,
+        0.48,
+        0.84,
         (i * Math.PI) / 3,
-        1.05,
-        0.25,
-        0.12,
-        0.85,
+        0.76,
+        0.36,
+        0.18,
+        0.82,
         0.65,
       );
     meshes.fern = b.build();
     b = makeBuilder(gl);
-    for (let i = 0; i < 3; i++)
+    for (let i = 0; i < 4; i++)
       b.curvedCard(
         0,
         0,
         0,
-        0.92,
-        0.82,
-        (i * Math.PI) / 3 + 0.25,
-        0.35,
-        0.18,
+        1.32,
+        0.68,
+        (i * Math.PI) / 4 + 0.18,
+        0.38,
+        0.22,
         0.16,
-        0.82,
-        0.74,
+        0.78,
+        0.70,
       );
     meshes.grass = b.build();
 
@@ -3311,7 +3393,7 @@
     const buildImpostor = (w, h) => {
       const ib = makeBuilder(gl);
       for (let i = 0; i < 2; i++)
-        ib.card(0, 0, 0, w, h, i * Math.PI * 0.5 + 0.3, 0.0, 0.94, 0.35, 0.46);
+        ib.card(0, 0, 0, w, h, i * Math.PI * 0.5 + 0.3, 0.0, 0.72, 0.35, 0.42);
       return ib.build();
     };
     meshes.coniferImpostor = buildImpostor(3.4, 12.6);
@@ -3724,26 +3806,45 @@
     b.ellipsoid(0.24, 0.04, 0.15, 0.16, 0.056, 0.12, 10, 6, -1);
     meshes.forageRiverStone = b.build();
 
-    // 2. White Aster: 4 slender green stems topped with bright white petals & warm yellow centers
+    // 2. White Aster: 5 slender tapered stems topped with cupped multi-petal white blooms & golden centers
     b = makeBuilder(gl);
     const asterStems = [
-      [0.0, 0.0, 0.06, 0.56, 0.05],
-      [-0.14, 0.09, -0.18, 0.48, 0.12],
-      [0.15, 0.07, 0.21, 0.45, -0.06],
-      [-0.06, -0.14, -0.09, 0.42, -0.18],
+      [0.0, 0.0, 0.04, 0.44, 0.03],
+      [-0.10, 0.07, -0.14, 0.38, 0.09],
+      [0.11, 0.05, 0.15, 0.36, -0.05],
+      [-0.05, -0.10, -0.07, 0.33, -0.13],
+      [0.06, -0.09, 0.10, 0.30, -0.12],
     ];
-    for (const [bx, bz, tx, ty, tz] of asterStems) {
-      b.angledBox(bx, 0.0, bz, tx, ty, tz, 0.032, 0.032, 0.55, 0.88, -2);
-      // Basal leaf pair
-      b.angledBox(bx, 0.08, bz, bx + 0.12, 0.15, bz + 0.04, 0.07, 0.018, 0.65, 0.85, -2);
-      // Warm yellow flower center disc
-      b.ellipsoid(tx, ty + 0.01, tz, 0.045, 0.025, 0.045, 8, 5, -4);
-      // 7 radiating bright white petals
-      for (let p = 0; p < 7; p++) {
-        const pa = (p / 7) * Math.PI * 2 + bx * 3.0;
-        const px = tx + Math.cos(pa) * 0.135;
-        const pz = tz + Math.sin(pa) * 0.135;
-        b.angledBox(tx, ty + 0.005, tz, px, ty + 0.015, pz, 0.042, 0.014, 0.88, 1.0, -3);
+    for (let si = 0; si < asterStems.length; si++) {
+      const [bx, bz, tx, ty, tz] = asterStems[si];
+      const mx = (bx + tx) * 0.5,
+        my = ty * 0.52,
+        mz = (bz + tz) * 0.5;
+      b.angledBox(bx, 0.0, bz, mx, my, mz, 0.015, 0.015, 0.52, 0.78, -2);
+      b.angledBox(mx, my, mz, tx, ty, tz, 0.011, 0.011, 0.78, 0.92, -2);
+      // Slender basal leaf pair
+      b.angledBox(bx, 0.04, bz, bx + 0.065, 0.10, bz + 0.025, 0.032, 0.007, 0.62, 0.85, -2);
+      b.angledBox(bx, 0.03, bz, bx - 0.055, 0.08, bz - 0.03, 0.028, 0.007, 0.62, 0.85, -2);
+      // Flattened golden flower center disc
+      b.ellipsoid(tx, ty + 0.006, tz, 0.032, 0.014, 0.032, 8, 5, -4);
+      // 11 slender slightly cupped white ray petals
+      for (let p = 0; p < 11; p++) {
+        const pa = (p / 11) * Math.PI * 2 + si * 0.72;
+        const px = tx + Math.cos(pa) * 0.088;
+        const pz = tz + Math.sin(pa) * 0.088;
+        b.angledBox(
+          tx + Math.cos(pa) * 0.02,
+          ty + 0.004,
+          tz + Math.sin(pa) * 0.02,
+          px,
+          ty + 0.018 + (p % 2) * 0.004,
+          pz,
+          0.018,
+          0.005,
+          0.88,
+          1.0,
+          -3,
+        );
       }
     }
     meshes.forageWhiteAster = b.build();
@@ -3872,6 +3973,16 @@
       }
       return false;
     };
+    const nearChunkCollider = (x, z, pad = 0.35) => {
+      for (let i = 0; i < colliders.length; i++) {
+        const col = colliders[i];
+        const rr = col.r + pad;
+        const dx = x - col.x,
+          dz = z - col.z;
+        if (dx * dx + dz * dz < rr * rr) return true;
+      }
+      return false;
+    };
 
     // Curated Sanctuary Cottages (Terrace Hamlet semicircle + Maren's Workshop)
     for (const cot of wg.curatedCottages) {
@@ -3938,8 +4049,20 @@
     }
 
     {
-      const spX = nVillage.x - 5.2,
-        spZ = nVillage.z - 4.4;
+      // Keep signpost clear of the 3 hamlet perimeter lampposts (r=8.2)
+      let spX = nVillage.x - 4.0,
+        spZ = nVillage.z - 6.2;
+      for (let li = 0; li < 3; li++) {
+        const la = li * ((Math.PI * 2) / 3) + 0.55;
+        const lx = nVillage.x + Math.cos(la) * 8.2;
+        const lz = nVillage.z + Math.sin(la) * 8.2;
+        const d = Math.hypot(spX - lx, spZ - lz);
+        if (d < 3.6) {
+          spX = nVillage.x - 2.6;
+          spZ = nVillage.z - 5.0;
+          break;
+        }
+      }
       if (inChunk(spX, spZ)) {
         const rot = Math.atan2(-(nGlass.x - spX), nGlass.z - spZ);
         pushInst(
@@ -4572,7 +4695,7 @@
     }
 
     // Ground Cover: Waist-High Golden Terrace Grass, White Wildflowers, Glade Ferns & Alpine Plateaus
-    const coverCount = midClim.wTerraces > 0.35 ? 140 : 110;
+    const coverCount = midClim.wTerraces > 0.35 ? 175 : 130;
     for (let i = 0; i < coverCount; i++) {
       const x = ox + hash2D(cx * 23 + i, cz, 953) * CHUNK_SIZE,
         z = oz + hash2D(cx, cz * 29 + i, 967) * CHUNK_SIZE;
@@ -4585,6 +4708,7 @@
         inAnyVillage(x, z, 0.85, 0) ||
         inAnyWaystone(x, z, 3.6) ||
         nearLandmark(x, z, 5.2) ||
+        nearChunkCollider(x, z, 0.35) ||
         pm > 0.52 ||
         (pm > 0.24 && hash2D(cx + i, cz * 3, 974) < (pm - 0.24) * 3.2)
       )
@@ -4751,7 +4875,7 @@
         const h = getTerrainHeight(x, z, c);
         if (h < WATER_LEVEL + 1.8 || h > 28.0) continue;
         if (inAnyVillage(x, z, 0.72, 1.5) || !inAnyVillage(x, z, 2.2, 65.0)) continue;
-        if (inAnyWaystone(x, z, 7.0) || nearLandmark(x, z, 7.5) || getPathMask(x, z) > 0.16) continue;
+        if (inAnyWaystone(x, z, 7.0) || nearLandmark(x, z, 7.5) || nearChunkCollider(x, z, 1.8) || getPathMask(x, z) > 0.16) continue;
         const n = getTerrainNormal(x, z);
         if (n[1] < 0.85) continue;
         if (hash2D(cx * 3 + i, cz * 11, 1117) > 0.55) continue;
@@ -4799,11 +4923,39 @@
 
     const conArr = [];
     const decArr = [];
+    const SECTOR_SIZE = 256;
+    const sectorMap = new Map();
+    const getSector = (x, z) => {
+      const sx = Math.floor(x / SECTOR_SIZE),
+        sz = Math.floor(z / SECTOR_SIZE);
+      const key = sx + "," + sz;
+      let sec = sectorMap.get(key);
+      if (!sec) {
+        sec = {
+          cx: (sx + 0.5) * SECTOR_SIZE,
+          cz: (sz + 0.5) * SECTOR_SIZE,
+          minY: Infinity,
+          maxY: -Infinity,
+          con: [],
+          dec: [],
+        };
+        sectorMap.set(key, sec);
+      }
+      return sec;
+    };
     const pushCon = (x, y, z, sc, rot, tint, seed, em) => {
       conArr.push(x, y, z, sc, rot, tint, seed, em);
+      const sec = getSector(x, z);
+      sec.con.push(x, y, z, sc, rot, tint, seed, em);
+      if (y < sec.minY) sec.minY = y;
+      if (y + 13 * sc > sec.maxY) sec.maxY = y + 13 * sc;
     };
     const pushDec = (x, y, z, sc, rot, tint, seed, em) => {
       decArr.push(x, y, z, sc, rot, tint, seed, em);
+      const sec = getSector(x, z);
+      sec.dec.push(x, y, z, sc, rot, tint, seed, em);
+      if (y < sec.minY) sec.minY = y;
+      if (y + 12 * sc > sec.maxY) sec.maxY = y + 12 * sc;
     };
 
     const maxC = Math.ceil((ISLAND.radius + 96) / CHUNK_SIZE);
@@ -4931,11 +5083,29 @@
       }
     }
 
+    const sectors = [];
+    const halfDiag = SECTOR_SIZE * 0.707107;
+    for (const sec of sectorMap.values()) {
+      const cy = isFinite(sec.minY) ? (sec.minY + sec.maxY) * 0.5 : 0;
+      const halfY = isFinite(sec.minY) ? (sec.maxY - sec.minY) * 0.5 + 8 : 20;
+      sectors.push({
+        cx: sec.cx,
+        cy,
+        cz: sec.cz,
+        r: Math.hypot(halfDiag, halfY),
+        conifers: new Float32Array(sec.con),
+        conCount: sec.con.length / 8,
+        decids: new Float32Array(sec.dec),
+        decCount: sec.dec.length / 8,
+      });
+    }
+
     return {
       conifers: new Float32Array(conArr),
       conCount: conArr.length / 8,
       decids: new Float32Array(decArr),
       decCount: decArr.length / 8,
+      sectors,
     };
   }
 

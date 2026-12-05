@@ -192,14 +192,14 @@
   // ─── Presets & State ────────────────────────────────────────────────────
   const ATMOS = {
     quietMorning: {
-      sunElev: 0.27,
+      sunElev: 0.30,
       sunAz: 1.18,
-      sunCol: [2.48, 2.38, 2.18],
-      zenith: [0.2, 0.38, 0.64],
-      horizon: [0.7, 0.79, 0.88],
-      fog: [0.64, 0.74, 0.84],
-      fogDensity: 0.0026,
-      exp: 1.04,
+      sunCol: [2.75, 2.52, 2.18],
+      zenith: [0.16, 0.38, 0.72],
+      horizon: [0.62, 0.75, 0.88],
+      fog: [0.58, 0.70, 0.82],
+      fogDensity: 0.0021,
+      exp: 1.02,
     },
     golden: {
       sunElev: 0.28,
@@ -251,6 +251,16 @@
       fogDensity: 0.0048,
       exp: 1.16,
     },
+    night: {
+      sunElev: -0.06,
+      sunAz: 0.45,
+      sunCol: [0.38, 0.50, 0.82],
+      zenith: [0.014, 0.030, 0.072],
+      horizon: [0.048, 0.088, 0.162],
+      fog: [0.042, 0.074, 0.138],
+      fogDensity: 0.0022,
+      exp: 1.24,
+    },
   };
   const QUALITY = {
     balanced: {
@@ -262,7 +272,7 @@
     },
     high: {
       viewRadius: 4,
-      shadowSize: 2048,
+      shadowSize: 1536,
       shadowRadius: 54,
       maxDpr: 1.15,
       gridN: 20,
@@ -452,9 +462,11 @@
       $("t-fly").classList.toggle("touch-hidden", storyMode && subsystems[3] < 0.5);
     }
   }
+  let currentAtmoKey = "quietMorning";
   function setAtmoPreset(key, isUser = false) {
     const preset = ATMOS[key];
     if (!preset) return;
+    currentAtmoKey = key;
     targetAtmo = { ...preset };
     document.querySelectorAll("[data-atmo]").forEach((b) => {
       b.classList.toggle("active", b.dataset.atmo === key);
@@ -465,7 +477,9 @@
   const pulseWave = { active: false, x: 0, z: 0, radius: 0, intensity: 0 };
   let dayCycleOn = false,
     dayCycleAngle = 0.22,
-    manualSunElev = null;
+    manualSunElev = null,
+    atmoCloudBoost = 0.0,
+    ssaoEnabled = true;
   let weatherMode = "auto";
   const weatherState = {
     rain: 0,
@@ -503,7 +517,7 @@
   };
 
   // ─── Framebuffers ───────────────────────────────────────────────────────
-  const fbos = { shadowSize: 2048 };
+  const fbos = { shadowSize: 1536 };
   function createRTex(w, h, internalFmt, fmt, type, nearest = false) {
     const t = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, t);
@@ -1060,18 +1074,51 @@
     if (distantForest) {
       if (distantForest.conBuf) gl.deleteBuffer(distantForest.conBuf);
       if (distantForest.decBuf) gl.deleteBuffer(distantForest.decBuf);
+      if (distantForest.sectors) {
+        for (const s of distantForest.sectors) {
+          if (s.conBuf) gl.deleteBuffer(s.conBuf);
+          if (s.decBuf) gl.deleteBuffer(s.decBuf);
+        }
+      }
       distantForest = null;
     }
     if (!W.buildDistantForestData) return;
     const df = W.buildDistantForestData();
+    const sectors = [];
+    if (df.sectors && df.sectors.length) {
+      for (const s of df.sectors) {
+        let conBuf = null;
+        if (s.conCount > 0) {
+          conBuf = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, conBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, s.conifers, gl.STATIC_DRAW);
+        }
+        let decBuf = null;
+        if (s.decCount > 0) {
+          decBuf = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, decBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, s.decids, gl.STATIC_DRAW);
+        }
+        sectors.push({
+          cx: s.cx,
+          cy: s.cy,
+          cz: s.cz,
+          r: s.r,
+          conBuf,
+          conCount: s.conCount,
+          decBuf,
+          decCount: s.decCount,
+        });
+      }
+    }
     let conBuf = null;
-    if (df.conCount > 0) {
+    if (!sectors.length && df.conCount > 0) {
       conBuf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, conBuf);
       gl.bufferData(gl.ARRAY_BUFFER, df.conifers, gl.STATIC_DRAW);
     }
     let decBuf = null;
-    if (df.decCount > 0) {
+    if (!sectors.length && df.decCount > 0) {
       decBuf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, decBuf);
       gl.bufferData(gl.ARRAY_BUFFER, df.decids, gl.STATIC_DRAW);
@@ -1081,6 +1128,7 @@
       conCount: df.conCount,
       decBuf,
       decCount: df.decCount,
+      sectors,
     };
   }
 
@@ -1099,26 +1147,48 @@
       for (const b of distantSkirt.bufs) gl.deleteBuffer(b);
     }
 
-    const step = 32;
     const outerR = 2400;
-    const ox = pcx * CHUNK_SIZE - outerR;
-    const oz = pcz * CHUNK_SIZE - outerR;
-    const M = Math.round((outerR * 2) / step);
+    const M = 180;
+    const centerX = pcx * CHUNK_SIZE;
+    const centerZ = pcz * CHUNK_SIZE;
+    const coordsX = new Float32Array(M + 1);
+    const coordsZ = new Float32Array(M + 1);
+    for (let i = 0; i <= M; i++) {
+      const u = (i / M) * 2 - 1;
+      const sgn = u < 0 ? -1 : u > 0 ? 1 : 0;
+      const au = Math.abs(u);
+      const off = sgn * (au * 0.42 + Math.pow(au, 2.2) * 0.58) * outerR;
+      coordsX[i] = centerX + off;
+      coordsZ[i] = centerZ + off;
+    }
     const vCount = (M + 1) * (M + 1);
     const inMinX = (pcx - R) * CHUNK_SIZE,
       inMaxX = (pcx + R + 1) * CHUNK_SIZE;
     const inMinZ = (pcz - R) * CHUNK_SIZE,
       inMaxZ = (pcz + R + 1) * CHUNK_SIZE;
 
+    const getCoordX = (ix) => {
+      if (ix < 0) return coordsX[0] - (coordsX[1] - coordsX[0]);
+      if (ix > M) return coordsX[M] + (coordsX[M] - coordsX[M - 1]);
+      return coordsX[ix];
+    };
+    const getCoordZ = (iz) => {
+      if (iz < 0) return coordsZ[0] - (coordsZ[1] - coordsZ[0]);
+      if (iz > M) return coordsZ[M] + (coordsZ[M] - coordsZ[M - 1]);
+      return coordsZ[iz];
+    };
+
     const hGrid = new Float32Array((M + 3) * (M + 3));
     const gStride = M + 3;
-    for (let iz = -1; iz <= M + 1; iz++)
+    for (let iz = -1; iz <= M + 1; iz++) {
+      const wz = getCoordZ(iz);
       for (let ix = -1; ix <= M + 1; ix++) {
         hGrid[(iz + 1) * gStride + (ix + 1)] = getTerrainHeight(
-          ox + ix * step,
-          oz + iz * step,
+          getCoordX(ix),
+          wz,
         );
       }
+    }
 
     const tPos = new Float32Array(vCount * 3),
       tNorm = new Float32Array(vCount * 3),
@@ -1128,21 +1198,23 @@
       wDep = new Float32Array(vCount);
     let vi = 0;
 
-    for (let iz = 0; iz <= M; iz++)
+    for (let iz = 0; iz <= M; iz++) {
+      const wz = coordsZ[iz];
+      const dz = getCoordZ(iz + 1) - getCoordZ(iz - 1);
       for (let ix = 0; ix <= M; ix++) {
-        const wx = ox + ix * step,
-          wz = oz + iz * step;
+        const wx = coordsX[ix];
+        const dx = getCoordX(ix + 1) - getCoordX(ix - 1);
         const gi = (iz + 1) * gStride + (ix + 1);
         const hRaw = hGrid[gi];
         const insideInner =
-          wx > inMinX + 1 &&
-          wx < inMaxX - 1 &&
-          wz > inMinZ + 1 &&
-          wz < inMaxZ - 1;
+          wx > inMinX + 2 &&
+          wx < inMaxX - 2 &&
+          wz > inMinZ + 2 &&
+          wz < inMaxZ - 2;
         const h = insideInner ? hRaw - 0.35 : hRaw;
-        const nx = hGrid[gi - 1] - hGrid[gi + 1],
-          ny = 2 * step,
-          nz = hGrid[gi - gStride] - hGrid[gi + gStride];
+        const nx = (hGrid[gi - 1] - hGrid[gi + 1]) / dx,
+          ny = 1.0,
+          nz = (hGrid[gi - gStride] - hGrid[gi + gStride]) / dz;
         const invN = 1 / Math.hypot(nx, ny, nz);
         const nyNorm = ny * invN;
         const c = getClimate(wx, wz);
@@ -1187,18 +1259,21 @@
         wDep[vi] = dep > 0 ? dep : 0;
         vi++;
       }
+    }
 
     const tIdx = [],
       wIdx = [];
     for (let iz = 0; iz < M; iz++)
       for (let ix = 0; ix < M; ix++) {
-        const cxCell = ox + (ix + 0.5) * step,
-          czCell = oz + (iz + 0.5) * step;
+        const x0 = coordsX[ix],
+          x1 = coordsX[ix + 1],
+          z0 = coordsZ[iz],
+          z1 = coordsZ[iz + 1];
         if (
-          cxCell > inMinX + step &&
-          cxCell < inMaxX - step &&
-          czCell > inMinZ + step &&
-          czCell < inMaxZ - step
+          x0 > inMinX + 4 &&
+          x1 < inMaxX - 4 &&
+          z0 > inMinZ + 4 &&
+          z1 < inMaxZ - 4
         )
           continue;
         const a = iz * (M + 1) + ix,
@@ -3857,7 +3932,20 @@
     const promptTextEl = $("interact-text");
     const progWrap = $("interact-progress-wrap");
     const progBar = $("interact-progress-bar");
-    if (activeInteract) promptTextEl.textContent = activeInteract.prompt;
+    if (activeInteract) {
+      const m = activeInteract.prompt.match(/^(\s*Hold\s+)?\[([A-Z0-9]+)\]\s*(.*)$/i);
+      if (m) {
+        promptTextEl.textContent = "";
+        if (m[1]) promptTextEl.appendChild(document.createTextNode(m[1]));
+        const kbd = document.createElement("span");
+        kbd.className = "keycap";
+        kbd.textContent = m[2];
+        promptTextEl.appendChild(kbd);
+        if (m[3]) promptTextEl.appendChild(document.createTextNode(m[3]));
+      } else {
+        promptTextEl.textContent = activeInteract.prompt;
+      }
+    }
     promptEl.classList.toggle("show", !!activeInteract);
 
     // Hold [E] / Interact ritual for Waystones (1.35s), Singing Stones (0.85s) & Channel Lanterns (0.75s)
@@ -4708,18 +4796,50 @@
   }
 
   // ─── Atmosphere, Weather, Lightning & Adaptive Quality ──────────────────
+  function lerpAtmoStop(a, b, t) {
+    const out = {
+      sunElev: lerp(a.sunElev, b.sunElev, t),
+      sunAz: lerp(a.sunAz, b.sunAz, t),
+      sunCol: [0, 0, 0],
+      zenith: [0, 0, 0],
+      horizon: [0, 0, 0],
+      fog: [0, 0, 0],
+      fogDensity: lerp(a.fogDensity, b.fogDensity, t),
+      exp: lerp(a.exp, b.exp, t),
+    };
+    for (let i = 0; i < 3; i++) {
+      out.sunCol[i] = lerp(a.sunCol[i], b.sunCol[i], t);
+      out.zenith[i] = lerp(a.zenith[i], b.zenith[i], t);
+      out.horizon[i] = lerp(a.horizon[i], b.horizon[i], t);
+      out.fog[i] = lerp(a.fog[i], b.fog[i], t);
+    }
+    return out;
+  }
+
   function blendAtmosphere(dt) {
     if (dayCycleOn && dt > 0) {
-      dayCycleAngle += dt * 0.045;
+      dayCycleAngle += dt * 0.035;
       const elev = Math.sin(dayCycleAngle);
-      const p =
-        elev > 0.45 ? ATMOS.noon : elev > 0.14 ? ATMOS.golden : ATMOS.blue;
+      let p;
+      if (elev <= -0.02) {
+        p = ATMOS.night;
+      } else if (elev < 0.08) {
+        p = lerpAtmoStop(ATMOS.night, ATMOS.blue, smoothstep(-0.02, 0.08, elev));
+      } else if (elev < 0.26) {
+        p = lerpAtmoStop(ATMOS.blue, ATMOS.golden, smoothstep(0.08, 0.26, elev));
+      } else if (elev < 0.52) {
+        p = lerpAtmoStop(ATMOS.golden, ATMOS.morning, smoothstep(0.26, 0.52, elev));
+      } else {
+        p = lerpAtmoStop(ATMOS.morning, ATMOS.noon, smoothstep(0.52, 0.92, elev));
+      }
       targetAtmo = {
         ...p,
-        sunElev: clamp(elev, -0.08, 1.15),
+        sunElev: clamp(elev, -0.10, 1.10),
         sunAz: 0.7 + dayCycleAngle * 0.35,
       };
     }
+    const targetCloudBoost = !dayCycleOn && currentAtmoKey === "overcast" ? 1.0 : 0.0;
+    atmoCloudBoost = lerp(atmoCloudBoost, targetCloudBoost, clamp(dt * 1.6, 0, 1));
     const k = clamp(dt * 2.2, 0, 1);
     const mixV = (a, b) => {
       for (let i = 0; i < 3; i++) a[i] = lerp(a[i], b[i], k);
@@ -4790,9 +4910,12 @@
       smoothFps = lerp(smoothFps, fps, 0.35);
       $("fps-val").textContent = Math.round(smoothFps);
       const maxAllowedDpr = Math.min(window.devicePixelRatio || 1, qCfg.maxDpr);
-      if (smoothFps < 43 && (adaptiveDpr > 0.75 || fbos.shadowSize > 1024)) {
-        adaptiveDpr = Math.max(0.75, adaptiveDpr - 0.12);
-        if (fbos.shadowSize > 1024) rebuildShadowFBO(1024);
+      if (smoothFps < 30) ssaoEnabled = false;
+      else if (smoothFps > 44) ssaoEnabled = true;
+
+      if (smoothFps < 43 && (adaptiveDpr > 0.65 || fbos.shadowSize > 1024)) {
+        adaptiveDpr = Math.max(0.65, adaptiveDpr - 0.12);
+        if (smoothFps < 38 && fbos.shadowSize > 1024) rebuildShadowFBO(1024);
         resizeCanvas();
       } else if (
         smoothFps > 56 &&
@@ -4959,12 +5082,13 @@
         }
       }
       for (let j = 0; j < ch.lists.lamps.length; j += 8) {
-        if (ch.lists.lamps[j + 7] < -0.5) continue;
+        const isHamletLamp = ch.lists.lamps[j + 7] < -0.5;
+        if (isHamletLamp && glowInt <= 1.35 && (!storyMode ? false : subsystems[2] < 0.5)) continue;
         const x = ch.lists.lamps[j],
           y = ch.lists.lamps[j + 1] + 3.25,
           z = ch.lists.lamps[j + 2];
         const d2 = (x - camPos[0]) ** 2 + (z - camPos[2]) ** 2;
-        if (d2 < 9000) lights.push([d2, x, y, z, 2.8 * glowInt]);
+        if (d2 < 9000) lights.push([d2, x, y, z, (isHamletLamp ? 1.85 : 2.8) * glowInt]);
       }
       for (let j = 0; j < ch.lists.cottages.length; j += 8) {
         const s = ch.lists.cottages[j + 3],
@@ -5130,24 +5254,35 @@
       );
     }
   }
-  function drawDistantForestBuf(mesh, ibBuf, ibCount, albTex, minFadeDist) {
-    if (!mesh || !ibBuf || ibCount <= 0) return;
-    gl.bindVertexArray(mesh.vao);
-    bindTex(progs.prop, 0, "uAlbTex", albTex);
-    gl.uniform1i(uLoc(progs.prop, "uHasNR"), 0);
-    gl.uniform1i(uLoc(progs.prop, "uAlphaTest"), 1);
-    gl.uniform1f(uLoc(progs.prop, "uFadeDist"), 1150.0);
-    gl.uniform1f(uLoc(progs.prop, "uMinFadeDist"), minFadeDist);
-    gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), 0.08);
-    gl.uniform1i(uLoc(progs.prop, "uMatType"), 0);
-    bindInstAttribs(ibBuf);
-    gl.drawElementsInstanced(
-      gl.TRIANGLES,
-      mesh.count,
-      gl.UNSIGNED_SHORT,
-      0,
-      ibCount,
-    );
+  function drawDistantForestSectors(mesh, sectors, isConifer, albTex, minFadeDist, frustumPlanes) {
+    if (!mesh) return;
+    let bound = false;
+    for (let i = 0; i < sectors.length; i++) {
+      const s = sectors[i];
+      const ibBuf = isConifer ? s.conBuf : s.decBuf;
+      const ibCount = isConifer ? s.conCount : s.decCount;
+      if (!ibBuf || ibCount <= 0) continue;
+      if (!sphereInFrustum(frustumPlanes, s.cx, s.cy, s.cz, s.r)) continue;
+      if (!bound) {
+        bound = true;
+        gl.bindVertexArray(mesh.vao);
+        bindTex(progs.prop, 0, "uAlbTex", albTex);
+        gl.uniform1i(uLoc(progs.prop, "uHasNR"), 0);
+        gl.uniform1i(uLoc(progs.prop, "uAlphaTest"), 1);
+        gl.uniform1f(uLoc(progs.prop, "uFadeDist"), 1150.0);
+        gl.uniform1f(uLoc(progs.prop, "uMinFadeDist"), minFadeDist);
+        gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), 0.08);
+        gl.uniform1i(uLoc(progs.prop, "uMatType"), 0);
+      }
+      bindInstAttribs(ibBuf);
+      gl.drawElementsInstanced(
+        gl.TRIANGLES,
+        mesh.count,
+        gl.UNSIGNED_SHORT,
+        0,
+        ibCount,
+      );
+    }
   }
   function drawShadowType(mesh, type, shChunks, albTex, alphaTest, leanAmt) {
     let bound = false;
@@ -5379,22 +5514,24 @@
       0,
       0.0,
     );
-    drawShadowType(
-      meshes.windVane,
-      "windVanes",
-      shChunks,
-      textures.rock.alb,
-      0,
-      0.0,
-    );
-    drawShadowType(
-      meshes.sunMirror,
-      "sunMirrors",
-      shChunks,
-      textures.rock.alb,
-      0,
-      0.0,
-    );
+    if (fbos.shadowSize > 1024) {
+      drawShadowType(
+        meshes.windVane,
+        "windVanes",
+        shChunks,
+        textures.rock.alb,
+        0,
+        0.0,
+      );
+      drawShadowType(
+        meshes.sunMirror,
+        "sunMirrors",
+        shChunks,
+        textures.rock.alb,
+        0,
+        0.0,
+      );
+    }
     drawShadowType(
       meshes.glasshouse,
       "glasshouses",
@@ -5427,14 +5564,16 @@
       0,
       0.0,
     );
-    drawShadowType(
-      meshes.signpost,
-      "signposts",
-      shChunks,
-      textures.bark.alb,
-      0,
-      0.0,
-    );
+    if (fbos.shadowSize > 1024) {
+      drawShadowType(
+        meshes.signpost,
+        "signposts",
+        shChunks,
+        textures.bark.alb,
+        0,
+        0.0,
+      );
+    }
     drawShadowType(
       meshes.waystoneBody,
       "waystones",
@@ -5452,7 +5591,7 @@
       0.0,
     );
     drawShadowType(meshes.dock, "docks", shChunks, textures.bark.alb, 0, 0.0);
-    if (meshes.fallenLog)
+    if (fbos.shadowSize > 1024 && meshes.fallenLog)
       drawShadowType(
         meshes.fallenLog,
         "fallenLogs",
@@ -5510,15 +5649,15 @@
       glowInt,
     );
     const fireflyInt =
-      smoothstep(0.3, 0.14, sd[1]) *
+      smoothstep(0.28, 0.06, sd[1]) *
       (1 - weatherState.rain * 0.85) *
       (1 - weatherState.snow * 0.85);
     const climNow = getClimate(player.x, player.z);
     const auroraStr =
-      clamp(1.15 - climNow.temp * 0.9, 0.25, 1.0) *
+      clamp(1.15 - climNow.temp * 0.55, 0.62, 1.0) *
       (1 - weatherState.storm * 0.8);
     const cloudCover = clamp(
-      0.45 + weatherState.rain * 0.45 + weatherState.storm * 0.25,
+      0.32 + atmoCloudBoost * 0.42 + weatherState.rain * 0.45 + weatherState.storm * 0.25,
       0,
       1,
     );
@@ -6110,20 +6249,24 @@
       0.08,
     );
     if (distantForest) {
-      drawDistantForestBuf(
-        meshes.coniferImpostor,
-        distantForest.conBuf,
-        distantForest.conCount,
-        textures.coniferImp,
-        treeImpMinFade,
-      );
-      drawDistantForestBuf(
-        meshes.decidImpostor,
-        distantForest.decBuf,
-        distantForest.decCount,
-        textures.decidImp,
-        treeImpMinFade,
-      );
+      if (distantForest.sectors && distantForest.sectors.length) {
+        drawDistantForestSectors(
+          meshes.coniferImpostor,
+          distantForest.sectors,
+          true,
+          textures.coniferImp,
+          treeImpMinFade,
+          planes,
+        );
+        drawDistantForestSectors(
+          meshes.decidImpostor,
+          distantForest.sectors,
+          false,
+          textures.decidImp,
+          treeImpMinFade,
+          planes,
+        );
+      }
       gl.uniform1f(uLoc(progs.prop, "uMinFadeDist"), 0);
     }
     if (meshes.shrub) {
@@ -6419,21 +6562,23 @@
 
     gl.bindVertexArray(emptyVAO);
 
-    // Quarter-Res 8-Sample SSAO + Depth-Aware Blur
-    const invProj = invertM4(proj);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.ssaoFBO);
-    gl.viewport(0, 0, qw, qh);
-    gl.useProgram(progs.ssao);
-    bindTex(progs.ssao, 0, "uDepthTex", fbos.hdrDepth);
-    gl.uniformMatrix4fv(uLoc(progs.ssao, "uProj"), false, proj);
-    gl.uniformMatrix4fv(uLoc(progs.ssao, "uInvProj"), false, invProj);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    // Quarter-Res 8-Sample SSAO + Depth-Aware Blur (auto-skipped under heavy GPU load)
+    if (ssaoEnabled) {
+      const invProj = invertM4(proj);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.ssaoFBO);
+      gl.viewport(0, 0, qw, qh);
+      gl.useProgram(progs.ssao);
+      bindTex(progs.ssao, 0, "uDepthTex", fbos.hdrDepth);
+      gl.uniformMatrix4fv(uLoc(progs.ssao, "uProj"), false, proj);
+      gl.uniformMatrix4fv(uLoc(progs.ssao, "uInvProj"), false, invProj);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.ssaoBlurFBO);
-    gl.useProgram(progs.ssaoBlur);
-    bindTex(progs.ssaoBlur, 0, "uSsaoTex", fbos.ssaoTex);
-    bindTex(progs.ssaoBlur, 1, "uDepthTex", fbos.hdrDepth);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.ssaoBlurFBO);
+      gl.useProgram(progs.ssaoBlur);
+      bindTex(progs.ssaoBlur, 0, "uSsaoTex", fbos.ssaoTex);
+      bindTex(progs.ssaoBlur, 1, "uDepthTex", fbos.hdrDepth);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
 
     if (runRays) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.rayFBO);
@@ -6531,6 +6676,8 @@
     if (locCompSubs) gl.uniform4fv(locCompSubs, effSubs);
     const locPFlash = uLoc(progs.composite, "uPainterFlash");
     if (locPFlash) gl.uniform1f(locPFlash, painterFlash);
+    const locSsaoStr = uLoc(progs.composite, "uSsaoStrength");
+    if (locSsaoStr) gl.uniform1f(locSsaoStr, ssaoEnabled ? 1.0 : 0.0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     if (capturePhotoNextFrame) {
