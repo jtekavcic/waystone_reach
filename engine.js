@@ -389,7 +389,13 @@
     windDur: 2.0,
     cancelledPitch: false,
   };
-  let playerMoveSeconds = 0;
+  let playerLookRadians = 0;
+  let playerMoveMeters = 0;
+  let isPointerLocked = false;
+  let touchInteractHeld = false;
+  let touchJumpHeld = false;
+  let gamepadInteractHeld = false;
+  let prevGamepadButtons = [];
   W.completedTasks = completedTasks;
   W.collectedForage = collectedForage;
   const satchel = {
@@ -411,6 +417,9 @@
     const offline = !isTelemetryOnline();
     $("compass-wrap").classList.toggle("subsystem-offline", offline);
     $("minimap-wrap").classList.toggle("subsystem-offline", offline);
+    if ($("t-fly")) {
+      $("t-fly").classList.toggle("touch-hidden", storyMode && subsystems[3] < 0.5);
+    }
   }
   function setAtmoPreset(key, isUser = false) {
     const preset = ATMOS[key];
@@ -1928,6 +1937,179 @@
     diagTimer = null,
     lastGovToast = -999;
 
+  const CONTROL_PREFS_KEY = "waystone_reach_controls_v1";
+  const controlPrefs = {
+    lookMode: "lock", // "lock" (Click to Look / Pointer Lock) | "drag" (Click & Drag)
+    sensitivity: 1.0,
+    invertY: false,
+    headBob: true,
+  };
+  function loadControlPrefs() {
+    try {
+      const raw = localStorage.getItem(CONTROL_PREFS_KEY);
+      if (!raw) return;
+      const p = JSON.parse(raw);
+      if (!p || typeof p !== "object") return;
+      if (p.lookMode === "lock" || p.lookMode === "drag") {
+        controlPrefs.lookMode = p.lookMode;
+      }
+      if (Number.isFinite(p.sensitivity)) {
+        controlPrefs.sensitivity = clamp(p.sensitivity, 0.35, 2.5);
+      }
+      if (typeof p.invertY === "boolean") controlPrefs.invertY = p.invertY;
+      if (typeof p.headBob === "boolean") controlPrefs.headBob = p.headBob;
+    } catch (_) {}
+  }
+  function saveControlPrefs() {
+    try {
+      localStorage.setItem(CONTROL_PREFS_KEY, JSON.stringify(controlPrefs));
+    } catch (_) {}
+  }
+  const isJournalOpen = () => $("journal-modal").classList.contains("open");
+  const isTouchUIActive = () => document.body.classList.contains("is-touch");
+  function requestCanvasPointerLock() {
+    if (
+      !loaderDismissed ||
+      isJournalOpen() ||
+      isTouchUIActive() ||
+      controlPrefs.lookMode !== "lock"
+    ) {
+      return;
+    }
+    if (canvas.requestPointerLock && document.pointerLockElement !== canvas) {
+      try {
+        const res = canvas.requestPointerLock();
+        if (res && typeof res.catch === "function") res.catch(() => {});
+      } catch (_) {}
+    }
+  }
+  function updateControlsPill() {
+    const cp = $("controls-pill");
+    if (!cp) return;
+    if (!loaderDismissed || isTouchUIActive() || isJournalOpen()) {
+      cp.classList.remove("emphasize");
+      return;
+    }
+    const learnedLook = playerLookRadians >= 0.7;
+    const learnedMove = playerMoveMeters >= 3.0;
+    const learnedBoth = learnedLook && learnedMove;
+    if (controlPrefs.lookMode === "lock") {
+      if (isPointerLocked) {
+        cp.innerHTML =
+          "<b>WASD / Arrows</b> Move · <b>Mouse</b> Look · <b>E</b> Interact · <b>Esc</b> Cursor";
+        cp.classList.toggle("emphasize", !learnedBoth);
+        cp.classList.toggle("faded", learnedBoth);
+      } else {
+        cp.innerHTML = learnedLook
+          ? "<b>Click Screen</b> to Resume Look · <b>WASD / Arrows</b> Move · <b>E</b> Interact"
+          : "<b>Click Screen</b> to Look Around · <b>WASD / Arrows</b> Move · <b>E</b> Interact";
+        cp.classList.remove("faded");
+        cp.classList.toggle("emphasize", !learnedLook);
+      }
+    } else {
+      cp.innerHTML =
+        "<b>WASD / Arrows</b> Move · <b>Click &amp; Drag</b> Look · <b>E</b> Interact · <b>J</b> Journal";
+      cp.classList.toggle("emphasize", !learnedBoth);
+      cp.classList.toggle("faded", learnedBoth);
+    }
+  }
+  function syncPointerLockState() {
+    isPointerLocked = document.pointerLockElement === canvas;
+    document.body.classList.toggle("pointer-locked", isPointerLocked);
+    if (!isPointerLocked) dragging = false;
+    updateControlsPill();
+  }
+  function syncControlPrefsUI() {
+    const lockBtn = $("lock-btn");
+    if (lockBtn) {
+      const isLock = controlPrefs.lookMode === "lock";
+      lockBtn.textContent = isLock ? "Look: Click" : "Look: Drag";
+      lockBtn.classList.toggle("cyan-active", isLock);
+    }
+    document.body.classList.toggle(
+      "drag-look",
+      controlPrefs.lookMode === "drag",
+    );
+    if ($("sens-slider")) $("sens-slider").value = controlPrefs.sensitivity;
+    if ($("sens-val")) {
+      $("sens-val").textContent = `${controlPrefs.sensitivity.toFixed(2)}×`;
+    }
+    if ($("invert-y-btn")) {
+      $("invert-y-btn").textContent = controlPrefs.invertY
+        ? "Invert Y: On"
+        : "Invert Y: Off";
+      $("invert-y-btn").classList.toggle("active", controlPrefs.invertY);
+    }
+    if ($("head-bob-btn")) {
+      $("head-bob-btn").textContent = controlPrefs.headBob
+        ? "Head Bob: On"
+        : "Head Bob: Off";
+      $("head-bob-btn").classList.toggle("active", controlPrefs.headBob);
+    }
+    updateControlsPill();
+  }
+  function pollGamepad(dt) {
+    const out = { mx: 0, mz: 0, sprint: false, jump: false, dive: false };
+    if (
+      !loaderDismissed ||
+      isJournalOpen() ||
+      !navigator.getGamepads
+    ) {
+      gamepadInteractHeld = false;
+      return out;
+    }
+    const pads = navigator.getGamepads();
+    let pad = null;
+    for (let i = 0; i < pads.length; i++) {
+      if (pads[i] && pads[i].connected) {
+        pad = pads[i];
+        break;
+      }
+    }
+    if (!pad) {
+      gamepadInteractHeld = false;
+      prevGamepadButtons = [];
+      return out;
+    }
+    const dz = 0.16;
+    const shapeAxis = (v) => {
+      const av = Math.abs(v || 0);
+      if (av <= dz) return 0;
+      const n = (av - dz) / (1 - dz);
+      return Math.sign(v) * n * n;
+    };
+    out.mx = shapeAxis(pad.axes[0]);
+    out.mz = -shapeAxis(pad.axes[1]);
+    const rx = shapeAxis(pad.axes[2]);
+    const ry = shapeAxis(pad.axes[3]);
+    if (rx || ry) {
+      if (wakeUp.active && ry) wakeUp.cancelledPitch = true;
+      const turnSpd = 2.4 * controlPrefs.sensitivity * dt;
+      const ySign = controlPrefs.invertY ? 1 : -1;
+      const dyaw = rx * turnSpd;
+      const dpitch = ry * turnSpd * ySign;
+      player.yaw += dyaw;
+      player.pitch = clamp(player.pitch + dpitch, -1.45, 1.45);
+      const prevLook = playerLookRadians;
+      playerLookRadians += Math.hypot(dyaw, dpitch);
+      if (prevLook < 0.7 && playerLookRadians >= 0.7) updateControlsPill();
+    }
+    const btns = pad.buttons || [];
+    const down = (idx) => !!(btns[idx] && btns[idx].pressed);
+    const edge = (idx) => down(idx) && !prevGamepadButtons[idx];
+    out.jump = down(0);
+    out.dive = down(1);
+    out.sprint = down(6) || down(7) || down(10);
+    gamepadInteractHeld = down(2);
+    if (edge(2)) attuneWaystone();
+    if (edge(1) && !player.flying) triggerWorldPlay();
+    if (edge(3)) toggleJournal();
+    if (edge(4)) toggleLantern();
+    if (edge(5)) toggleFlight();
+    prevGamepadButtons = btns.map((b) => !!(b && b.pressed));
+    return out;
+  }
+
   function showToast(msg, durMs = 2600) {
     $("toast").textContent = msg;
     $("toast").classList.add("show");
@@ -2255,9 +2437,9 @@
       wakeUp.active = true;
       wakeUp.elapsed = 0;
       wakeUp.cancelledPitch = false;
-      playerMoveSeconds = 0;
-      const cp = $("controls-pill");
-      if (cp) cp.classList.remove("faded");
+      playerLookRadians = 0;
+      playerMoveMeters = 0;
+      updateControlsPill();
       scheduleIntroLoreBanner(1200);
     }
   }
@@ -2439,9 +2621,13 @@
     if (open) {
       if (document.pointerLockElement) document.exitPointerLock();
       for (const k in keys) keys[k] = false;
+      dragging = false;
+      touchInteractHeld = false;
+      touchJumpHeld = false;
       renderJournal();
     }
     m.classList.toggle("open", open);
+    updateControlsPill();
   }
 
   function resolveCollisions() {
@@ -2685,22 +2871,32 @@
       return;
     }
 
-    if (keys["KeyQ"] || keys["ArrowLeft"]) player.yaw -= 1.85 * dt;
-    if (keys["ArrowRight"]) player.yaw += 1.85 * dt;
+    const gp = pollGamepad(dt);
+    let keyTurn = 0;
+    if (keys["ArrowLeft"]) keyTurn -= 1.95 * dt;
+    if (keys["ArrowRight"]) keyTurn += 1.95 * dt;
+    if (keyTurn !== 0) {
+      player.yaw += keyTurn;
+      const prevLook = playerLookRadians;
+      playerLookRadians += Math.abs(keyTurn);
+      if (prevLook < 0.7 && playerLookRadians >= 0.7) updateControlsPill();
+    }
     const fwd = [Math.sin(player.yaw), 0, -Math.cos(player.yaw)];
     const right = [Math.cos(player.yaw), 0, Math.sin(player.yaw)];
-    let mx = touchMove.x,
-      mz = -touchMove.y,
+    let mx = touchMove.x + gp.mx,
+      mz = -touchMove.y + gp.mz,
       my = 0;
     if (keys["KeyW"] || keys["ArrowUp"]) mz += 1;
     if (keys["KeyS"] || keys["ArrowDown"]) mz -= 1;
     if (keys["KeyD"]) mx += 1;
     if (keys["KeyA"]) mx -= 1;
+    const jumpPressed = keys["Space"] || touchJumpHeld || gp.jump;
+    const sprintHeld = keys["ShiftLeft"] || keys["ShiftRight"] || gp.sprint;
 
     if (player.flying) {
-      if (keys["Space"]) my += 1;
-      if (keys["KeyC"] || keys["ControlLeft"]) my -= 1;
-      const spd = keys["ShiftLeft"] || keys["ShiftRight"] ? 36 : 16;
+      if (jumpPressed) my += 1;
+      if (keys["KeyC"] || keys["ControlLeft"] || gp.dive) my -= 1;
+      const spd = sprintHeld ? 36 : 16;
       const cp = Math.cos(player.pitch),
         sp = Math.sin(player.pitch);
       const tx = (fwd[0] * cp * mz + right[0] * mx) * spd;
@@ -2718,13 +2914,12 @@
         player.vy = Math.max(0, player.vy);
       }
     } else {
-      const shiftHeld = keys["ShiftLeft"] || keys["ShiftRight"];
       const canSprint = !storyMode || subsystems[0] >= 0.5;
-      if (shiftHeld && !canSprint && simTime - lastGovToast > 12) {
+      if (sprintHeld && !canSprint && simTime - lastGovToast > 12) {
         lastGovToast = simTime;
         showToast("Your stride feels heavy in the morning chill. Explore the terraces.");
       }
-      const spd = shiftHeld && canSprint ? 10.5 : 5.4;
+      const spd = sprintHeld && canSprint ? 10.5 : 5.4;
       const len = Math.max(1, Math.hypot(mx, mz));
       player.vx = lerp(
         player.vx,
@@ -2736,7 +2931,7 @@
         ((fwd[2] * mz + right[2] * mx) / len) * (mx || mz ? spd : 0),
         clamp(dt * 10, 0, 1),
       );
-      if (keys["Space"] && player.onGround) {
+      if (jumpPressed && player.onGround) {
         player.vy = 6.8;
         player.onGround = false;
       }
@@ -2799,15 +2994,12 @@
     }
 
     const totalSpd = Math.hypot(player.vx, player.vy, player.vz);
-    if (
-      loaderDismissed &&
-      Math.hypot(player.vx, player.vz) > 0.35 &&
-      playerMoveSeconds < 4.0
-    ) {
-      playerMoveSeconds += dt;
-      if (playerMoveSeconds >= 4.0) {
-        const cp = $("controls-pill");
-        if (cp) cp.classList.add("faded");
+    const hSpdNow = Math.hypot(player.vx, player.vz);
+    if (loaderDismissed && hSpdNow > 0.35 && playerMoveMeters < 3.0) {
+      const prevMove = playerMoveMeters;
+      playerMoveMeters += hSpdNow * dt;
+      if (prevMove < 3.0 && playerMoveMeters >= 3.0) {
+        updateControlsPill();
       }
     }
     if (player.flying) {
@@ -2823,8 +3015,8 @@
       player.bobOffset = lerp(player.bobOffset, 0, clamp(dt * 10, 0, 1));
     } else {
       player.roll = lerp(player.roll, 0, clamp(dt * 8.0, 0, 1));
-      const hSpd = Math.hypot(player.vx, player.vz);
-      if (player.onGround && hSpd > 0.3) {
+      const hSpd = hSpdNow;
+      if (controlPrefs.headBob && player.onGround && hSpd > 0.3) {
         player.bobPhase += hSpd * dt * 2.15;
         const targetBob =
           Math.sin(player.bobPhase) * 0.03 * clamp(hSpd / 5.4, 0, 1.25);
@@ -2840,7 +3032,7 @@
     const sprintingGround =
       !player.flying &&
       (!storyMode || subsystems[0] >= 0.5) &&
-      (keys["ShiftLeft"] || keys["ShiftRight"]) &&
+      sprintHeld &&
       totalSpd > 6.5;
     player.fov = lerp(
       player.fov,
@@ -3013,12 +3205,12 @@
     if (activeInteract) promptTextEl.textContent = activeInteract.prompt;
     promptEl.classList.toggle("show", !!activeInteract);
 
-    // Hold [E] ritual for Waystone Awakening (1.35s)
+    // Hold [E] / Interact ritual for Waystone Awakening (1.35s)
     if (
       activeInteract &&
       activeInteract.kind === "waystone" &&
       activeInteract.ready &&
-      keys["KeyE"]
+      (keys["KeyE"] || touchInteractHeld || gamepadInteractHeld)
     ) {
       waystoneHoldTimer += dt;
       progWrap.classList.add("active");
@@ -3028,6 +3220,7 @@
         progWrap.classList.remove("active");
         progBar.style.width = "0%";
         keys["KeyE"] = false;
+        touchInteractHeld = false;
         attuneWaystone(true);
       }
     } else {
@@ -5359,7 +5552,35 @@
     $("t-fly").onclick = toggleFlight;
     $("lantern-btn").onclick = toggleLantern;
     $("t-lantern").onclick = toggleLantern;
-    $("t-attune").onclick = attuneWaystone;
+    const tAttune = $("t-attune");
+    if (tAttune) {
+      tAttune.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        ensureAudioStarted();
+        touchInteractHeld = true;
+        attuneWaystone();
+      });
+      const releaseAttune = () => {
+        touchInteractHeld = false;
+      };
+      tAttune.addEventListener("pointerup", releaseAttune);
+      tAttune.addEventListener("pointercancel", releaseAttune);
+      tAttune.addEventListener("pointerleave", releaseAttune);
+    }
+    const tJump = $("t-jump");
+    if (tJump) {
+      tJump.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        ensureAudioStarted();
+        touchJumpHeld = true;
+      });
+      const releaseJump = () => {
+        touchJumpHeld = false;
+      };
+      tJump.addEventListener("pointerup", releaseJump);
+      tJump.addEventListener("pointercancel", releaseJump);
+      tJump.addEventListener("pointerleave", releaseJump);
+    }
     $("swoop-btn").onclick = startSwoopToLandmark;
     $("region-btn").onclick = startSwoopToRegion;
     $("minimap-wrap").onclick = startSwoopToLandmark;
@@ -5379,14 +5600,48 @@
       };
     }
     $("relic-pill").onclick = toggleJournal;
-    $("journal-close").onclick = () =>
+    $("journal-close").onclick = () => {
       $("journal-modal").classList.remove("open");
+      updateControlsPill();
+    };
     $("freeze-btn").onclick = toggleFreeze;
     $("photo-btn").onclick = () => {
       capturePhotoNextFrame = true;
     };
-    $("lock-btn").onclick = () =>
-      canvas.requestPointerLock && canvas.requestPointerLock();
+    $("lock-btn").onclick = () => {
+      controlPrefs.lookMode =
+        controlPrefs.lookMode === "lock" ? "drag" : "lock";
+      saveControlPrefs();
+      syncControlPrefsUI();
+      if (controlPrefs.lookMode === "drag") {
+        if (document.pointerLockElement) document.exitPointerLock();
+        showToast("Drag-to-Look enabled — click and drag to turn");
+      } else {
+        showToast("Click-to-Look enabled — click the screen to look around (Esc for cursor)");
+      }
+    };
+    bindSlider(
+      "sens-slider",
+      "sens-val",
+      (v) => `${v.toFixed(2)}×`,
+      (v) => {
+        controlPrefs.sensitivity = clamp(v, 0.35, 2.5);
+        saveControlPrefs();
+      },
+    );
+    $("invert-y-btn").onclick = () => {
+      controlPrefs.invertY = !controlPrefs.invertY;
+      saveControlPrefs();
+      syncControlPrefsUI();
+    };
+    $("head-bob-btn").onclick = () => {
+      controlPrefs.headBob = !controlPrefs.headBob;
+      saveControlPrefs();
+      syncControlPrefsUI();
+    };
+    syncControlPrefsUI();
+    document.addEventListener("pointerlockchange", syncPointerLockState);
+    document.addEventListener("pointerlockerror", syncPointerLockState);
 
     bindSlider(
       "sun-slider",
@@ -5457,6 +5712,13 @@
       }
       if (document.activeElement && document.activeElement.tagName === "INPUT")
         return;
+      if (isJournalOpen()) {
+        if (e.code === "Escape" || (e.code === "KeyJ" && !e.repeat)) {
+          e.preventDefault();
+          toggleJournal();
+        }
+        return;
+      }
       if ((e.ctrlKey && e.shiftKey && e.code === "KeyD") || e.code === "F9") {
         e.preventDefault();
         const devOn = document.body.classList.toggle("dev-mode");
@@ -5466,17 +5728,19 @@
       ensureAudioStarted();
       if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
       keys[e.code] = true;
-      if (e.code === "KeyF") toggleFlight();
-      else if (e.code === "KeyL") toggleLantern();
-      else if (e.code === "KeyE") attuneWaystone();
-      else if (e.code === "KeyR") triggerWorldPlay();
-      else if (e.code === "KeyG") startSwoopToLandmark();
-      else if (e.code === "KeyX") startSwoopToRegion();
-      else if (e.code === "KeyV") toggleTour();
-      else if (e.code === "KeyJ") toggleJournal();
-      else if (e.code === "KeyT") toggleFreeze();
-      else if (e.code === "KeyP") capturePhotoNextFrame = true;
-      else if (e.code === "KeyH") document.body.classList.toggle("hud-hidden");
+      if (!e.repeat) {
+        if (e.code === "KeyF") toggleFlight();
+        else if (e.code === "KeyL") toggleLantern();
+        else if (e.code === "KeyE") attuneWaystone();
+        else if (e.code === "KeyR") triggerWorldPlay();
+        else if (e.code === "KeyG") startSwoopToLandmark();
+        else if (e.code === "KeyX") startSwoopToRegion();
+        else if (e.code === "KeyV") toggleTour();
+        else if (e.code === "KeyJ") toggleJournal();
+        else if (e.code === "KeyT") toggleFreeze();
+        else if (e.code === "KeyP") capturePhotoNextFrame = true;
+        else if (e.code === "KeyH") document.body.classList.toggle("hud-hidden");
+      }
     });
     window.addEventListener("keyup", (e) => {
       keys[e.code] = false;
@@ -5484,55 +5748,131 @@
     window.addEventListener("blur", () => {
       for (const k in keys) keys[k] = false;
       dragging = false;
+      touchInteractHeld = false;
+      touchJumpHeld = false;
     });
 
     canvas.addEventListener("mousedown", (e) => {
+      if (!loaderDismissed || isJournalOpen()) return;
       ensureAudioStarted();
-      dragging = true;
-      lastMX = e.clientX;
-      lastMY = e.clientY;
+      if (
+        controlPrefs.lookMode === "lock" &&
+        e.button === 0 &&
+        document.pointerLockElement !== canvas
+      ) {
+        requestCanvasPointerLock();
+        dragging = true;
+        lastMX = e.clientX;
+        lastMY = e.clientY;
+      } else if (e.button === 0 || e.button === 2) {
+        dragging = true;
+        lastMX = e.clientX;
+        lastMY = e.clientY;
+      }
     });
     window.addEventListener("mouseup", () => {
       dragging = false;
     });
     window.addEventListener("mousemove", (e) => {
+      if (!loaderDismissed || isJournalOpen()) return;
+      const ySign = controlPrefs.invertY ? 1 : -1;
+      const prevLook = playerLookRadians;
       if (document.pointerLockElement === canvas) {
         if (wakeUp.active) wakeUp.cancelledPitch = true;
-        player.yaw += e.movementX * 0.0024;
-        player.pitch = clamp(player.pitch - e.movementY * 0.0024, -1.45, 1.45);
+        const dx = clamp(e.movementX || 0, -120, 120);
+        const dy = clamp(e.movementY || 0, -120, 120);
+        const s = 0.0024 * controlPrefs.sensitivity;
+        player.yaw += dx * s;
+        player.pitch = clamp(player.pitch + dy * s * ySign, -1.45, 1.45);
+        playerLookRadians += Math.hypot(dx, dy) * s;
       } else if (dragging) {
         if (wakeUp.active) wakeUp.cancelledPitch = true;
-        player.yaw += (e.clientX - lastMX) * 0.0042;
-        player.pitch = clamp(
-          player.pitch - (e.clientY - lastMY) * 0.0042,
-          -1.45,
-          1.45,
-        );
+        const dx = e.clientX - lastMX;
+        const dy = e.clientY - lastMY;
+        const s = 0.0042 * controlPrefs.sensitivity;
+        player.yaw += dx * s;
+        player.pitch = clamp(player.pitch + dy * s * ySign, -1.45, 1.45);
+        playerLookRadians += Math.hypot(dx, dy) * s;
         lastMX = e.clientX;
         lastMY = e.clientY;
       }
+      if (prevLook < 0.7 && playerLookRadians >= 0.7) updateControlsPill();
     });
     canvas.addEventListener(
       "wheel",
       (e) => {
+        if (!e.shiftKey) return;
         userFov = clamp(userFov + e.deltaY * 0.03, 32, 90);
       },
       { passive: true },
     );
 
-    if ("ontouchstart" in window || navigator.maxTouchPoints > 0) {
+    const coarsePointer =
+      window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    if (coarsePointer) {
       document.body.classList.add("is-touch");
+    }
+    if ("ontouchstart" in window || navigator.maxTouchPoints > 0) {
       let stickId = null,
         lookId = null,
         lx = 0,
-        ly = 0;
+        ly = 0,
+        stickOriginX = 0,
+        stickOriginY = 0;
       const stick = $("touch-stick"),
         knob = $("touch-knob");
+      const beginStick = (id, cx, cy, centerAtTouch) => {
+        stickId = id;
+        if (centerAtTouch) {
+          stickOriginX = cx;
+          stickOriginY = cy;
+          stick.classList.add("floating");
+          stick.style.left = `${cx - 53}px`;
+          stick.style.top = `${cy - 53}px`;
+          stick.style.bottom = "auto";
+        } else {
+          const r = stick.getBoundingClientRect();
+          stickOriginX = r.left + r.width * 0.5;
+          stickOriginY = r.top + r.height * 0.5;
+        }
+      };
+      const moveStick = (cx, cy) => {
+        const dx = clamp((cx - stickOriginX) / 42, -1, 1);
+        const dy = clamp((cy - stickOriginY) / 42, -1, 1);
+        touchMove.x = dx;
+        touchMove.y = dy;
+        knob.style.transform = `translate(${dx * 32}px, ${dy * 32}px)`;
+      };
+      const endStick = (e) => {
+        if (e && e.changedTouches) {
+          let found = false;
+          for (const t of e.changedTouches) {
+            if (t.identifier === stickId) found = true;
+          }
+          if (!found) return;
+        }
+        stickId = null;
+        touchMove.x = 0;
+        touchMove.y = 0;
+        knob.style.transform = "";
+        stick.classList.remove("floating");
+        stick.style.left = "";
+        stick.style.top = "";
+        stick.style.bottom = "";
+      };
       stick.addEventListener(
         "touchstart",
         (e) => {
           e.preventDefault();
-          stickId = e.changedTouches[0].identifier;
+          ensureAudioStarted();
+          if (!document.body.classList.contains("is-touch")) {
+            document.body.classList.add("is-touch");
+            updateControlsPill();
+          }
+          if (stickId === null && e.changedTouches.length) {
+            const t = e.changedTouches[0];
+            beginStick(t.identifier, t.clientX, t.clientY, false);
+          }
         },
         { passive: false },
       );
@@ -5540,69 +5880,70 @@
         "touchmove",
         (e) => {
           e.preventDefault();
-          for (const t of e.changedTouches)
-            if (t.identifier === stickId) {
-              const r = stick.getBoundingClientRect();
-              const dx = clamp(
-                (t.clientX - (r.left + r.width * 0.5)) / 42,
-                -1,
-                1,
-              );
-              const dy = clamp(
-                (t.clientY - (r.top + r.height * 0.5)) / 42,
-                -1,
-                1,
-              );
-              touchMove.x = dx;
-              touchMove.y = dy;
-              knob.style.transform = `translate(${dx * 32}px, ${dy * 32}px)`;
-            }
+          for (const t of e.changedTouches) {
+            if (t.identifier === stickId) moveStick(t.clientX, t.clientY);
+          }
         },
         { passive: false },
       );
-      const endStick = () => {
-        stickId = null;
-        touchMove.x = 0;
-        touchMove.y = 0;
-        knob.style.transform = "";
-      };
       stick.addEventListener("touchend", endStick);
       stick.addEventListener("touchcancel", endStick);
       canvas.addEventListener(
         "touchstart",
         (e) => {
-          if (lookId === null && e.changedTouches.length) {
-            lookId = e.changedTouches[0].identifier;
-            lx = e.changedTouches[0].clientX;
-            ly = e.changedTouches[0].clientY;
+          if (!loaderDismissed || isJournalOpen()) return;
+          e.preventDefault();
+          ensureAudioStarted();
+          if (!document.body.classList.contains("is-touch")) {
+            document.body.classList.add("is-touch");
+            updateControlsPill();
+          }
+          for (const t of e.changedTouches) {
+            if (stickId === null && t.clientX < window.innerWidth * 0.42) {
+              beginStick(t.identifier, t.clientX, t.clientY, true);
+            } else if (lookId === null) {
+              lookId = t.identifier;
+              lx = t.clientX;
+              ly = t.clientY;
+            }
           }
         },
-        { passive: true },
+        { passive: false },
       );
       canvas.addEventListener(
         "touchmove",
         (e) => {
-          for (const t of e.changedTouches)
-            if (t.identifier === lookId) {
+          if (!loaderDismissed || isJournalOpen()) return;
+          e.preventDefault();
+          const ySign = controlPrefs.invertY ? 1 : -1;
+          const s = 0.005 * controlPrefs.sensitivity;
+          const prevLook = playerLookRadians;
+          for (const t of e.changedTouches) {
+            if (t.identifier === stickId) {
+              moveStick(t.clientX, t.clientY);
+            } else if (t.identifier === lookId) {
               if (wakeUp.active) wakeUp.cancelledPitch = true;
-              player.yaw += (t.clientX - lx) * 0.005;
-              player.pitch = clamp(
-                player.pitch - (t.clientY - ly) * 0.005,
-                -1.45,
-                1.45,
-              );
+              const dx = t.clientX - lx;
+              const dy = t.clientY - ly;
+              player.yaw += dx * s;
+              player.pitch = clamp(player.pitch + dy * s * ySign, -1.45, 1.45);
+              playerLookRadians += Math.hypot(dx, dy) * s;
               lx = t.clientX;
               ly = t.clientY;
             }
+          }
+          if (prevLook < 0.7 && playerLookRadians >= 0.7) updateControlsPill();
         },
-        { passive: true },
+        { passive: false },
       );
-      const endLook = (e) => {
-        for (const t of e.changedTouches)
+      const endTouch = (e) => {
+        endStick(e);
+        for (const t of e.changedTouches) {
           if (t.identifier === lookId) lookId = null;
+        }
       };
-      canvas.addEventListener("touchend", endLook);
-      canvas.addEventListener("touchcancel", endLook);
+      canvas.addEventListener("touchend", endTouch);
+      canvas.addEventListener("touchcancel", endTouch);
     }
 
     window.addEventListener("resize", resizeCanvas);
@@ -5627,12 +5968,17 @@
       wakeUp.elapsed = 0;
       wakeUp.cancelledPitch = false;
       player.pitch = -0.22;
-      playerMoveSeconds = 0;
+      playerLookRadians = 0;
+      playerMoveMeters = 0;
       scheduleIntroLoreBanner(1200);
     } else {
       player.pitch = -0.04;
-      const cp = $("controls-pill");
-      if (cp) cp.classList.add("faded");
+      playerLookRadians = 1;
+      playerMoveMeters = 5;
+    }
+    updateControlsPill();
+    if (controlPrefs.lookMode === "lock" && !isTouchUIActive()) {
+      requestCanvasPointerLock();
     }
   }
 
@@ -5665,6 +6011,7 @@
     // Stage 3: Spawn, save restore & initial chunks
     setStatus("Listening to the morning wind...");
     await yieldFrame();
+    loadControlPrefs();
     findDrySpawn(false);
     hasLoadedSave = loadProgress();
     updateJournalTelemetry();
