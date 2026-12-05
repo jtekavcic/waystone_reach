@@ -19,17 +19,39 @@
       terraces: { id: "terraces", name: "Wind-Step Terraces", x: -165, z: 290 },
       glade: { id: "glade", name: "Sun-Spring Glade", x: -15, z: -22 },
       bay: { id: "bay", name: "Mirror-Tide Bay", x: 342, z: 128 },
-      spires: { id: "spires", name: "Cloud-Crowned Spires", x: -36, z: -335 },
+      spires: { id: "spires", name: "Cloud-Crowned Spires", x: -36, z: -365 },
     },
     gladeCenter: { x: -15, z: -22, r: 192 },
     bayCenter: { x: 342, z: 128, r: 222 },
     seaStack: { x: 492, z: 162, r: 30 },
+    seaStacks: [
+      { x: 492, z: 162, r: 30, h: 12.5, trees: 3 },
+      { x: 392, z: 84, r: 15, h: 25.0, trees: 3 },
+      { x: 432, z: 124, r: 17, h: 21.0, trees: 4 },
+      { x: 446, z: 226, r: 23, h: 20.5, trees: 7 },
+      { x: 326, z: 54, r: 13, h: 19.0, trees: 2 },
+      { x: 356, z: 258, r: 18, h: 24.0, trees: 4 },
+      { x: 540, z: 68, r: 14, h: 14.0, trees: 2 },
+      { x: 556, z: 244, r: 15, h: 13.0, trees: 2 },
+      { x: 462, z: -22, r: 16, h: 16.0, trees: 3 },
+    ],
     pools: [
       { x: -28, z: -34, r: 28 },
       { x: 42, z: 8, r: 22 },
       { x: -66, z: 26, r: 20 },
     ],
   };
+  // Walkable high-mountain ascent spine for Act 4 (climbs 8m -> 138m amid 190-245m peaks)
+  const SPIRES_SPINE = [
+    [118, -118, 8.0, 128, -195, 28.0],
+    [128, -195, 28.0, 132, -268, 58.0],
+    [132, -268, 58.0, 204, -294, 82.0],
+    [132, -268, 58.0, 46, -306, 78.0],
+    [46, -306, 78.0, -88, -304, 96.0],
+    [-88, -304, 96.0, -154, -366, 116.0],
+    [-154, -366, 116.0, -74, -396, 128.0],
+    [-74, -396, 128.0, 12, -412, 138.0],
+  ];
   const PROP_TYPES = [
     "conifers",
     "decids",
@@ -39,6 +61,11 @@
     "ferns",
     "grasses",
     "wildflowers",
+    "shrubs",
+    "fallenLogs",
+    "reeds",
+    "stoneWalls",
+    "pennants",
     "cottages",
     "lamps",
     "campfires",
@@ -436,11 +463,11 @@
     const c = getClimate(x, z);
     if (h < WATER_LEVEL + 0.45) {
       if (c.poolMask > 0.25) return "Sun-Spring Pools";
-      if (c.wBay > 0.35) return "Mirror-Tide Flats";
+      if (c.wBay > 0.35) return "Mirror-Tide Coves";
       return "Azure Sea";
     }
     const reg = getRegionInfo(x, z);
-    if (reg.id === "spires" && h > 55.0) return "Caldera Overlook";
+    if (reg.id === "spires" && h > 95.0) return "High Alpine Ridge";
     return reg.name;
   }
 
@@ -485,48 +512,49 @@
       hGlade = 3.6 + fbm2D(wx * 0.005, wz * 0.005, 3, 101) * 7.8;
     }
 
-    // 3. Mirror-Tide Bay: basalt headland dropping onto shallow sky-mirror tidal flats
+    // 3. Mirror-Tide Bay: PNW rugged 32-54m spruce headlands carved by sheltered pocket coves
     let hBay = 0;
     if (wBay > 0.001) {
       const dBay = Math.hypot(
         (wx - ISLAND.bayCenter.x) * 0.92,
         (wz - ISLAND.bayCenter.z) * 1.05,
       );
-      const cliffDrop = smoothstep(144, 200, dBay);
-      const headlandH =
-        8.5 + fbm2D(wx * 0.008, wz * 0.008, 3, 179) * 10.2;
-      hBay = lerp(-0.34, headlandH, cliffDrop);
+      const inlandRise = smoothstep(72, 235, 390 - wx);
+      const crag = fbm2D(wx * 0.014, wz * 0.014, 3, 179);
+      const headlandH = 21.0 + inlandRise * 18.0 + crag * 16.5;
+      const shelfDrop = 1.0 - smoothstep(105, 195, dBay);
+      hBay = lerp(headlandH, -1.6, shelfDrop * smoothstep(285, 385, wx));
     }
 
-    // 4. Cloud-Crowned Spires: northern volcanic caldera rim + pale serrated spires
+    // 4. Cloud-Crowned Spires: towering 165-245m Dolomite peaks visible across the Reach + walkable ascent spine
     let hSpires = 0;
     if (wSpires > 0.001) {
       const dCaldera = Math.hypot((wx + 18) * 0.88, (wz + 42) * 1.05);
-      const rimBand = Math.exp(-Math.pow((dCaldera - 338) / 102, 2.0));
+      const rimBand = Math.exp(-Math.pow((dCaldera - 415) / 145, 2.0));
       const plateau =
-        11.0 +
-        rimBand * 40.0 +
-        fbm2D(wx * 0.0036, wz * 0.0036, 3, 101) * 8.5;
+        24.0 +
+        rimBand * 64.0 +
+        fbm2D(wx * 0.0036, wz * 0.0036, 3, 101) * 14.0;
       const massifMask = fbm2D(
-        wx * 0.0028 + 13.7,
-        wz * 0.0028 - 9.2,
+        wx * 0.0026 + 13.7,
+        wz * 0.0026 - 9.2,
         3,
         211,
       );
       const massifZone =
-        smoothstep(0.54, 0.78, massifMask) * smoothstep(0.45, 0.85, rimBand);
+        smoothstep(0.36, 0.72, massifMask) * smoothstep(0.28, 0.78, rimBand);
       const ridge =
         1.0 -
-        Math.abs(fbm2D(wx * 0.0062, wz * 0.0062, 3, 227) * 2.0 - 1.0);
+        Math.abs(fbm2D(wx * 0.0055, wz * 0.0055, 3, 227) * 2.0 - 1.0);
       const flute =
-        1.0 - Math.abs(vnoise2D(wx * 0.042, wz * 0.042, 251) * 2.0 - 1.0);
+        1.0 - Math.abs(vnoise2D(wx * 0.038, wz * 0.038, 251) * 2.0 - 1.0);
       const spire =
-        Math.pow(ridge, 1.32) * (0.76 + 0.24 * Math.pow(flute, 1.8));
-      hSpires = plateau + massifZone * spire * 84.0;
+        Math.pow(ridge, 1.28) * (0.74 + 0.26 * Math.pow(flute, 1.7));
+      hSpires = plateau + massifZone * spire * 225.0;
     }
 
     const detail =
-      (vnoise2D(x * 0.065, z * 0.065, 307) - 0.5) * (0.3 + wSpires * 0.75);
+      (vnoise2D(x * 0.065, z * 0.065, 307) - 0.5) * (0.3 + wSpires * 0.85);
 
     let h =
       hTerraces * wTerraces +
@@ -535,10 +563,37 @@
       hSpires * wSpires +
       detail;
 
-    // Island ocean seabed falloff
-    h = lerp(-9.5, h, islandMask);
+    // Island ocean seabed falloff (broaden north alpine mask so outer peaks stay grounded)
+    const northExt = smoothstep(-220, -480, z) * 0.45;
+    h = lerp(-9.5, h, clamp(islandMask + northExt * (1.0 - smoothstep(460, 680, Math.hypot(x * 0.85, z + 120))), 0, 1));
 
-    // Outer archipelago & distant mountain horizon (beyond the main island, >720m)
+    // Carve & blend walkable Act 4 Mountain Ascent Spine (smoothly grades up to 138m amid 200m+ peaks)
+    if (z < -105 && x > -240 && x < 280) {
+      let bestW = 0,
+        bestH = h;
+      for (let i = 0; i < SPIRES_SPINE.length; i++) {
+        const [ax, az, ah, bx, bz, bh] = SPIRES_SPINE[i];
+        const vx = bx - ax,
+          vz = bz - az;
+        const lenSq = vx * vx + vz * vz || 1;
+        const t = clamp(((x - ax) * vx + (z - az) * vz) / lenSq, 0, 1);
+        const cx = ax + vx * t,
+          cz = az + vz * t;
+        const d = Math.hypot(x - cx, z - cz);
+        if (d < 62.0) {
+          const w = 1.0 - smoothstep(26.0, 62.0, d);
+          if (w > bestW) {
+            bestW = w;
+            bestH = lerp(ah, bh, t);
+          }
+        }
+      }
+      if (bestW > 0.001) {
+        h = lerp(h, bestH, bestW);
+      }
+    }
+
+    // Outer archipelago & dramatic distant mountain horizon (beyond the main island, >720m)
     const outerDist = Math.hypot(x, z);
     if (outerDist > 720) {
       const outerZone =
@@ -546,33 +601,52 @@
       if (outerZone > 0.001) {
         const archN = fbm2D(x * 0.0011 + 4.1, z * 0.0011 - 3.7, 3, 613);
         const ridge = 1.0 - Math.abs(fbm2D(x * 0.0022 - 9.2, z * 0.0022 + 5.4, 3, 619) * 2.0 - 1.0);
-        const islandMass = smoothstep(0.49, 0.72, archN) * outerZone;
+        const islandMass = smoothstep(0.46, 0.70, archN) * outerZone;
         if (islandMass > 0.001) {
-          const northBoost = lerp(26.0, 108.0, smoothstep(150, -700, z));
-          const outerH = lerp(-9.5, 4.0 + Math.pow(ridge, 1.45) * northBoost, islandMass);
+          const northBoost = lerp(38.0, 175.0, smoothstep(180, -720, z));
+          const outerH = lerp(-9.5, 4.0 + Math.pow(ridge, 1.35) * northBoost, islandMass);
           h = Math.max(h, outerH);
         }
       }
     }
 
-    // Mirror-Tide Bay shallow crystal tidal flat, sand spit & basalt sea-stack
-    const dFlat = Math.hypot((x - 358) * 0.88, (z - 128) * 1.05);
-    const flatMask =
-      (1.0 - smoothstep(102, 176, dFlat)) * smoothstep(240, 296, x);
-    if (flatMask > 0.001) {
-      const ripple = (vnoise2D(x * 0.06, z * 0.06, 331) - 0.5) * 0.14;
-      h = lerp(h, -0.34 + ripple, flatMask);
+    // Mirror-Tide Bay: Sheltered Pocket Coves, Sandy Crescent Beaches & Sandbar Spit
+    // Central Pocket Cove (sheltering dock_2 & inner cove beach)
+    const dCove1 = Math.hypot((x - 294) * 0.85, (z - 124) * 1.15);
+    if (dCove1 < 86.0) {
+      const coveM = 1.0 - smoothstep(32.0, 86.0, dCove1);
+      const beachSlope = lerp(3.4, -1.35, smoothstep(236, 316, x));
+      const rip = (vnoise2D(x * 0.06, z * 0.06, 331) - 0.5) * 0.14;
+      h = lerp(h, beachSlope + rip, coveM);
     }
-
+    // South Protected Pocket Cove
+    const dCove2 = Math.hypot((x - 244) * 0.92, (z - 246) * 1.12);
+    if (dCove2 < 68.0) {
+      const coveM2 = 1.0 - smoothstep(24.0, 68.0, dCove2);
+      const beachSlope2 = lerp(3.8, -1.45, smoothstep(205, 275, x));
+      h = lerp(h, beachSlope2, coveM2);
+    }
+    // Crescent Sandbar Spit for Act 3 Waystone
     const dSpit = Math.hypot(x - 352, z - 128);
-    if (dSpit < 26.0) {
-      h = lerp(h, 0.95, 1.0 - smoothstep(10.5, 26.0, dSpit));
+    if (dSpit < 28.0) {
+      h = lerp(h, 0.95, 1.0 - smoothstep(11.0, 28.0, dSpit));
     }
 
-    const dStack = Math.hypot(x - ISLAND.seaStack.x, z - ISLAND.seaStack.z);
-    if (dStack < ISLAND.seaStack.r + 3.0) {
-      const stackMask = 1.0 - smoothstep(13.0, ISLAND.seaStack.r, dStack);
-      h = Math.max(h, lerp(-9.5, 5.4, stackMask));
+    // Dramatic Offshore Sea Stacks (craggy spruce-crowned monoliths rising out of Mirror-Tide Bay)
+    for (let i = 0; i < ISLAND.seaStacks.length; i++) {
+      const st = ISLAND.seaStacks[i];
+      const dSt = Math.hypot(x - st.x, z - st.z);
+      if (dSt < st.r + 6.0) {
+        const core = 1.0 - smoothstep(st.r * 0.28, st.r + 3.5, dSt);
+        const cragN = 0.78 + 0.36 * fbm2D(x * 0.08 + i * 7.1, z * 0.08 - i * 3.3, 2, 347);
+        const stH = lerp(-9.5, st.h * cragN, Math.pow(core, 0.72));
+        h = Math.max(h, stH);
+      }
+    }
+    // Ensure flat usable footing atop the Lighthouse Sea Stack
+    const dLh = Math.hypot(x - ISLAND.seaStack.x, z - ISLAND.seaStack.z);
+    if (dLh < 16.0) {
+      h = lerp(h, 11.8, 1.0 - smoothstep(7.0, 16.0, dLh));
     }
 
     // Geothermal turquoise mineral pools with gentle travertine rims
@@ -586,10 +660,10 @@
       }
     }
 
-    // Cloud-Crowned Waystone scenic alpine overlook promontory
-    const dOv = Math.hypot(x - 18, z + 342);
-    if (dOv < 22.0) {
-      h = lerp(h, 54.0, 1.0 - smoothstep(8.5, 22.0, dOv));
+    // Cloud-Crowned Waystone scenic alpine summit promontory
+    const dOv = Math.hypot(x - 12, z + 412);
+    if (dOv < 24.0) {
+      h = lerp(h, 138.0, 1.0 - smoothstep(9.0, 24.0, dOv));
     }
 
     return h;
@@ -678,9 +752,9 @@
         nodeId: "act4_spires",
         cx: 4,
         cz: 0,
-        x: 18,
-        z: -342,
-        y: getRawHeight(18, -342),
+        x: 12,
+        z: -412,
+        y: getRawHeight(12, -412),
         rot: 0.0,
         tint: 0.95,
       },
@@ -698,11 +772,11 @@
       },
     ];
 
-    // Place harbor dock cleanly along the inner Mirror-Tide shoreline facing east
+    // Place harbor dock cleanly inside the sheltered Central Pocket Cove beach facing east
     let dock = null;
     for (let t = 0; t <= 1; t += 0.015) {
-      const dx = lerp(236, 336, t);
-      const dz = lerp(112, 126, t);
+      const dx = lerp(246, 315, t);
+      const dz = lerp(116, 126, t);
       const h = getRawHeight(dx, dz);
       if (h >= 0.16 && h <= 0.65) {
         dock = {
@@ -713,7 +787,6 @@
           rot: 0.14,
           seaAng: 0.14 + Math.PI * 0.5,
         };
-        // Ensure dock extends toward +Z in mesh local space rotated toward east (+X)
         dock.seaAng = Math.atan2(128 - dz, 352 - dx);
         dock.rot = dock.seaAng - Math.PI * 0.5;
         break;
@@ -723,8 +796,8 @@
       dock = {
         cx: 1,
         cz: 0,
-        x: 276,
-        z: 118,
+        x: 274,
+        z: 120,
         rot: -Math.PI * 0.5,
         seaAng: 0.0,
       };
@@ -885,12 +958,12 @@
         act: 3,
         province: 2,
         role: "relay",
-        x: 206,
-        z: -20,
+        x: 276,
+        z: -8,
         nextId: "relay_2_2",
         landmarkHint: "across the bay flats",
-        terrainHint: "along the dark basalt headland",
-        padR: 5.5,
+        terrainHint: "along the spruce-crowned north promontory",
+        padR: 6.5,
       },
       {
         id: "relay_2_2",
@@ -898,12 +971,12 @@
         act: 3,
         province: 2,
         role: "relay",
-        x: 194,
-        z: 266,
+        x: 266,
+        z: 286,
         nextId: "mirror_lighthouse",
         landmarkHint: "across the mirror shoals",
-        terrainHint: "above the tidal shoals",
-        padR: 5.5,
+        terrainHint: "above the south cove headland",
+        padR: 6.5,
       },
       {
         id: "mirror_lighthouse",
@@ -931,19 +1004,19 @@
         terrainHint: "on the ivory sandbar in the heart of the bay",
         padR: 0,
       },
-      // Act 4: Cloud-Crowned Spires (generous 110-230m alpine traverse)
+      // Act 4: Cloud-Crowned Spires (true high-mountain alpine traverse 58m -> 138m)
       {
         id: "weather_3",
         order: 16,
         act: 4,
         province: 3,
         role: "landmark",
-        x: 114,
-        z: -304,
+        x: 132,
+        z: -268,
         nextId: "relay_3_1",
         landmarkHint: "along the wind-scoured ridge",
-        terrainHint: "up the wind-scoured limestone switchback",
-        padR: 6.5,
+        terrainHint: "up the alpine limestone switchback",
+        padR: 7.5,
       },
       {
         id: "relay_3_1",
@@ -951,12 +1024,12 @@
         act: 4,
         province: 3,
         role: "relay",
-        x: -158,
-        z: -252,
+        x: -154,
+        z: -366,
         nextId: "act4_spires",
-        landmarkHint: "along the limestone ridge toward the overlook",
-        terrainHint: "below the pale serrated spires",
-        padR: 5.5,
+        landmarkHint: "along the high cirque ridge toward the summit",
+        terrainHint: "below the towering 230m serrated spires",
+        padR: 6.5,
       },
       {
         id: "act4_spires",
@@ -964,11 +1037,11 @@
         act: 4,
         province: 3,
         role: "waystone",
-        x: 18,
-        z: -342,
+        x: 12,
+        z: -412,
         nextId: "cache_lighthouse_roof",
         landmarkHint: "out above the coastal sea-stack",
-        terrainHint: "at the cloud-crowned mountain overlook",
+        terrainHint: "at the cloud-crowned mountain summit overlook",
         padR: 0,
       },
       {
@@ -1094,13 +1167,13 @@
         taskKey: "lanterns",
         requiredItem: "sea_glass",
         assignBy: null,
-        title: "North Breakwater Lantern",
+        title: "North Headland Lantern",
         actionVerb: "Focus & Light Lantern",
         unassignedHint: "Unlit channel lantern",
         propType: "lamps",
-        x: 230,
-        z: 22,
-        padR: 2.5,
+        x: 236,
+        z: 16,
+        padR: 4.0,
       },
       {
         id: "task_lantern_2",
@@ -1110,13 +1183,13 @@
         taskKey: "lanterns",
         requiredItem: "sea_glass",
         assignBy: null,
-        title: "South Breakwater Lantern",
+        title: "South Cove Lantern",
         actionVerb: "Focus & Light Lantern",
         unassignedHint: "Unlit channel lantern",
         propType: "lamps",
-        x: 262,
-        z: 242,
-        padR: 2.5,
+        x: 226,
+        z: 224,
+        padR: 4.0,
       },
       {
         id: "task_anemo_1",
@@ -1130,9 +1203,9 @@
         actionVerb: "Thaw Wind-Vane",
         unassignedHint: "Frozen wind-vane",
         propType: "windVanes",
-        x: 168,
-        z: -242,
-        padR: 3.0,
+        x: 204,
+        z: -294,
+        padR: 4.0,
       },
       {
         id: "task_anemo_2",
@@ -1146,9 +1219,9 @@
         actionVerb: "Thaw Wind-Vane",
         unassignedHint: "Frozen wind-vane",
         propType: "windVanes",
-        x: -64,
-        z: -278,
-        padR: 3.0,
+        x: -88,
+        z: -304,
+        padR: 4.0,
       },
     ];
 
@@ -1281,47 +1354,45 @@
       return { from: aId, to: bId, width, conduit, relayId, hearthId, pts };
     };
 
-    // Curated Footpath Spine + Short Organic Spurs (no artificial spiderweb crossings)
+    // Curated Footpath Spine + Short Organic Spurs (unpaved desire trails outside Act 1 channels)
     const paths = [
       // Act 1: Wind-Step Terraces
-      mkNaturalTrail("spawn_0", "village_0", -16.0, 2.2, true, null, null),
-      mkNaturalTrail("village_0", "glasshouse_0", 18.0, 1.9, false, null, null),
-      mkNaturalTrail("glasshouse_0", "task_hearth_2", -8.0, 1.7, false, null, null),
-      mkNaturalTrail("glasshouse_0", "relay_0_1", -14.0, 1.8, false, null, null),
-      mkNaturalTrail("task_hearth_1", "ws_0", -14.0, 1.8, true, null, "task_hearth_1"),
-      mkNaturalTrail("task_hearth_2", "ws_0", 22.0, 1.7, true, null, "task_hearth_2"),
-      mkNaturalTrail("task_hearth_3", "ws_0", -16.0, 1.7, true, null, "task_hearth_3"),
-      mkNaturalTrail("task_hearth_3", "relay_0_2", 9.0, 1.7, false, null, null),
-      mkNaturalTrail("relay_0_1", "ws_0", -12.0, 1.7, true, "relay_0_1", null),
-      mkNaturalTrail("relay_0_2", "ws_0", 14.0, 1.7, true, "relay_0_2", null),
+      mkNaturalTrail("spawn_0", "village_0", -16.0, 1.9, false, null, null),
+      mkNaturalTrail("village_0", "glasshouse_0", 18.0, 1.7, false, null, null),
+      mkNaturalTrail("glasshouse_0", "task_hearth_2", -8.0, 1.5, false, null, null),
+      mkNaturalTrail("glasshouse_0", "relay_0_1", -14.0, 1.6, false, null, null),
+      mkNaturalTrail("task_hearth_1", "ws_0", -14.0, 1.6, true, null, "task_hearth_1"),
+      mkNaturalTrail("task_hearth_2", "ws_0", 22.0, 1.6, true, null, "task_hearth_2"),
+      mkNaturalTrail("task_hearth_3", "ws_0", -16.0, 1.6, true, null, "task_hearth_3"),
+      mkNaturalTrail("task_hearth_3", "relay_0_2", 9.0, 1.6, false, null, null),
+      mkNaturalTrail("relay_0_1", "ws_0", -12.0, 1.6, true, "relay_0_1", null),
+      mkNaturalTrail("relay_0_2", "ws_0", 14.0, 1.6, true, "relay_0_2", null),
       // Act 1 -> Act 2 & Sun-Spring Glade
-      mkNaturalTrail("ws_0", "relay_1_1", -18.0, 2.0, false, null, null),
-      mkNaturalTrail("relay_1_1", "task_prism_2", 10.0, 1.8, false, null, null),
-      mkNaturalTrail("relay_1_1", "act2_glade", 18.0, 1.8, true, "relay_1_1", null),
-      mkNaturalTrail("act2_glade", "maren_workshop", -12.0, 1.9, false, null, null),
-      mkNaturalTrail("maren_workshop", "task_prism_1", 9.0, 1.8, false, null, null),
-      mkNaturalTrail("task_prism_1", "relay_1_2", -10.0, 1.8, false, null, null),
-      mkNaturalTrail("relay_1_2", "act2_glade", -16.0, 1.8, true, "relay_1_2", null),
-      // Act 2 -> Act 3 & Mirror-Tide Bay
-      mkNaturalTrail("relay_1_2", "relay_2_1", 16.0, 2.0, false, null, null),
-      mkNaturalTrail("relay_2_1", "task_lantern_1", -7.0, 1.7, false, null, null),
-      mkNaturalTrail("relay_2_1", "dock_2", -14.0, 1.9, true, "relay_2_1", null),
-      mkNaturalTrail("dock_2", "task_lantern_2", 12.0, 1.8, false, null, null),
-      mkNaturalTrail("dock_2", "relay_2_2", 20.0, 1.8, true, "relay_2_2", null),
-      mkNaturalTrail("dock_2", "act3_bay", -8.0, 1.8, false, null, null),
-      // Act 2 -> Act 4 & Cloud-Crowned Spires (mountain switchbacks)
-      mkNaturalTrail("maren_workshop", "task_anemo_1", 16.0, 1.9, false, null, null),
-      mkNaturalTrail("task_anemo_1", "weather_3", -10.0, 1.8, false, null, null),
-      mkNaturalTrail("weather_3", "task_anemo_2", 0, 1.8, false, null, null, [{ x: 38, z: -272 }]),
-      mkNaturalTrail("task_anemo_2", "relay_3_1", -12.0, 1.8, false, null, null),
-      mkNaturalTrail("relay_3_1", "act4_spires", 0, 1.9, true, "relay_3_1", null, [{ x: -82, z: -318 }]),
-      mkNaturalTrail("weather_3", "act4_spires", 12.0, 1.8, false, null, null),
+      mkNaturalTrail("ws_0", "relay_1_1", -18.0, 1.7, false, null, null),
+      mkNaturalTrail("relay_1_1", "task_prism_2", 10.0, 1.5, false, null, null),
+      mkNaturalTrail("relay_1_1", "act2_glade", 18.0, 1.6, false, "relay_1_1", null),
+      mkNaturalTrail("act2_glade", "maren_workshop", -12.0, 1.6, false, null, null),
+      mkNaturalTrail("maren_workshop", "task_prism_1", 9.0, 1.5, false, null, null),
+      mkNaturalTrail("task_prism_1", "relay_1_2", -10.0, 1.5, false, null, null),
+      mkNaturalTrail("relay_1_2", "act2_glade", -16.0, 1.6, false, "relay_1_2", null),
+      // Act 2 -> Act 3 & Mirror-Tide Bay Headlands & Coves
+      mkNaturalTrail("relay_1_2", "task_lantern_1", 12.0, 1.6, false, null, null),
+      mkNaturalTrail("task_lantern_1", "relay_2_1", -6.0, 1.5, false, null, null),
+      mkNaturalTrail("task_lantern_1", "dock_2", -14.0, 1.7, false, null, null),
+      mkNaturalTrail("dock_2", "task_lantern_2", 12.0, 1.6, false, null, null),
+      mkNaturalTrail("task_lantern_2", "relay_2_2", 8.0, 1.5, false, null, null),
+      // Act 2 -> Act 4 & Cloud-Crowned Spires (walking SPIRES_SPINE 8m -> 138m)
+      mkNaturalTrail("maren_workshop", "weather_3", 0, 1.7, false, null, null, [{ x: 128, z: -195 }]),
+      mkNaturalTrail("weather_3", "task_anemo_1", 4.0, 1.5, false, null, null),
+      mkNaturalTrail("weather_3", "task_anemo_2", 0, 1.6, false, null, null, [{ x: 46, z: -306 }]),
+      mkNaturalTrail("task_anemo_2", "relay_3_1", -6.0, 1.6, false, null, null),
+      mkNaturalTrail("relay_3_1", "act4_spires", 0, 1.6, false, "relay_3_1", null, [{ x: -74, z: -396 }]),
     ];
 
     const conduitSegments = [];
     for (const path of paths) {
       if (!path.conduit) continue;
-      // Place weathered flagstones organically with subtle spacing/yaw/lateral jitter
+      // Sparse, stride-spaced weathered stepping stones (2.9-4.5m with natural grassy gaps)
       const pts = path.pts;
       let totalLen = 0;
       const cum = [0];
@@ -1329,8 +1400,8 @@
         totalLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
         cum.push(totalLen);
       }
-      const startPad = 3.5,
-        endPad = totalLen - 3.5;
+      const startPad = 4.2,
+        endPad = totalLen - 4.2;
       let s = startPad,
         stoneIdx = 0;
       while (s <= endPad) {
@@ -1341,12 +1412,13 @@
         const ddx = pts[idx + 1].x - pts[idx].x;
         const ddz = pts[idx + 1].z - pts[idx].z;
         const dirLen = Math.hypot(ddx, ddz) || 1;
-        const latJit = (hash2D(stoneIdx, Math.round(s), 733) - 0.5) * 0.24;
+        const latJit = (hash2D(stoneIdx, Math.round(s), 733) - 0.5) * 0.62;
         const sx = lerp(pts[idx].x, pts[idx + 1].x, u) + (-ddz / dirLen) * latJit;
         const sz = lerp(pts[idx].z, pts[idx + 1].z, u) + (ddx / dirLen) * latJit;
-        const jStep = 2.0 + hash2D(stoneIdx, Math.round(sx), 739) * 0.65;
+        const jStep = 2.9 + hash2D(stoneIdx, Math.round(sx), 739) * 1.65;
         stoneIdx++;
         s += jStep;
+        if (hash2D(stoneIdx * 3, Math.round(sz), 751) < 0.22) continue; // Natural grassy skip-gap
         if (getRawHeight(sx, sz) < WATER_LEVEL + 0.15) continue;
         // Guard against slabs climbing sheer cliffs (raw normal avoids recursive getWorldGraph call)
         const e = 0.5;
@@ -1354,11 +1426,12 @@
         const rnz = getRawHeight(sx, sz - e) - getRawHeight(sx, sz + e);
         const rny = (2 * e) / Math.hypot(rnx, 2 * e, rnz);
         if (rny < 0.72) continue;
-        const yawJit = (hash2D(stoneIdx, Math.round(sz), 743) - 0.5) * 0.26;
+        const yawJit = (hash2D(stoneIdx, Math.round(sz), 743) - 0.5) * 0.95;
         conduitSegments.push({
           x: sx,
           z: sz,
           rot: Math.atan2(-ddx, ddz) + yawJit,
+          sc: 0.78 + hash2D(stoneIdx, Math.round(sx), 757) * 0.44,
           relayId: path.relayId,
           hearthId: path.hearthId,
           tAlong: totalLen > 0 ? s / totalLen : 0,
@@ -1712,6 +1785,10 @@
         const cb = 1.0 - smoothstep(3.5, 7.5, d);
         h = lerp(h, cot.y, cb);
       }
+    }
+    if (h > WATER_LEVEL + 1.2) {
+      const pm = getPathMask(x, z);
+      if (pm > 0.25) h -= smoothstep(0.25, 0.9, pm) * 0.065;
     }
     return h;
   }
@@ -3483,12 +3560,70 @@
     b.hexCrystal(0, 1.48, 0, 0.22, 0.02, 0.42, Math.PI, 0, 0.25);
     meshes.relayRune = b.build();
 
-    // Act 1: Low Irregular Weathered Flagstone Channel Segment (extends along +Z)
+    // Act 1: Single Irregular Weathered Stepping Stone (natural trail tread, not a boxy rail)
     b = makeBuilder(gl);
-    b.taperedBox(-0.07, 0.07, -0.42, 0.86, 0.78, 0.76, 0.68, 0.14, 0.5, 0.82, -2); // South weathered flagstone
-    b.taperedBox(0.08, 0.065, 0.45, 0.82, 0.74, 0.74, 0.64, 0.13, 0.5, 0.82, -2); // North weathered flagstone
-    b.box(0, 0.132, 0, 0.14, 0.014, 1.72, 0.55, 0.84, 0); // Shallow recessed warm channel inlay
+    b.taperedBox(0.0, 0.055, 0.0, 0.76, 0.62, 0.56, 0.44, 0.11, 0.5, 0.84, -2);
+    b.box(0.02, 0.112, 0.0, 0.12, 0.012, 0.36, 0.55, 0.86, 0);
     meshes.conduit = b.build();
+
+    // Stylized Low Coastal & Woodland Shrub (clustered foliage cards)
+    b = makeBuilder(gl);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.4;
+      b.curvedCard(
+        Math.cos(a) * 0.22,
+        0.46 + (i % 2) * 0.14,
+        Math.sin(a) * 0.22,
+        0.95,
+        0.88,
+        a,
+        1.15,
+        0.28,
+        0.1,
+        0.45 + (i % 3) * 0.12,
+        0.42,
+      );
+    }
+    meshes.shrub = b.build();
+
+    // Mossy Fallen Timber Log + Broken Branch Stub
+    b = makeBuilder(gl);
+    b.angledBox(-1.45, 0.16, -0.1, 1.55, 0.22, 0.12, 0.26, 0.26, 0.54, 0.88, 0);
+    b.angledBox(0.45, 0.22, 0.05, 1.05, 0.56, 0.44, 0.11, 0.11, 0.66, 0.92, 0);
+    meshes.fallenLog = b.build();
+
+    // Shoreline Reeds & Cattails (graceful swaying cluster)
+    b = makeBuilder(gl);
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + 0.25;
+      const rad = 0.08 + (i % 2) * 0.14;
+      const bx = Math.cos(a) * rad,
+        bz = Math.sin(a) * rad;
+      const tx = bx * 2.4,
+        tz = bz * 2.4;
+      const h = 0.95 + (i % 3) * 0.24;
+      b.angledBox(bx, 0.0, bz, tx, h, tz, 0.028, 0.028, 0.55, 0.92, -1, 0.65);
+      if (i % 2 === 0) {
+        b.taperedBox(tx * 0.82, h * 0.78, tz * 0.82, 0.055, 0.05, 0.055, 0.05, 0.22, 0.78, 0.95, -2, 0.52);
+      }
+    }
+    meshes.reeds = b.build();
+
+    // Dry-Stone Low Terrace Wall Segment + Leaning Timber Post (~3.2m wide, 0.95m tall)
+    b = makeBuilder(gl);
+    b.taperedBox(-0.82, 0.42, 0.0, 1.58, 1.46, 0.54, 0.44, 0.86, 0.48, 0.84, -2);
+    b.taperedBox(0.76, 0.46, 0.04, 1.62, 1.50, 0.52, 0.42, 0.94, 0.5, 0.86, -2);
+    b.box(-0.78, 0.88, 0.0, 1.52, 0.12, 0.52, 0.76, 0.94, -2);
+    b.box(0.78, 0.94, 0.04, 1.56, 0.12, 0.50, 0.78, 0.96, -2);
+    b.angledBox(-1.68, 0.0, 0.14, -1.76, 1.15, 0.22, 0.11, 0.11, 0.55, 0.84, -3);
+    meshes.stoneWall = b.build();
+
+    // Alpine Trail Marker Pole & Wind-Whipped Pennant
+    b = makeBuilder(gl);
+    b.taperedBox(0, 1.55, 0, 0.09, 0.09, 0.06, 0.06, 3.15, 0.48, 0.9, -3);
+    b.box(0, 2.95, 0.36, 0.03, 0.26, 0.72, 0.88, 1.0, -4, 0.75);
+    b.taperedBox(0, 2.95, 0.96, 0.02, 0.02, 0.24, 0.08, 0.48, 0.9, 1.0, -4, 0.95);
+    meshes.pennant = b.build();
 
     // Act 1: Leaning Wooden Signpost & Silent Wind-Chimes (points along +Z)
     b = makeBuilder(gl);
@@ -4165,7 +4300,7 @@
         seg.x,
         getTerrainHeight(seg.x, seg.z) - 0.08,
         seg.z,
-        1.0,
+        seg.sc || 1.0,
         seg.rot,
         n[0],
         n[2],
@@ -4216,10 +4351,34 @@
       }
     }
 
+    // Perched Windswept Conifers crowning Offshore PNW Sea Stacks
+    for (let si = 0; si < ISLAND.seaStacks.length; si++) {
+      const st = ISLAND.seaStacks[si];
+      if (
+        Math.abs(st.x - chunkMidX) > half + st.r + 4 ||
+        Math.abs(st.z - chunkMidZ) > half + st.r + 4
+      )
+        continue;
+      const treeCount = st.trees || 3;
+      for (let ti = 0; ti < treeCount; ti++) {
+        const ang = hash2D(si * 17 + ti, 311, 719) * Math.PI * 2;
+        const rad = st.r * (0.06 + hash2D(ti * 13, si * 23, 727) * 0.24);
+        const tx = st.x + Math.cos(ang) * rad;
+        const tz = st.z + Math.sin(ang) * rad;
+        if (!inChunk(tx, tz)) continue;
+        const th = getTerrainHeight(tx, tz);
+        if (th < WATER_LEVEL + 4.5) continue;
+        const seed = hash2D(si + 11, ti + 29, 733);
+        const sc = 0.56 + seed * 0.34;
+        const rot = hash2D(si * 7, ti * 19, 739) * Math.PI * 2;
+        pushInst("conifers", tx, th - 0.12, tz, sc, rot, 0.32 + seed * 0.26, seed, 0.0);
+      }
+    }
+
     const midClim = getClimate(chunkMidX, chunkMidZ);
     if (midClim.islandMask < 0.03) return;
 
-    // Organic Flora: Cathedral Silver-White Glade Groves, Open Terraces & Alpine Pines
+    // Organic Flora: Cathedral Silver-White Glade Groves, PNW Coastal Spruce & Alpine Pines
     for (let i = 0; i < 30; i++) {
       const rx = hash2D(cx * 31 + i, cz * 17, 811),
         rz = hash2D(cx * 19, cz * 29 + i, 823);
@@ -4229,7 +4388,7 @@
       if (c.islandMask < 0.08 || c.poolMask > 0.45) continue;
       const h = getTerrainHeight(x, z, c);
       if (h < WATER_LEVEL + 0.85) continue;
-      if (c.wSpires > 0.35 && h > 46.0) continue;
+      if (c.wSpires > 0.35 && h > 68.0) continue;
       if (
         inAnyVillage(x, z, 1, 3.5) ||
         inAnyWaystone(x, z, 6.0) ||
@@ -4239,7 +4398,7 @@
       )
         continue;
       const n = getTerrainNormal(x, z);
-      if (n[1] < 0.76) continue;
+      if (n[1] < 0.74) continue;
 
       const rawForest = fbm2D(x * 0.018, z * 0.018, 2, 809);
       const isGlade = c.wGlade > 0.35;
@@ -4248,26 +4407,27 @@
 
       let dens;
       if (isGlade) {
-        dens = 0.62 + smoothstep(0.28, 0.68, rawForest) * 0.32;
+        dens = 0.64 + smoothstep(0.26, 0.66, rawForest) * 0.32;
       } else if (isTerrace) {
         // Keep central terrace amphitheater vistas open; cluster light groves near flanks/hamlet
         const sightDist = Math.hypot(x + 82, z - 285);
         const sightClear = smoothstep(48, 115, sightDist);
-        dens = smoothstep(0.56, 0.76, rawForest) * 0.42 * sightClear;
+        dens = smoothstep(0.54, 0.74, rawForest) * 0.46 * sightClear;
       } else if (isBay) {
-        dens = h > 3.5 ? smoothstep(0.52, 0.74, rawForest) * 0.38 : 0.0;
+        // Lush PNW spruce-hemlock headlands rising right off coastal bluffs
+        dens = h > 1.8 ? smoothstep(0.28, 0.62, rawForest) * 0.72 : 0.0;
       } else {
         dens =
-          smoothstep(0.54, 0.76, rawForest) *
-          0.45 *
-          (1.0 - smoothstep(34, 46, h));
+          smoothstep(0.44, 0.72, rawForest) *
+          0.55 *
+          (1.0 - smoothstep(48.0, 68.0, h));
       }
       if (hash2D(cx * 7 + i, cz * 13 + i, 839) > dens) continue;
 
       const seed = hash2D(cx + i * 3, cz + i * 5, 877);
       const rot = hash2D(cx - i, cz + i, 863) * Math.PI * 2;
       const isWindswept =
-        (c.wSpires > 0.35 && h > 26.0 && h < 48.0) || (isBay && h > 7.0);
+        (c.wSpires > 0.35 && h > 28.0 && h <= 68.0) || (isBay && h > 7.5);
       if (isWindswept && seed < 0.08) {
         const sc = 0.78 + hash2D(cx + i, cz - i, 853) * 0.45;
         pushInst("snags", x, h, z, sc, rot, -0.5, seed, 0.0);
@@ -4511,6 +4671,272 @@
       colliders.push({ x, z, r: 0.42 * sc });
       break;
     }
+
+    // Low Stylized Shrubs & Heather Clusters across Clearings & Forest Edges
+    for (let i = 0; i < 14; i++) {
+      const x = ox + hash2D(cx * 41 + i, cz + 5, 1009) * CHUNK_SIZE,
+        z = oz + hash2D(cx + 9, cz * 43 + i, 1013) * CHUNK_SIZE;
+      const c = getClimate(x, z);
+      if (c.islandMask < 0.09 || c.poolMask > 0.42) continue;
+      const h = getTerrainHeight(x, z, c);
+      if (h < WATER_LEVEL + 0.8 || h > 64.0) continue;
+      if (
+        inAnyVillage(x, z, 0.92, 1.5) ||
+        inAnyWaystone(x, z, 4.5) ||
+        nearLandmark(x, z, 5.5) ||
+        getPathMask(x, z) > 0.26
+      )
+        continue;
+      const n = getTerrainNormal(x, z);
+      if (n[1] < 0.80) continue;
+      const patch = fbm2D(x * 0.042, z * 0.042, 2, 1019);
+      const baseChance = c.wSpires > 0.35 ? 0.28 * (1.0 - smoothstep(40, 64, h)) : c.wBay > 0.35 ? 0.48 : 0.42;
+      if (hash2D(cx * 11 + i, cz * 17 + i, 1021) > baseChance * (0.45 + patch * 0.75)) continue;
+      const seed = hash2D(cx + i * 3, cz - i, 1031);
+      const sc = 0.75 + seed * 0.65;
+      const tint = c.wSpires > 0.35 ? 0.62 + seed * 0.28 : 0.34 + seed * 0.36;
+      pushInst("shrubs", x, h - 0.06, z, sc, hash2D(cx, cz + i, 1033) * Math.PI * 2, tint, seed);
+    }
+
+    // Mossy Fallen Logs inside Glade & Coastal Forests
+    for (let i = 0; i < 3; i++) {
+      const x = ox + hash2D(cx * 29 + i, cz + 13, 1039) * CHUNK_SIZE,
+        z = oz + hash2D(cx + 17, cz * 31 + i, 1049) * CHUNK_SIZE;
+      const c = getClimate(x, z);
+      if (c.islandMask < 0.12 || c.poolMask > 0.4 || c.wSpires > 0.45) continue;
+      const h = getTerrainHeight(x, z, c);
+      if (h < WATER_LEVEL + 1.4 || h > 42.0) continue;
+      if (
+        inAnyVillage(x, z, 1.0, 4.0) ||
+        inAnyWaystone(x, z, 6.0) ||
+        nearLandmark(x, z, 7.0) ||
+        getPathMask(x, z) > 0.22
+      )
+        continue;
+      const n = getTerrainNormal(x, z);
+      if (n[1] < 0.86) continue;
+      const rawForest = fbm2D(x * 0.018, z * 0.018, 2, 809);
+      if (rawForest < 0.46 || hash2D(cx * 7 + i, cz * 19, 1051) > 0.52) continue;
+      const seed = hash2D(cx + i, cz + i * 5, 1061);
+      const sc = 0.82 + seed * 0.45;
+      const rot = hash2D(cx - i, cz + i, 1063) * Math.PI * 2;
+      pushInst("fallenLogs", x, h - 0.05, z, sc, rot, -0.5, seed);
+      colliders.push({ x, z, r: 0.72 * sc });
+    }
+
+    // Riparian Reeds & Cattails along Glade Springs & Sheltered Shorelines
+    for (let i = 0; i < 16; i++) {
+      const x = ox + hash2D(cx * 19 + i, cz + 23, 1069) * CHUNK_SIZE,
+        z = oz + hash2D(cx + 29, cz * 23 + i, 1087) * CHUNK_SIZE;
+      const c = getClimate(x, z);
+      if (c.islandMask < 0.04) continue;
+      const h = getTerrainHeight(x, z, c);
+      if (h < WATER_LEVEL - 0.18 || h > WATER_LEVEL + 0.58) continue;
+      const n = getTerrainNormal(x, z);
+      if (n[1] < 0.90) continue;
+      if (inAnyVillage(x, z, 0.85, 0) || nearLandmark(x, z, 5.0) || getPathMask(x, z) > 0.25) continue;
+      const sheltered = c.poolMask > 0.15 || c.wGlade > 0.35 || Math.hypot(x - 324, z - 86) < 62 || Math.hypot(x - 304, z - 210) < 58;
+      if (!sheltered && hash2D(cx + i, cz * 3, 1091) > 0.35) continue;
+      const seed = hash2D(cx * 5 + i, cz + i, 1093);
+      pushInst("reeds", x, h - 0.06, z, 0.78 + seed * 0.52, hash2D(cx, cz + i, 1097) * Math.PI * 2, 0.46 + seed * 0.34, seed);
+    }
+
+    // Weathered Pastoral Dry-Stone Wall Segments in Wind-Step Terraces Meadows
+    if (midClim.wTerraces > 0.35) {
+      for (let i = 0; i < 5; i++) {
+        const x = ox + 4 + hash2D(cx * 13 + i, cz + 7, 1103) * (CHUNK_SIZE - 8),
+          z = oz + 4 + hash2D(cx + 11, cz * 17 + i, 1109) * (CHUNK_SIZE - 8);
+        const c = getClimate(x, z);
+        if (c.wTerraces < 0.35 || c.islandMask < 0.2) continue;
+        const h = getTerrainHeight(x, z, c);
+        if (h < WATER_LEVEL + 1.8 || h > 28.0) continue;
+        if (inAnyVillage(x, z, 0.72, 1.5) || !inAnyVillage(x, z, 2.2, 65.0)) continue;
+        if (inAnyWaystone(x, z, 7.0) || nearLandmark(x, z, 7.5) || getPathMask(x, z) > 0.16) continue;
+        const n = getTerrainNormal(x, z);
+        if (n[1] < 0.85) continue;
+        if (hash2D(cx * 3 + i, cz * 11, 1117) > 0.55) continue;
+        const seed = hash2D(cx + i, cz - i, 1123);
+        const sc = 0.85 + seed * 0.32;
+        const rot = Math.atan2(x + 165, -(z - 290)) + (seed - 0.5) * 0.45;
+        pushInst("stoneWalls", x, h - 0.08, z, sc, rot, 0.58 + seed * 0.16, seed);
+        colliders.push({ x, z, r: 1.05 * sc });
+      }
+    }
+
+    // Alpine Wind-Pennants along High Act 4 SPIRES_SPINE Trail Ridges (> 22m)
+    if (midClim.wSpires > 0.25) {
+      for (let si = 1; si < SPIRES_SPINE.length; si++) {
+        const [x0, z0, h0, x1, z1, h1] = SPIRES_SPINE[si];
+        const segLen = Math.hypot(x1 - x0, z1 - z0);
+        const steps = Math.max(1, Math.floor(segLen / 28));
+        for (let k = 1; k <= steps; k++) {
+          const t = k / (steps + 1);
+          const cx0 = lerp(x0, x1, t),
+            cz0 = lerp(z0, z1, t);
+          const dx = (x1 - x0) / segLen,
+            dz = (z1 - z0) / segLen;
+          const side = (si + k) % 2 === 0 ? 1 : -1;
+          const px = cx0 - dz * side * 2.5,
+            pz = cz0 + dx * side * 2.5;
+          if (!inChunk(px, pz)) continue;
+          const ph = getTerrainHeight(px, pz);
+          if (ph < 22.0) continue;
+          const seed = hash2D(si * 13 + k, Math.round(px), 1151);
+          pushInst("pennants", px, ph - 0.08, pz, 0.92 + seed * 0.24, Math.atan2(-dz * side, dx * side), seed, seed);
+          colliders.push({ x: px, z: pz, r: 0.25 });
+        }
+      }
+    }
+  }
+
+  // ─── Zero-Pop World-Wide Distant Forest Instance Cache ──────────────────────
+  function buildDistantForestData() {
+    const villages = getIslandVillages();
+    const waystones = getIslandWaystones();
+    const lighthouses = getIslandLighthouses();
+    const wg = getWorldGraph();
+    const landNodes = wg.allNodes.filter((n) => n.role !== "cache");
+
+    const conArr = [];
+    const decArr = [];
+    const pushCon = (x, y, z, sc, rot, tint, seed, em) => {
+      conArr.push(x, y, z, sc, rot, tint, seed, em);
+    };
+    const pushDec = (x, y, z, sc, rot, tint, seed, em) => {
+      decArr.push(x, y, z, sc, rot, tint, seed, em);
+    };
+
+    const maxC = Math.ceil((ISLAND.radius + 96) / CHUNK_SIZE);
+    for (let cz = -maxC; cz <= maxC; cz++) {
+      for (let cx = -maxC; cx <= maxC; cx++) {
+        const ox = cx * CHUNK_SIZE,
+          oz = cz * CHUNK_SIZE;
+        const midX = ox + CHUNK_SIZE * 0.5,
+          midZ = oz + CHUNK_SIZE * 0.5;
+        if (Math.hypot(midX, midZ) > ISLAND.radius + 110) continue;
+        const midClim = getClimate(midX, midZ);
+        if (midClim.islandMask < 0.03) continue;
+
+        for (let i = 0; i < 30; i++) {
+          const rx = hash2D(cx * 31 + i, cz * 17, 811),
+            rz = hash2D(cx * 19, cz * 29 + i, 823);
+          const x = ox + rx * CHUNK_SIZE,
+            z = oz + rz * CHUNK_SIZE;
+          const c = getClimate(x, z);
+          if (c.islandMask < 0.08 || c.poolMask > 0.45) continue;
+          const h = getTerrainHeight(x, z, c);
+          if (h < WATER_LEVEL + 0.85) continue;
+          if (c.wSpires > 0.35 && h > 68.0) continue;
+
+          let blocked = getPathMask(x, z) > 0.35;
+          if (!blocked) {
+            for (let k = 0; k < villages.length; k++) {
+              if (Math.hypot(x - villages[k].x, z - villages[k].z) < villages[k].radius + 3.5) {
+                blocked = true;
+                break;
+              }
+            }
+          }
+          if (!blocked) {
+            for (let k = 0; k < waystones.length; k++) {
+              if (Math.hypot(x - waystones[k].x, z - waystones[k].z) < 6.0) {
+                blocked = true;
+                break;
+              }
+            }
+          }
+          if (!blocked) {
+            for (let k = 0; k < lighthouses.length; k++) {
+              if (Math.hypot(x - lighthouses[k].x, z - lighthouses[k].z) < 8.0) {
+                blocked = true;
+                break;
+              }
+            }
+          }
+          if (!blocked) {
+            for (let k = 0; k < landNodes.length; k++) {
+              if (Math.hypot(x - landNodes[k].x, z - landNodes[k].z) < 7.5) {
+                blocked = true;
+                break;
+              }
+            }
+          }
+          if (blocked) continue;
+
+          const n = getTerrainNormal(x, z);
+          if (n[1] < 0.74) continue;
+
+          const rawForest = fbm2D(x * 0.018, z * 0.018, 2, 809);
+          const isGlade = c.wGlade > 0.35;
+          const isTerrace = c.wTerraces > 0.35;
+          const isBay = c.wBay > 0.35;
+
+          let dens;
+          if (isGlade) {
+            dens = 0.64 + smoothstep(0.26, 0.66, rawForest) * 0.32;
+          } else if (isTerrace) {
+            const sightDist = Math.hypot(x + 82, z - 285);
+            const sightClear = smoothstep(48, 115, sightDist);
+            dens = smoothstep(0.54, 0.74, rawForest) * 0.46 * sightClear;
+          } else if (isBay) {
+            dens = h > 1.8 ? smoothstep(0.28, 0.62, rawForest) * 0.72 : 0.0;
+          } else {
+            dens =
+              smoothstep(0.44, 0.72, rawForest) *
+              0.55 *
+              (1.0 - smoothstep(48.0, 68.0, h));
+          }
+          if (hash2D(cx * 7 + i, cz * 13 + i, 839) > dens) continue;
+
+          const seed = hash2D(cx + i * 3, cz + i * 5, 877);
+          const rot = hash2D(cx - i, cz + i, 863) * Math.PI * 2;
+          const isWindswept =
+            (c.wSpires > 0.35 && h > 28.0 && h <= 68.0) || (isBay && h > 7.5);
+          if (isWindswept && seed < 0.08) continue;
+
+          const isConifer = isGlade
+            ? seed > 0.84
+            : isBay || c.wSpires > 0.35
+              ? seed > 0.18
+              : seed > 0.56;
+
+          if (isGlade && !isConifer) {
+            const sc = 1.05 + hash2D(cx + i, cz - i, 853) * 0.6;
+            pushDec(x, h, z, sc, rot, 0.55 + seed * 0.4, seed, 1.0);
+          } else {
+            const sc = 0.72 + hash2D(cx + i, cz - i, 853) * 0.68;
+            const tint = isConifer ? 0.35 + seed * 0.25 : 0.45 + seed * 0.42;
+            if (isConifer) pushCon(x, h, z, sc, rot, tint, seed, 0.0);
+            else pushDec(x, h, z, sc, rot, tint, seed, 0.0);
+          }
+        }
+      }
+    }
+
+    // Include perched conifers atop offshore PNW sea stacks so they render from all views
+    for (let si = 0; si < ISLAND.seaStacks.length; si++) {
+      const st = ISLAND.seaStacks[si];
+      const treeCount = st.trees || 3;
+      for (let ti = 0; ti < treeCount; ti++) {
+        const ang = hash2D(si * 17 + ti, 311, 719) * Math.PI * 2;
+        const rad = st.r * (0.06 + hash2D(ti * 13, si * 23, 727) * 0.24);
+        const tx = st.x + Math.cos(ang) * rad;
+        const tz = st.z + Math.sin(ang) * rad;
+        const th = getTerrainHeight(tx, tz);
+        if (th < WATER_LEVEL + 4.5) continue;
+        const seed = hash2D(si + 11, ti + 29, 733);
+        const sc = 0.56 + seed * 0.34;
+        const rot = hash2D(si * 7, ti * 19, 739) * Math.PI * 2;
+        pushCon(tx, th - 0.12, tz, sc, rot, 0.32 + seed * 0.26, seed, 0.0);
+      }
+    }
+
+    return {
+      conifers: new Float32Array(conArr),
+      conCount: conArr.length / 8,
+      decids: new Float32Array(decArr),
+      decCount: decArr.length / 8,
+    };
   }
 
   Object.assign(W, {
@@ -4553,5 +4979,6 @@
     generateTextures,
     buildMeshes,
     populateChunkProps,
+    buildDistantForestData,
   });
 })();

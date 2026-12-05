@@ -81,13 +81,16 @@
       float hFog = exp(-max(wp.y, 0.0) * 0.052) * 0.72 + 0.28;
       float mistBoost = 1.0 + uBoundaryMist * 1.4;
       float f = 1.0 - exp(-dist * uFogDensity * fogScale * hFog * mistBoost);
-      f = clamp(f + uBoundaryMist * smoothstep(6.0, 34.0, dist) * 0.36, 0.0, 0.94);
+      f = clamp(f + uBoundaryMist * smoothstep(6.0, 34.0, dist) * 0.36, 0.0, 0.90);
       float sunAlign = max(dot(dir, uSunDir), 0.0);
       float mie = pow(sunAlign, 6.0) * 0.50 + pow(sunAlign, 24.0) * 0.28;
       vec3 fCol = mix(uFogCol, uSunCol * 1.12, clamp(mie, 0.0, 0.68)) + vec3(0.45, 0.55, 0.72) * uLightning;
-      float aerialFade = smoothstep(95.0, 720.0, dist) * 0.55;
-      col = mix(col, mix(uSkyHorizon, uSkyZenith, 0.28) * vec3(0.92, 0.96, 1.04), aerialFade);
-      return mix(col, fCol, clamp(f, 0.0, 0.94));
+      // Preserve crisp silhouette relief on high snow-capped alpine peaks seen from Act 1
+      float peakProtect = smoothstep(55.0, 155.0, wp.y);
+      float aerialFade = smoothstep(105.0, 760.0, dist) * mix(0.55, 0.26, peakProtect);
+      f *= mix(1.0, 0.68, peakProtect);
+      col = mix(col, mix(uSkyHorizon, uSkyZenith, 0.32) * vec3(0.92, 0.96, 1.04), aerialFade);
+      return mix(col, fCol, clamp(f, 0.0, 0.92));
     }
 
     float evalTerritoryLockedMask(vec2 xz){
@@ -307,9 +310,11 @@
         vec3 rockMacro = triplanarCol(uRockAlb, vWorldPos + vec3(17.3, 9.1, -11.7), N, 0.036);
         vec3 rockBase = mix(rockDetail, rockMacro, 0.45);
 
-        // Region-tied rock palettes: warm valley sandstone, dark columnar basalt, sculpted Dolomites limestone
+        // Region-tied rock palettes: warm valley sandstone, dark tide-line basalt -> warm golden PNW coastal crag, sculpted Dolomites limestone
         float basaltCol = 0.78 + 0.28 * abs(sin(vnoise(vWorldPos.xz * 1.4) * 9.42));
-        vec3 basaltRock = rockBase * vec3(0.24, 0.28, 0.35) * basaltCol;
+        vec3 wetBasalt = rockBase * vec3(0.24, 0.28, 0.35) * basaltCol;
+        vec3 coastalCrag = rockBase * vec3(0.78, 0.67, 0.50) * (0.86 + 0.28 * vnoise(vWorldPos.xz * 0.35 + vWorldPos.y * 0.18));
+        vec3 basaltRock = mix(wetBasalt, coastalCrag, smoothstep(2.8, 12.5, vWorldPos.y));
         float streak = fbm2D(vec2(vWorldPos.x * 0.085 + vWorldPos.z * 0.085, vWorldPos.y * 0.022));
         float crevice = fbm2D(vWorldPos.xz * 0.028 + vWorldPos.y * 0.035);
         vec3 weatherCol = mix(vec3(0.74, 0.78, 0.84), vec3(1.06, 1.03, 0.97), clamp(streak * 0.65 + crevice * 0.45, 0.0, 1.0));
@@ -321,15 +326,16 @@
         float macro = vnoise(vWorldPos.xz * 0.032);
         soilA *= mix(0.90, 1.14, macro);
 
-        // Biome Albedo Blending (Wind-Step Terraces, Sun-Spring Glade, Mirror-Tide Sand, Alpine Snow, Organic Footpaths)
+        // Biome Albedo Blending (Wind-Step Terraces, Sun-Spring Glade, Mirror-Tide Sand, Alpine Snow, Natural Desire Trails)
         vec2 pathUv = (vWorldPos.xz - uPathBounds.xy) * uPathBounds.z;
         float bakedPath = (pathUv.x > 0.0 && pathUv.x < 1.0 && pathUv.y > 0.0 && pathUv.y < 1.0) ? texture(uPathMask, pathUv).r : 0.0;
         float rawPath = max(vBiome.w, bakedPath);
-        float pathEdgeN = fbm2D(vWorldPos.xz * 0.34) * 0.58 + vnoise(vWorldPos.xz * 1.65) * 0.42;
-        float pathFadeSlope = 1.0 - smoothstep(0.22, 0.42, slope);
-        float pathFadeWater = smoothstep(0.15, 0.72, vWorldPos.y);
-        float pathMask = smoothstep(0.16, 0.74, rawPath + (pathEdgeN - 0.48) * 0.36 * smoothstep(0.04, 0.25, rawPath)) * pathFadeSlope * pathFadeWater;
-        float pathCore = smoothstep(0.55, 0.94, rawPath + (pathEdgeN - 0.5) * 0.16);
+        float pathEdgeN = fbm2D(vWorldPos.xz * 0.34) * 0.56 + vnoise(vWorldPos.xz * 1.65) * 0.44;
+        float overgrow = fbm2D(vWorldPos.xz * 0.09);
+        float pathFadeSlope = 1.0 - smoothstep(0.24, 0.44, slope);
+        float pathFadeWater = smoothstep(0.18, 0.76, vWorldPos.y);
+        float pathMask = smoothstep(0.22, 0.78, rawPath + (pathEdgeN - 0.50) * 0.38 - smoothstep(0.48, 0.78, overgrow) * 0.26) * pathFadeSlope * pathFadeWater;
+        float pathCore = smoothstep(0.58, 0.95, rawPath + (pathEdgeN - 0.5) * 0.18);
         float sandM = 1.0 - smoothstep(-0.2, 1.35, vWorldPos.y);
         float snowM = smoothstep(0.45, 0.85, vBiome.z) * (1.0 - smoothstep(0.32, 0.58, slope));
 
@@ -342,17 +348,17 @@
         grassTint = mix(grassTint, gladeTint, clamp(vBiome.y, 0.0, 1.0));
 
         vec3 alb = soilA * grassTint;
-        // Biome-matched trodden earth & crushed gravel rather than uniform light ribbons
-        float pathGrit = 0.86 + 0.28 * vnoise(vWorldPos.xz * 8.5);
-        vec3 pathTerr = soilA * vec3(1.06, 0.98, 0.82) * pathGrit;
-        vec3 pathGlade = soilA * vec3(0.74, 0.68, 0.54) * pathGrit;
-        vec3 pathBay = soilA * vec3(0.72, 0.75, 0.78) * pathGrit;
-        vec3 pathSpires = soilA * vec3(0.96, 0.97, 1.00) * pathGrit;
+        // Organic patchy worn earth rather than uniform bright stripes
+        float pathGrit = 0.84 + 0.30 * vnoise(vWorldPos.xz * 8.5);
+        vec3 pathTerr = soilA * vec3(0.86, 0.80, 0.64) * pathGrit;
+        vec3 pathGlade = soilA * vec3(0.64, 0.59, 0.46) * pathGrit;
+        vec3 pathBay = soilA * vec3(0.68, 0.66, 0.62) * pathGrit;
+        vec3 pathSpires = soilA * vec3(0.84, 0.85, 0.88) * pathGrit;
         vec3 pathCol = mix(pathTerr, pathGlade, clamp(vBiome.y, 0.0, 1.0));
         pathCol = mix(pathCol, pathBay, clamp(vBay * 1.25, 0.0, 1.0));
         pathCol = mix(pathCol, pathSpires, clamp(vSpires * 1.2, 0.0, 1.0));
-        pathCol *= mix(1.0, 0.86, pathCore * 0.65);
-        alb = mix(alb, pathCol, pathMask * 0.86);
+        pathCol *= mix(1.0, 0.84, pathCore * 0.65);
+        alb = mix(alb, pathCol, pathMask * 0.56);
 
         // Luminous ivory-cream sand flats & pale travertine mineral pool rims
         vec3 ivorySand = vec3(0.84, 0.80, 0.68) * (0.94 + 0.12 * macro);
@@ -445,6 +451,7 @@
           float lockB = 1.0 - smoothstep(1.0, 2.0, uUnlockedStage);
           float lockS = 1.0 - smoothstep(2.0, 3.0, uUnlockedStage);
           lockedMask = smoothstep(0.18, 0.52, vBiome.y * lockG + vBay * lockB + vSpires * lockS);
+          lockedMask *= (1.0 - smoothstep(42.0, 96.0, vWorldPos.y));
         }
         col = applyLockedMistVeil(col, lockedMask);
         fragColor = vec4(col, 1.0);
@@ -530,7 +537,7 @@
       `
       uniform sampler2D uAlbTex, uNRTex;
       uniform int uAlphaTest, uHasNR, uMatType;
-      uniform float uFadeDist, uGlowIntensity, uWetness, uTime;
+      uniform float uFadeDist, uMinFadeDist, uGlowIntensity, uWetness, uTime;
       uniform vec4 uProvincePower, uPulseWave, uSubsystems;
       uniform vec3 uPulseColor;
       in vec3 vWorldPos, vNorm; in vec2 vUV; in float vAO, vTint, vPartId, vEmissive, vSeed, vLocalY;
@@ -546,9 +553,13 @@
         float dist = length(uCamPos - vWorldPos);
         if(uFadeDist > 1.0){
           float fade = 1.0 - smoothstep(uFadeDist * 0.72, uFadeDist, dist);
+          if(uMinFadeDist > 1.0) fade *= smoothstep(uMinFadeDist, uMinFadeDist + 26.0, dist);
+          if(fade < hash12(gl_FragCoord.xy)) discard;
+        } else if(uMinFadeDist > 1.0){
+          float fade = smoothstep(uMinFadeDist, uMinFadeDist + 26.0, dist);
           if(fade < hash12(gl_FragCoord.xy)) discard;
         }
-        float lockedMask = evalTerritoryLockedMask(vWorldPos.xz);
+        float lockedMask = evalTerritoryLockedMask(vWorldPos.xz) * (1.0 - smoothstep(42.0, 96.0, vWorldPos.y));
         if(uMatType == 2){
           float awake = max(clamp(uSubsystems.w, 0.0, 1.0), step(0.5, vEmissive));
           vec3 N = normalize(vNorm);
@@ -881,6 +892,42 @@
             alb = mix(vec3(0.08, 0.74, 0.46), vec3(0.58, 1.0, 0.78), gFres * 0.68);
             rough = 0.07; nStr = 0.0;
             forageEmit = vec3(0.08, 0.62, 0.36) * (0.45 + 0.65 * gFres);
+          }
+        }
+        if(uMatType == 16){
+          if(vPartId > -1.5){
+            // Shoreline reeds (olive-gold blades)
+            float band = clamp(vLocalY * 0.75, 0.0, 1.0);
+            alb = mix(vec3(0.18, 0.34, 0.14), mix(vec3(0.46, 0.56, 0.24), vec3(0.72, 0.62, 0.28), vTint), band);
+            rough = 0.74; nStr = 0.08;
+          } else if(vPartId > -2.5){
+            // Velvety dark umber cattail head
+            alb = vec3(0.24, 0.14, 0.08);
+            rough = 0.92; nStr = 0.12;
+          } else if(vPartId > -3.5){
+            // Weathered timber mountain pennant pole
+            alb = vec3(0.32, 0.27, 0.22);
+            rough = 0.84; nStr = 0.2;
+          } else {
+            // Sun-bleached alpine saffron/crimson/cobalt wind cloth
+            vec3 c1 = mix(vec3(0.84, 0.34, 0.18), vec3(0.88, 0.68, 0.20), smoothstep(0.2, 0.6, vSeed));
+            vec3 cloth = mix(c1, vec3(0.24, 0.44, 0.66), smoothstep(0.65, 0.95, vSeed));
+            alb = cloth * (0.9 + 0.14 * sin(vLocalY * 14.0));
+            rough = 0.88; nStr = 0.05;
+          }
+        }
+        if(uMatType == 17){
+          if(vPartId > -2.5){
+            // Pastoral dry-stone wall blockwork with subtle moss
+            float stN = vnoise(vWorldPos.xz * 3.8 + vWorldPos.y * 5.0);
+            float moss = smoothstep(0.56, 0.85, vnoise(vWorldPos.xz * 1.1)) * 0.28;
+            alb = vec3(0.56, 0.54, 0.48) * (0.82 + 0.28 * stN);
+            alb = mix(alb, vec3(0.28, 0.38, 0.22), moss);
+            rough = 0.88; nStr = 0.78;
+          } else {
+            // Leaning weathered oak fence post
+            alb = vec3(0.34, 0.28, 0.21);
+            rough = 0.86; nStr = 0.25;
           }
         }
 

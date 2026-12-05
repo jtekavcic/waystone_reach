@@ -764,14 +764,12 @@
         if (h < minY) minY = h;
         if (h > maxY) maxY = h;
         const v = getNearestVillage(wx, wz);
-        const vPath = Math.max(
+        const vPath =
           v && v.dist < v.radius * 0.92
             ? 1.0 - smoothstep(v.radius * 0.45, v.radius * 0.92, v.dist)
-            : 0,
-          getPathMask(wx, wz),
-        );
+            : 0;
         const snow = clamp(
-          smoothstep(70.0, 96.0, h) * smoothstep(0.45, 0.72, nyNorm),
+          smoothstep(82.0, 122.0, h) * smoothstep(0.45, 0.72, nyNorm),
           0,
           1,
         );
@@ -809,6 +807,8 @@
         vertAO = applyPropAO(lists.decids, wx, wz, 2.4, 0.2, vertAO);
         vertAO = applyPropAO(lists.snags, wx, wz, 2.0, 0.16, vertAO);
         vertAO = applyPropAO(lists.boulders, wx, wz, 1.8, 0.2, vertAO);
+        vertAO = applyPropAO(lists.fallenLogs, wx, wz, 2.0, 0.16, vertAO);
+        vertAO = applyPropAO(lists.stoneWalls, wx, wz, 2.4, 0.22, vertAO);
 
         const i2 = vi * 3,
           i3 = vi * 3,
@@ -1055,6 +1055,35 @@
     }
   }
 
+  let distantForest = null;
+  function rebuildDistantForest() {
+    if (distantForest) {
+      if (distantForest.conBuf) gl.deleteBuffer(distantForest.conBuf);
+      if (distantForest.decBuf) gl.deleteBuffer(distantForest.decBuf);
+      distantForest = null;
+    }
+    if (!W.buildDistantForestData) return;
+    const df = W.buildDistantForestData();
+    let conBuf = null;
+    if (df.conCount > 0) {
+      conBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, conBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, df.conifers, gl.STATIC_DRAW);
+    }
+    let decBuf = null;
+    if (df.decCount > 0) {
+      decBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, decBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, df.decids, gl.STATIC_DRAW);
+    }
+    distantForest = {
+      conBuf,
+      conCount: df.conCount,
+      decBuf,
+      decCount: df.decCount,
+    };
+  }
+
   let distantSkirt = null;
   function updateDistantSkirt(pcx, pcz, R) {
     if (
@@ -1070,7 +1099,7 @@
       for (const b of distantSkirt.bufs) gl.deleteBuffer(b);
     }
 
-    const step = 36;
+    const step = 32;
     const outerR = 2400;
     const ox = pcx * CHUNK_SIZE - outerR;
     const oz = pcz * CHUNK_SIZE - outerR;
@@ -1118,7 +1147,7 @@
         const nyNorm = ny * invN;
         const c = getClimate(wx, wz);
         const snow = clamp(
-          smoothstep(70.0, 96.0, hRaw) * smoothstep(0.45, 0.72, nyNorm),
+          smoothstep(82.0, 122.0, hRaw) * smoothstep(0.45, 0.72, nyNorm),
           0,
           1,
         );
@@ -2208,7 +2237,7 @@
       weatherState.storm < 0.2 &&
       weatherState.rain < 0.35 &&
       currentAtmo.sunElev > 0.08 &&
-      !(regId === "spires" && player.y > 58)
+      !(regId === "spires" && player.y > 148)
     ) {
       nextBirdTime = 4.0 + Math.random() * 7.0;
       playBiomeBird(regId);
@@ -2462,7 +2491,7 @@
     );
   }
   function getSaveKey() {
-    return `waystone_reach_save_v3_${W.seed}`;
+    return `waystone_reach_save_v4_${W.seed}`;
   }
   function saveProgress() {
     try {
@@ -3447,7 +3476,7 @@
       const regNow = getRegionInfo(player.x, player.z);
       if (
         regNow.id === "spires" &&
-        player.y > 32 &&
+        player.y > 52 &&
         !discoveredWaystones.has("act4_spires")
       ) {
         gustState.timer -= dt;
@@ -5066,6 +5095,7 @@
     fadeDist,
     leanAmt,
     matType = 0,
+    minFadeDist = 0,
   ) {
     const maxD2 = fadeDist > 1 ? (fadeDist + CHUNK_SIZE * 0.78) ** 2 : 0;
     let bound = false;
@@ -5086,6 +5116,7 @@
         gl.uniform1i(uLoc(progs.prop, "uHasNR"), nrTex ? 1 : 0);
         gl.uniform1i(uLoc(progs.prop, "uAlphaTest"), alphaTest);
         gl.uniform1f(uLoc(progs.prop, "uFadeDist"), fadeDist);
+        gl.uniform1f(uLoc(progs.prop, "uMinFadeDist"), minFadeDist);
         gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), leanAmt);
         gl.uniform1i(uLoc(progs.prop, "uMatType"), matType);
       }
@@ -5098,6 +5129,25 @@
         ib.count,
       );
     }
+  }
+  function drawDistantForestBuf(mesh, ibBuf, ibCount, albTex, minFadeDist) {
+    if (!mesh || !ibBuf || ibCount <= 0) return;
+    gl.bindVertexArray(mesh.vao);
+    bindTex(progs.prop, 0, "uAlbTex", albTex);
+    gl.uniform1i(uLoc(progs.prop, "uHasNR"), 0);
+    gl.uniform1i(uLoc(progs.prop, "uAlphaTest"), 1);
+    gl.uniform1f(uLoc(progs.prop, "uFadeDist"), 1150.0);
+    gl.uniform1f(uLoc(progs.prop, "uMinFadeDist"), minFadeDist);
+    gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), 0.08);
+    gl.uniform1i(uLoc(progs.prop, "uMatType"), 0);
+    bindInstAttribs(ibBuf);
+    gl.drawElementsInstanced(
+      gl.TRIANGLES,
+      mesh.count,
+      gl.UNSIGNED_SHORT,
+      0,
+      ibCount,
+    );
   }
   function drawShadowType(mesh, type, shChunks, albTex, alphaTest, leanAmt) {
     let bound = false;
@@ -5402,6 +5452,24 @@
       0.0,
     );
     drawShadowType(meshes.dock, "docks", shChunks, textures.bark.alb, 0, 0.0);
+    if (meshes.fallenLog)
+      drawShadowType(
+        meshes.fallenLog,
+        "fallenLogs",
+        shChunks,
+        textures.bark.alb,
+        0,
+        0.0,
+      );
+    if (meshes.stoneWall)
+      drawShadowType(
+        meshes.stoneWall,
+        "stoneWalls",
+        shChunks,
+        textures.rock.alb,
+        0,
+        0.0,
+      );
     gl.disable(gl.CULL_FACE);
     drawShadowType(
       meshes.coniferFoliage,
@@ -5551,26 +5619,67 @@
     if (locPropPCol) gl.uniform3fv(locPropPCol, pulseWaveColor);
     bindTex(progs.prop, 2, "uShadowMap", fbos.shTex);
 
+    const tree3DFade = qCfg.viewRadius * CHUNK_SIZE - 4.0;
+    const treeImpMinFade = tree3DFade * 0.72;
     drawPropType(
       meshes.coniferTrunk,
       "conifers",
-      nearChunks,
+      visChunks,
       textures.bark.alb,
       textures.bark.nr,
       0,
-      0,
+      tree3DFade,
       0.08,
     );
     drawPropType(
       meshes.decidTrunk,
       "decids",
-      nearChunks,
+      visChunks,
       textures.bark.alb,
       textures.bark.nr,
       0,
-      0,
+      tree3DFade,
       0.08,
     );
+    if (meshes.fallenLog) {
+      drawPropType(
+        meshes.fallenLog,
+        "fallenLogs",
+        visChunks,
+        textures.bark.alb,
+        textures.bark.nr,
+        0,
+        110,
+        0.0,
+        0,
+      );
+    }
+    if (meshes.stoneWall) {
+      drawPropType(
+        meshes.stoneWall,
+        "stoneWalls",
+        visChunks,
+        textures.rock.alb,
+        textures.rock.nr,
+        0,
+        0,
+        0.0,
+        17,
+      );
+    }
+    if (meshes.pennant) {
+      drawPropType(
+        meshes.pennant,
+        "pennants",
+        visChunks,
+        textures.rock.alb,
+        null,
+        0,
+        140,
+        0.0,
+        16,
+      );
+    }
     drawPropType(
       meshes.snag,
       "snags",
@@ -5983,43 +6092,66 @@
     drawPropType(
       meshes.coniferFoliage,
       "conifers",
-      nearChunks,
+      visChunks,
       textures.pine,
       null,
       1,
-      0,
+      tree3DFade,
       0.08,
     );
     drawPropType(
       meshes.decidFoliage,
       "decids",
-      nearChunks,
+      visChunks,
       textures.leaf,
       null,
       1,
-      0,
+      tree3DFade,
       0.08,
     );
-    drawPropType(
-      meshes.coniferImpostor,
-      "conifers",
-      outerChunks,
-      textures.coniferImp,
-      null,
-      1,
-      0,
-      0.08,
-    );
-    drawPropType(
-      meshes.decidImpostor,
-      "decids",
-      outerChunks,
-      textures.decidImp,
-      null,
-      1,
-      0,
-      0.08,
-    );
+    if (distantForest) {
+      drawDistantForestBuf(
+        meshes.coniferImpostor,
+        distantForest.conBuf,
+        distantForest.conCount,
+        textures.coniferImp,
+        treeImpMinFade,
+      );
+      drawDistantForestBuf(
+        meshes.decidImpostor,
+        distantForest.decBuf,
+        distantForest.decCount,
+        textures.decidImp,
+        treeImpMinFade,
+      );
+      gl.uniform1f(uLoc(progs.prop, "uMinFadeDist"), 0);
+    }
+    if (meshes.shrub) {
+      drawPropType(
+        meshes.shrub,
+        "shrubs",
+        visChunks,
+        textures.leaf,
+        null,
+        1,
+        76,
+        0.08,
+        0,
+      );
+    }
+    if (meshes.reeds) {
+      drawPropType(
+        meshes.reeds,
+        "reeds",
+        visChunks,
+        textures.grass,
+        null,
+        0,
+        72,
+        0.0,
+        16,
+      );
+    }
     drawPropType(
       meshes.fern,
       "ferns",
@@ -6604,6 +6736,7 @@
     for (const ch of chunks.values()) destroyChunk(ch);
     chunks.clear();
     W.clearCaches();
+    rebuildDistantForest();
     if (W.uploadPathMaskTex) W.uploadPathMaskTex(gl);
     discoveredWaystones.clear();
     attunedRelays.clear();
@@ -7203,6 +7336,7 @@
     W.buildMeshes(gl);
     W.buildShaders(gl);
     progs = W.progs;
+    rebuildDistantForest();
     rebuildShadowFBO(qCfg.shadowSize);
     resizeCanvas();
 
