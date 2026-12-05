@@ -293,6 +293,17 @@
   const targetSubsystems = [0, 0, 0, 0];
   const provincePower = [0, 0, 0, 0];
   const targetProvincePower = [0, 0, 0, 0];
+  const wildlifeState = {
+    ecoInsects: 0,
+    ecoBirds: 0,
+    ecoHares: 0,
+    ecoDeer: 0,
+    butterflies: [],
+    dragonflies: [],
+    hares: [],
+    deer: [],
+    nextId: 1,
+  };
   const PLACE_NAMES = [
     "The Wind-Step Terraces",
     "Sun-Spring Glade",
@@ -2305,7 +2316,7 @@
     updateMusicScore(dt, speed, regId);
 
     nextBirdTime -= dt;
-    const birdsUnlocked = !storyMode || subsystems[0] >= 0.5;
+    const birdsUnlocked = !storyMode || wildlifeState.ecoBirds >= 0.12;
     if (
       birdsUnlocked &&
       nextBirdTime <= 0 &&
@@ -2314,7 +2325,8 @@
       currentAtmo.sunElev > 0.08 &&
       !(regId === "spires" && player.y > 148)
     ) {
-      nextBirdTime = 4.0 + Math.random() * 7.0;
+      const birdDensity = storyMode ? clamp(wildlifeState.ecoBirds, 0.12, 1.0) : 1.0;
+      nextBirdTime = lerp(18.0, 4.5, birdDensity) + Math.random() * lerp(10.0, 6.5, birdDensity);
       playBiomeBird(regId);
     }
   }
@@ -2753,6 +2765,7 @@
         const tn = wg.nodeById[mId];
         if (tn && !completedTasks.has(mId)) refreshTaskVisual(tn);
       }
+      syncWildlifeEco(true, 0);
       collectedForage.clear();
       if (Array.isArray(data.forage)) {
         for (const fKey of data.forage) collectedForage.add(fKey);
@@ -3379,6 +3392,7 @@
         subAlpha,
       );
     }
+    syncWildlifeEco(false, dt);
     if (
       storyMode &&
       !userPickedAtmo &&
@@ -5340,6 +5354,415 @@
     nearChunks = [],
     outerChunks = [],
     shChunks = [];
+  function computeWildlifeTargets() {
+    if (!storyMode) {
+      return { insects: 1.0, birds: 1.0, hares: 1.0, deer: 1.0 };
+    }
+    let litHearths = 0;
+    for (const id of completedTasks) {
+      if (id.startsWith("task_hearth_")) litHearths++;
+    }
+    const taskCount = completedTasks.size;
+    const relayCount = attunedRelays.size;
+    const wsCount = discoveredWaystones.size;
+    const anyAwakening =
+      litHearths + relayCount + wsCount + (taskCount > litHearths ? 1 : 0);
+
+    const insects =
+      wsCount >= 1
+        ? 1.0
+        : litHearths >= 3 || relayCount >= 2
+          ? 0.82
+          : litHearths >= 2 || relayCount >= 1
+            ? 0.58
+            : anyAwakening >= 1
+              ? 0.3
+              : 0.0;
+
+    const birds =
+      wsCount >= 3
+        ? 1.0
+        : wsCount >= 2
+          ? 0.8
+          : wsCount >= 1
+            ? 0.54
+            : litHearths >= 2 || relayCount >= 1
+              ? 0.32
+              : anyAwakening >= 1
+                ? 0.15
+                : 0.0;
+
+    const hares =
+      wsCount >= 2
+        ? 1.0
+        : wsCount >= 1
+          ? 0.7
+          : litHearths >= 2 || relayCount >= 1
+            ? 0.35
+            : 0.0;
+
+    const deer =
+      wsCount >= 3
+        ? 1.0
+        : wsCount >= 2
+          ? 0.75
+          : wsCount >= 1 || relayCount >= 3
+            ? 0.4
+            : 0.0;
+
+    return { insects, birds, hares, deer };
+  }
+
+  function syncWildlifeEco(snap = false, dt = 0) {
+    const tg = computeWildlifeTargets();
+    if (snap) {
+      wildlifeState.ecoInsects = tg.insects;
+      wildlifeState.ecoBirds = tg.birds;
+      wildlifeState.ecoHares = tg.hares;
+      wildlifeState.ecoDeer = tg.deer;
+      return;
+    }
+    const a = clamp(dt / 9.0, 0, 1);
+    wildlifeState.ecoInsects = lerp(wildlifeState.ecoInsects, tg.insects, a);
+    wildlifeState.ecoBirds = lerp(wildlifeState.ecoBirds, tg.birds, a);
+    wildlifeState.ecoHares = lerp(wildlifeState.ecoHares, tg.hares, a);
+    wildlifeState.ecoDeer = lerp(wildlifeState.ecoDeer, tg.deer, a);
+  }
+
+  function isWildlifeSiteClear(x, z, pad = 6.0) {
+    const nv = getNearestVillage(x, z);
+    if (nv && nv.d < nv.item.radius + pad) return false;
+    const nw = getNearestWaystone(x, z);
+    if (nw && nw.d < 6.5) return false;
+    const nr = getNearestRelay(x, z);
+    if (nr && nr.d < 5.5) return false;
+    const nl = getNearestLighthouse(x, z);
+    if (nl && nl.d < 10.0) return false;
+    return true;
+  }
+
+  function updateWildlife(dt, t, sunY) {
+    if (dt <= 0) return;
+
+    const dayVis = smoothstep(0.05, 0.22, sunY);
+    const stormDamp = 1.0 - weatherState.storm;
+    const rainDamp = 1.0 - weatherState.rain * 0.9;
+
+    // 1. Meadow Butterflies & Riparian Dragonflies
+    const targetInsects = Math.round(
+      wildlifeState.ecoInsects * dayVis * rainDamp * stormDamp * 26,
+    );
+    const activeInsects =
+      wildlifeState.butterflies.length + wildlifeState.dragonflies.length;
+    if (activeInsects < targetInsects) {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const ang = Math.random() * Math.PI * 2;
+        const r = 10.0 + Math.random() * 20.0;
+        const sx = player.x + Math.cos(ang) * r;
+        const sz = player.z + Math.sin(ang) * r;
+        const c = getClimate(sx, sz);
+        if (c.islandMask < 0.08) continue;
+        const gh = getTerrainHeight(sx, sz, c);
+        if (gh > 38.0) continue;
+        const isRiparian =
+          c.poolMask > 0.12 ||
+          (gh >= WATER_LEVEL - 0.35 && gh <= WATER_LEVEL + 1.4 && c.wSpires < 0.35);
+        if (isRiparian) {
+          const baseY = Math.max(gh, WATER_LEVEL) + 0.28 + Math.random() * 0.55;
+          wildlifeState.dragonflies.push({
+            id: wildlifeState.nextId++,
+            x: sx,
+            y: baseY,
+            z: sz,
+            homeX: sx,
+            homeZ: sz,
+            yaw: Math.random() * Math.PI * 2,
+            seed: Math.random(),
+            tint: Math.random(),
+            phase: Math.random() * 6.283,
+            dartTimer: 1.0 + Math.random() * 2.5,
+            hovering: false,
+            life: 0.0,
+            dying: false,
+          });
+          break;
+        } else if (gh > WATER_LEVEL + 0.45 && (c.wTerraces > 0.2 || c.wGlade > 0.2)) {
+          wildlifeState.butterflies.push({
+            id: wildlifeState.nextId++,
+            x: sx,
+            y: gh + 0.55 + Math.random() * 1.15,
+            z: sz,
+            yaw: Math.random() * Math.PI * 2,
+            seed: Math.random(),
+            tint: Math.random(),
+            phase: Math.random() * 6.283,
+            restTimer: 0,
+            nextRestIn: 4.0 + Math.random() * 8.0,
+            life: 0.0,
+            dying: false,
+          });
+          break;
+        }
+      }
+    }
+
+    const updateInsectList = (list, isDragonfly, overBudget) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const ins = list[i];
+        const dist = Math.hypot(ins.x - player.x, ins.z - player.z);
+        if (dist > 34.0 || overBudget > 0) {
+          ins.dying = true;
+          if (overBudget > 0) overBudget--;
+        }
+        ins.life = ins.dying
+          ? Math.max(0, ins.life - dt * 0.9)
+          : Math.min(1, ins.life + dt * 0.8);
+        if (ins.dying && ins.life <= 0.001) {
+          list.splice(i, 1);
+          continue;
+        }
+        if (isDragonfly) {
+          ins.dartTimer -= dt;
+          if (ins.dartTimer <= 0) {
+            ins.hovering = !ins.hovering;
+            ins.dartTimer = ins.hovering
+              ? 1.4 + Math.random() * 2.6
+              : 0.55 + Math.random() * 0.9;
+            if (!ins.hovering) {
+              const toHome = Math.atan2(ins.homeZ - ins.z, ins.homeX - ins.x);
+              const dHome = Math.hypot(ins.homeX - ins.x, ins.homeZ - ins.z);
+              const dirAng =
+                dHome > 6.5 ? toHome + (Math.random() - 0.5) * 0.7 : Math.random() * Math.PI * 2;
+              ins.yaw = Math.atan2(-Math.cos(dirAng), Math.sin(dirAng));
+            }
+          }
+          const spd = ins.hovering ? 0.12 : 2.35;
+          const vx = -Math.sin(ins.yaw) * spd;
+          const vz = Math.cos(ins.yaw) * spd;
+          ins.x += vx * dt;
+          ins.z += vz * dt;
+          const gh = Math.max(getTerrainHeight(ins.x, ins.z), WATER_LEVEL);
+          const targetY = gh + 0.34 + Math.sin(t * 2.4 + ins.phase) * 0.16;
+          ins.y = lerp(ins.y, targetY, clamp(dt * 4.5, 0, 1));
+          ins.flap = ins.hovering ? 0.45 : 1.0;
+        } else {
+          if (ins.restTimer > 0) {
+            ins.restTimer -= dt;
+            const gh = getTerrainHeight(ins.x, ins.z);
+            ins.y = lerp(ins.y, gh + 0.24, clamp(dt * 3.5, 0, 1));
+            ins.flap = 0.12;
+          } else {
+            ins.nextRestIn -= dt;
+            if (ins.nextRestIn <= 0) {
+              ins.restTimer = 2.0 + Math.random() * 2.6;
+              ins.nextRestIn = 5.0 + Math.random() * 9.0;
+            }
+            ins.yaw +=
+              (Math.sin(t * 1.15 + ins.phase) * 1.45 +
+                Math.cos(t * 2.3 - ins.phase) * 0.75) *
+              dt;
+            const spd = 0.92 + Math.sin(t * 2.8 + ins.phase) * 0.26;
+            ins.x += -Math.sin(ins.yaw) * spd * dt;
+            ins.z += Math.cos(ins.yaw) * spd * dt;
+            const gh = getTerrainHeight(ins.x, ins.z);
+            const targetY =
+              Math.max(gh, WATER_LEVEL + 0.35) +
+              0.85 +
+              Math.sin(t * 2.6 + ins.phase) * 0.32;
+            ins.y = lerp(ins.y, targetY, clamp(dt * 3.0, 0, 1));
+            ins.flap = 0.85;
+          }
+        }
+      }
+      return overBudget;
+    };
+
+    let overInsects = Math.max(0, activeInsects - targetInsects);
+    overInsects = updateInsectList(wildlifeState.butterflies, false, overInsects);
+    updateInsectList(wildlifeState.dragonflies, true, overInsects);
+
+    // 2. Shy Meadow Hares
+    const targetHares = Math.round(wildlifeState.ecoHares * stormDamp * 5);
+    if (wildlifeState.hares.length < targetHares) {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const ang = Math.random() * Math.PI * 2;
+        const r = 20.0 + Math.random() * 26.0;
+        const sx = player.x + Math.cos(ang) * r;
+        const sz = player.z + Math.sin(ang) * r;
+        const c = getClimate(sx, sz);
+        if (c.islandMask < 0.16 || c.poolMask > 0.25 || (c.wTerraces < 0.25 && c.wGlade < 0.25))
+          continue;
+        const gh = getTerrainHeight(sx, sz, c);
+        if (gh < WATER_LEVEL + 1.5 || gh > 34.0) continue;
+        if (getPathMask(sx, sz) > 0.24 || !isWildlifeSiteClear(sx, sz, 6.0)) continue;
+        const n = getTerrainNormal(sx, sz);
+        if (n[1] < 0.88) continue;
+        wildlifeState.hares.push({
+          id: wildlifeState.nextId++,
+          x: sx,
+          y: gh,
+          z: sz,
+          yaw: Math.random() * Math.PI * 2,
+          seed: Math.random(),
+          state: "idle",
+          timer: 2.5 + Math.random() * 5.0,
+          hopPhase: 0,
+          life: 0,
+          dying: false,
+        });
+        break;
+      }
+    }
+
+    let overHares = Math.max(0, wildlifeState.hares.length - targetHares);
+    for (let i = wildlifeState.hares.length - 1; i >= 0; i--) {
+      const h = wildlifeState.hares[i];
+      const dx = h.x - player.x,
+        dz = h.z - player.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 56.0 || overHares > 0) {
+        h.dying = true;
+        if (overHares > 0) overHares--;
+      }
+      h.life = h.dying
+        ? Math.max(0, h.life - dt * 0.7)
+        : Math.min(1, h.life + dt * 0.65);
+      if (h.dying && h.life <= 0.001) {
+        wildlifeState.hares.splice(i, 1);
+        continue;
+      }
+      if (!h.dying && dist < 12.0 && h.state !== "flee") {
+        h.state = "flee";
+        h.timer = 2.6 + Math.random() * 1.4;
+        h.yaw = Math.atan2(-dx, dz) + (Math.random() - 0.5) * 0.45;
+      }
+      h.timer -= dt;
+      if (h.state === "idle") {
+        h.hopPhase = 0;
+        if (h.timer <= 0) {
+          h.state = "hop";
+          h.timer = 1.1 + Math.random() * 1.3;
+          h.yaw += (Math.random() - 0.5) * 1.9;
+        }
+      } else if (h.state === "hop" || h.state === "flee") {
+        const spd = h.state === "flee" ? 5.6 : 2.15;
+        const nx = h.x - Math.sin(h.yaw) * spd * dt;
+        const nz = h.z + Math.cos(h.yaw) * spd * dt;
+        const nh = getTerrainHeight(nx, nz);
+        if (nh > WATER_LEVEL + 0.6) {
+          h.x = nx;
+          h.z = nz;
+        } else {
+          h.yaw += 1.8;
+        }
+        h.hopPhase += dt * (h.state === "flee" ? 11.5 : 7.5);
+        if (h.timer <= 0) {
+          h.state = "idle";
+          h.timer = 3.5 + Math.random() * 6.0;
+          h.hopPhase = 0;
+        }
+      }
+      const gh = getTerrainHeight(h.x, h.z);
+      const hopArc =
+        h.state === "idle"
+          ? 0
+          : Math.abs(Math.sin(h.hopPhase)) * (h.state === "flee" ? 0.24 : 0.14);
+      h.y = gh + hopArc;
+    }
+
+    // 3. Distant Quiet Deer
+    const targetDeer = Math.round(wildlifeState.ecoDeer * stormDamp * 3);
+    if (wildlifeState.deer.length < targetDeer) {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const ang = Math.random() * Math.PI * 2;
+        const r = 32.0 + Math.random() * 40.0;
+        const sx = player.x + Math.cos(ang) * r;
+        const sz = player.z + Math.sin(ang) * r;
+        const c = getClimate(sx, sz);
+        if (c.islandMask < 0.18 || c.poolMask > 0.25 || (c.wTerraces < 0.22 && c.wGlade < 0.22))
+          continue;
+        const gh = getTerrainHeight(sx, sz, c);
+        if (gh < WATER_LEVEL + 2.0 || gh > 44.0) continue;
+        if (getPathMask(sx, sz) > 0.20 || !isWildlifeSiteClear(sx, sz, 9.0)) continue;
+        const n = getTerrainNormal(sx, sz);
+        if (n[1] < 0.87) continue;
+        wildlifeState.deer.push({
+          id: wildlifeState.nextId++,
+          x: sx,
+          y: gh,
+          z: sz,
+          yaw: Math.random() * Math.PI * 2,
+          seed: Math.random(),
+          state: "graze",
+          timer: 5.0 + Math.random() * 6.0,
+          gait: -1.0,
+          life: 0,
+          dying: false,
+        });
+        break;
+      }
+    }
+
+    let overDeer = Math.max(0, wildlifeState.deer.length - targetDeer);
+    for (let i = wildlifeState.deer.length - 1; i >= 0; i--) {
+      const d = wildlifeState.deer[i];
+      const dx = d.x - player.x,
+        dz = d.z - player.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 82.0 || overDeer > 0) {
+        d.dying = true;
+        if (overDeer > 0) overDeer--;
+      }
+      d.life = d.dying
+        ? Math.max(0, d.life - dt * 0.55)
+        : Math.min(1, d.life + dt * 0.45);
+      if (d.dying && d.life <= 0.001) {
+        wildlifeState.deer.splice(i, 1);
+        continue;
+      }
+      if (!d.dying && dist < 24.0 && d.state !== "flee") {
+        d.state = "flee";
+        d.timer = 4.2 + Math.random() * 2.0;
+        d.yaw = Math.atan2(-dx, dz) + (Math.random() - 0.5) * 0.5;
+      }
+      d.timer -= dt;
+      let tgtGait = 0.0;
+      if (d.state === "graze") {
+        tgtGait = -1.0;
+        if (d.timer <= 0) {
+          d.state = "look";
+          d.timer = 2.5 + Math.random() * 3.0;
+        }
+      } else if (d.state === "look") {
+        tgtGait = 0.0;
+        if (d.timer <= 0) {
+          d.state = "walk";
+          d.timer = 4.5 + Math.random() * 4.5;
+          d.yaw += (Math.random() - 0.5) * 1.4;
+        }
+      } else if (d.state === "walk" || d.state === "flee") {
+        const isFlee = d.state === "flee";
+        tgtGait = isFlee ? 1.0 : 0.45;
+        const spd = isFlee ? 5.2 : 1.35;
+        const nx = d.x - Math.sin(d.yaw) * spd * dt;
+        const nz = d.z + Math.cos(d.yaw) * spd * dt;
+        const nh = getTerrainHeight(nx, nz);
+        if (nh > WATER_LEVEL + 0.8) {
+          d.x = nx;
+          d.z = nz;
+        } else {
+          d.yaw += 1.6;
+        }
+        if (d.timer <= 0) {
+          d.state = "graze";
+          d.timer = 5.0 + Math.random() * 6.0;
+        }
+      }
+      d.gait = lerp(d.gait, tgtGait, clamp(dt * 4.0, 0, 1));
+      d.y = getTerrainHeight(d.x, d.z);
+    }
+  }
+
   function render(now) {
     const dt = clamp((now - lastTime) * 0.001, 0.001, 0.05);
     lastTime = now;
@@ -5347,6 +5770,11 @@
     const t = simTime;
     blendAtmosphere(timeFrozen ? 0 : dt);
     updatePlayer(dt);
+    updateWildlife(
+      timeFrozen ? 0 : dt,
+      t,
+      Math.sin(currentAtmo.sunElev),
+    );
     updateChunks(2, 4.5);
     updateDistantSkirt(
       Math.floor(player.x / CHUNK_SIZE),
@@ -5651,7 +6079,8 @@
     const fireflyInt =
       smoothstep(0.28, 0.06, sd[1]) *
       (1 - weatherState.rain * 0.85) *
-      (1 - weatherState.snow * 0.85);
+      (1 - weatherState.snow * 0.85) *
+      lerp(0.12, 1.0, storyMode ? wildlifeState.ecoInsects : 1.0);
     const climNow = getClimate(player.x, player.z);
     const auroraStr =
       clamp(1.15 - climNow.temp * 0.55, 0.62, 1.0) *
@@ -5957,6 +6386,85 @@
         cnt,
       );
     }
+    const drawWildlifeList = (mesh, bufKey, list, matType, fadeDist, getScale, getTint, getAnim, noCull = false) => {
+      if (!mesh || !list.length) return;
+      if (!render[bufKey]) render[bufKey] = gl.createBuffer();
+      const cnt = list.length;
+      const arr = new Float32Array(cnt * 8);
+      for (let i = 0; i < cnt; i++) {
+        const it = list[i];
+        arr[i * 8] = it.x;
+        arr[i * 8 + 1] = it.y;
+        arr[i * 8 + 2] = it.z;
+        arr[i * 8 + 3] = getScale(it);
+        arr[i * 8 + 4] = it.yaw;
+        arr[i * 8 + 5] = getTint(it);
+        arr[i * 8 + 6] = it.seed;
+        arr[i * 8 + 7] = getAnim(it);
+      }
+      if (noCull) gl.disable(gl.CULL_FACE);
+      gl.bindVertexArray(mesh.vao);
+      bindTex(progs.prop, 0, "uAlbTex", textures.rock.alb);
+      gl.uniform1i(uLoc(progs.prop, "uHasNR"), 0);
+      gl.uniform1i(uLoc(progs.prop, "uAlphaTest"), 0);
+      gl.uniform1f(uLoc(progs.prop, "uFadeDist"), fadeDist);
+      gl.uniform1f(uLoc(progs.prop, "uMinFadeDist"), 0);
+      gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), 0);
+      gl.uniform1i(uLoc(progs.prop, "uMatType"), matType);
+      gl.bindBuffer(gl.ARRAY_BUFFER, render[bufKey]);
+      gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW);
+      bindInstAttribs(render[bufKey]);
+      gl.drawElementsInstanced(
+        gl.TRIANGLES,
+        mesh.count,
+        gl.UNSIGNED_SHORT,
+        0,
+        cnt,
+      );
+      if (noCull) gl.enable(gl.CULL_FACE);
+    };
+    drawWildlifeList(
+      meshes.hare,
+      "_hareBuf",
+      wildlifeState.hares,
+      18,
+      62,
+      (h) => (0.88 + h.seed * 0.24) * h.life,
+      () => 0.2,
+      (h) => (h.state === "idle" ? 0.0 : h.state === "flee" ? 1.0 : 0.55),
+    );
+    drawWildlifeList(
+      meshes.deer,
+      "_deerBuf",
+      wildlifeState.deer,
+      18,
+      92,
+      (d) => (0.90 + d.seed * 0.20) * d.life,
+      () => 0.85,
+      (d) => d.gait,
+    );
+    drawWildlifeList(
+      meshes.butterfly,
+      "_butterflyBuf",
+      wildlifeState.butterflies,
+      19,
+      32,
+      (b) => (0.85 + b.seed * 0.35) * b.life,
+      (b) => b.tint,
+      (b) => b.flap,
+      true,
+    );
+    drawWildlifeList(
+      meshes.dragonfly,
+      "_dragonflyBuf",
+      wildlifeState.dragonflies,
+      19,
+      34,
+      (d) => (0.90 + d.seed * 0.30) * d.life,
+      (d) => d.tint,
+      (d) => d.flap,
+      true,
+    );
     drawPropType(
       meshes.cottageBody,
       "cottages",
@@ -6326,15 +6834,32 @@
       0.14,
     );
 
-    // 2d. Soaring Birds (daylight and dusk only, gated by Act 2 optical subsystem in Story Mode)
-    if (sd[1] > 0.08 && (!storyMode || subsystems[1] >= 0.5)) {
+    // 2d. Soaring Birds (daylight and dusk only, gradually introduced as hearths/stones awaken)
+    const ecoBirdsEff = storyMode ? wildlifeState.ecoBirds : 1.0;
+    if (sd[1] > 0.05 && ecoBirdsEff > 0.02) {
+      const activeBirds = ecoBirdsEff * 24.0 * (1 - weatherState.storm * 0.85);
+      const birdCount = Math.min(24, Math.ceil(activeBirds + 1));
+      const wT = climNow.wTerraces,
+        wG = climNow.wGlade,
+        wB = climNow.wBay,
+        wS = climNow.wSpires;
+      const wSum = wT + wG + wB + wS + 1e-4;
+      const birdTint = [
+        (wT * 0.95 + wG * 0.58 + wB * 0.92 + wS * 0.24) / wSum,
+        (wT * 0.94 + wG * 0.54 + wB * 0.94 + wS * 0.25) / wSum,
+        (wT * 0.90 + wG * 0.48 + wB * 0.97 + wS * 0.28) / wSum,
+      ];
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
       useCamProg(progs.birds, vp, camPos, t);
       gl.uniform1f(uLoc(progs.birds, "uSunY"), sd[1]);
+      gl.uniform1f(uLoc(progs.birds, "uActiveBirds"), activeBirds);
+      gl.uniform3fv(uLoc(progs.birds, "uRegionTint"), birdTint);
+      gl.uniform3fv(uLoc(progs.birds, "uFogCol"), currentAtmo.fog);
+      gl.uniform1f(uLoc(progs.birds, "uFogDensity"), effFog);
       gl.bindVertexArray(emptyVAO);
-      gl.drawArrays(gl.TRIANGLES, 0, 720);
+      gl.drawArrays(gl.TRIANGLES, 0, birdCount * 30);
       gl.depthMask(true);
       gl.disable(gl.BLEND);
     }
@@ -6495,14 +7020,14 @@
       1,
     );
     const moteStr =
-      (!storyMode || subsystems[1] >= 0.5) &&
       sd[1] > 0.08 &&
       player.y < 36.0 &&
       pollenRegion > 0.1
         ? smoothstep(0.08, 0.35, sd[1]) *
           (1 - weatherState.storm * 0.8) *
           smoothstep(36.0, 26.0, player.y) *
-          pollenRegion
+          pollenRegion *
+          (storyMode ? wildlifeState.ecoInsects : 1.0)
         : 0;
     if (fC > 0 || fireflyInt > 0.02 || moteStr > 0.02) {
       useCamProg(progs.particles, vp, camPos, t);
@@ -6857,6 +7382,7 @@
     storyMode = !storyMode;
     visualUnlockedStage = getUnlockedStage();
     boundaryMist = 0.0;
+    syncWildlifeEco(true, 0);
     syncSubsystemHUD();
     updateObjectivePill();
     $("story-mode-btn").textContent = storyMode
@@ -6916,6 +7442,11 @@
     targetSubsystems.fill(0);
     provincePower.fill(0);
     targetProvincePower.fill(0);
+    wildlifeState.butterflies.length = 0;
+    wildlifeState.dragonflies.length = 0;
+    wildlifeState.hares.length = 0;
+    wildlifeState.deer.length = 0;
+    syncWildlifeEco(true, 0);
     userPickedAtmo = false;
     act2AtmoApplied = false;
     pulseWave.active = false;

@@ -1593,18 +1593,18 @@
               const az = (pts[i - 1].z - minZ) * invSize * size;
               const bx = (pts[i].x - minX) * invSize * size;
               const bz = (pts[i].z - minZ) * invSize * size;
-              const wJit = 0.78 + hash2D(pi * 31 + i, pass, 911) * 0.44;
-              const aJit = 0.78 + hash2D(pi * 17 + i, pass, 917) * 0.22;
+              const wJit = 0.76 + hash2D(pi * 31 + i, pass, 911) * 0.46;
+              const aJit = 0.72 + hash2D(pi * 17 + i, pass, 917) * 0.28;
               if (pass === 0) {
-                ctx.strokeStyle = `rgba(72, 0, 0, ${aJit.toFixed(2)})`;
-                ctx.shadowColor = "rgb(78, 0, 0)";
-                ctx.shadowBlur = 3.5;
-                ctx.lineWidth = Math.max(3.6, p.width * 1.68 * pxPerMeter * wJit);
+                ctx.strokeStyle = `rgba(112, 0, 0, ${aJit.toFixed(2)})`;
+                ctx.shadowColor = "rgb(108, 0, 0)";
+                ctx.shadowBlur = 2.8;
+                ctx.lineWidth = Math.max(4.4, p.width * 2.05 * pxPerMeter * wJit);
               } else {
                 ctx.strokeStyle = `rgba(255, 0, 0, ${aJit.toFixed(2)})`;
-                ctx.shadowColor = "rgb(200, 0, 0)";
-                ctx.shadowBlur = 1.4;
-                ctx.lineWidth = Math.max(1.8, p.width * 0.74 * pxPerMeter * wJit);
+                ctx.shadowColor = "rgb(215, 0, 0)";
+                ctx.shadowBlur = 1.2;
+                ctx.lineWidth = Math.max(2.35, p.width * 1.02 * pxPerMeter * wJit);
               }
               ctx.beginPath();
               ctx.moveTo(ax, az);
@@ -1646,8 +1646,8 @@
     for (const p of paths) {
       const pts = p.pts;
       if (!pts || pts.length < 2) continue;
-      const shoulderR = p.width * 1.65;
-      const centerR = p.width * 0.72;
+      const shoulderR = p.width * 1.95;
+      const centerR = p.width * 0.96;
       for (let i = 1; i < pts.length; i++) {
         const ax = pts[i - 1].x,
           az = pts[i - 1].z;
@@ -3691,13 +3691,21 @@
     }
     meshes.reeds = b.build();
 
-    // Dry-Stone Low Terrace Wall Segment + Leaning Timber Post (~3.2m wide, 0.95m tall)
+    // Weathered Dry-Stone Terrace Wall Ruin (~2.9m wide, 0.54-0.74m tall, deeply embedded, tumbled stones)
     b = makeBuilder(gl);
-    b.taperedBox(-0.82, 0.42, 0.0, 1.58, 1.46, 0.54, 0.44, 0.86, 0.48, 0.84, -2);
-    b.taperedBox(0.76, 0.46, 0.04, 1.62, 1.50, 0.52, 0.42, 0.94, 0.5, 0.86, -2);
-    b.box(-0.78, 0.88, 0.0, 1.52, 0.12, 0.52, 0.76, 0.94, -2);
-    b.box(0.78, 0.94, 0.04, 1.56, 0.12, 0.50, 0.78, 0.96, -2);
-    b.angledBox(-1.68, 0.0, 0.14, -1.76, 1.15, 0.22, 0.11, 0.11, 0.55, 0.84, -3);
+    // Three slightly staggered battered fieldstone wall sections (embedded down to y = -0.16)
+    b.taperedBox(-0.88, 0.20, -0.02, 1.06, 0.62, 0.96, 0.48, 0.72, 0.44, 0.78, -2);
+    b.taperedBox(0.14, 0.24, 0.03, 1.12, 0.64, 1.02, 0.50, 0.80, 0.46, 0.82, -2);
+    b.taperedBox(1.04, 0.14, -0.01, 0.80, 0.56, 0.68, 0.44, 0.58, 0.44, 0.76, -2);
+    // Flush, uneven coping stones (never overhanging like a bench)
+    b.box(-1.08, 0.58, -0.02, 0.56, 0.11, 0.46, 0.72, 0.90, -2);
+    b.box(-0.56, 0.56, 0.00, 0.42, 0.10, 0.44, 0.70, 0.88, -2);
+    b.box(-0.08, 0.66, 0.03, 0.58, 0.12, 0.48, 0.74, 0.92, -2);
+    b.box(0.46, 0.65, 0.02, 0.46, 0.11, 0.45, 0.72, 0.90, -2);
+    b.box(0.96, 0.44, -0.01, 0.48, 0.10, 0.42, 0.68, 0.86, -2);
+    // Tumbled rubble stones beside the crumbling end
+    b.taperedBox(1.56, 0.08, 0.16, 0.44, 0.36, 0.32, 0.26, 0.24, 0.45, 0.75, -2);
+    b.ellipsoid(1.38, 0.06, -0.26, 0.22, 0.14, 0.18, 7, 5, -2);
     meshes.stoneWall = b.build();
 
     // Alpine Trail Marker Pole & Wind-Whipped Pennant
@@ -3902,6 +3910,58 @@
     b = makeBuilder(gl);
     b.angledBox(0, 0, 0, 0.14, 0.015, 0.03, 0.06, 0.012, 0.92, 1.0, -3);
     meshes.windPetal = b.build();
+
+    // Wildlife: Meadow Butterfly (wings pivot at x=0; -2 left, -3 right)
+    b = makeBuilder(gl);
+    b.ellipsoid(0, 0, 0, 0.011, 0.011, 0.042, 6, 4, -1);
+    b.angledBox(-0.008, 0.0, 0.012, -0.078, 0.006, 0.036, 0.052, 0.004, 0.86, 1.0, -2);
+    b.angledBox(-0.008, 0.0, -0.012, -0.058, 0.003, -0.034, 0.040, 0.004, 0.82, 0.96, -2);
+    b.angledBox(0.008, 0.0, 0.012, 0.078, 0.006, 0.036, 0.052, 0.004, 0.86, 1.0, -3);
+    b.angledBox(0.008, 0.0, -0.012, 0.058, 0.003, -0.034, 0.040, 0.004, 0.82, 0.96, -3);
+    meshes.butterfly = b.build();
+
+    // Wildlife: Riparian Dragonfly (-4 body, -5 left wings, -6 right wings)
+    b = makeBuilder(gl);
+    b.ellipsoid(0, 0, 0.025, 0.014, 0.014, 0.028, 6, 4, -4);
+    b.angledBox(0, 0, 0.005, 0, 0, -0.12, 0.011, 0.010, 0.75, 0.95, -4);
+    b.angledBox(-0.006, 0.008, 0.024, -0.11, 0.014, 0.032, 0.026, 0.003, 0.85, 1.0, -5);
+    b.angledBox(-0.006, 0.006, 0.006, -0.095, 0.010, -0.008, 0.024, 0.003, 0.85, 1.0, -5);
+    b.angledBox(0.006, 0.008, 0.024, 0.11, 0.014, 0.032, 0.026, 0.003, 0.85, 1.0, -6);
+    b.angledBox(0.006, 0.006, 0.006, 0.095, 0.010, -0.008, 0.024, 0.003, 0.85, 1.0, -6);
+    meshes.dragonfly = b.build();
+
+    // Wildlife: Shy Meadow Hare (grounded at y=0, facing +Z)
+    b = makeBuilder(gl);
+    b.ellipsoid(0, 0.145, -0.02, 0.105, 0.105, 0.195, 8, 6, -1); // Torso
+    b.ellipsoid(0, 0.145, -0.225, 0.046, 0.048, 0.048, 6, 5, -2); // Cottontail
+    b.ellipsoid(0, 0.235, 0.165, 0.068, 0.066, 0.092, 7, 5, -3); // Head
+    b.angledBox(-0.032, 0.275, 0.135, -0.048, 0.415, 0.085, 0.026, 0.016, 0.72, 0.94, -3); // Left ear
+    b.angledBox(0.032, 0.275, 0.135, 0.048, 0.415, 0.085, 0.026, 0.016, 0.72, 0.94, -3); // Right ear
+    b.ellipsoid(-0.072, 0.095, -0.105, 0.048, 0.088, 0.095, 6, 5, -4); // Hind haunch L
+    b.ellipsoid(0.072, 0.095, -0.105, 0.048, 0.088, 0.095, 6, 5, -4); // Hind haunch R
+    b.box(-0.072, 0.022, -0.06, 0.044, 0.044, 0.13, 0.55, 0.78, -4); // Hind foot L
+    b.box(0.072, 0.022, -0.06, 0.044, 0.044, 0.13, 0.55, 0.78, -4); // Hind foot R
+    b.angledBox(-0.052, 0.125, 0.115, -0.054, 0.015, 0.135, 0.036, 0.038, 0.65, 0.52, -5); // Front leg L
+    b.angledBox(0.052, 0.125, 0.115, 0.054, 0.015, 0.135, 0.036, 0.038, 0.65, 0.52, -5); // Front leg R
+    meshes.hare = b.build();
+
+    // Wildlife: Distant Quiet Deer (grounded at y=0, facing +Z, antlers -6 optional)
+    b = makeBuilder(gl);
+    b.ellipsoid(0, 0.82, 0.0, 0.21, 0.22, 0.54, 9, 6, -1); // Slender torso
+    b.ellipsoid(0, 0.85, -0.51, 0.11, 0.12, 0.08, 6, 5, -2); // Pale rump/tail
+    b.angledBox(0, 0.92, 0.32, 0, 1.26, 0.52, 0.13, 0.15, 0.68, 0.9, -3); // Neck
+    b.ellipsoid(0, 1.30, 0.58, 0.095, 0.095, 0.175, 7, 5, -3); // Head & muzzle
+    b.angledBox(-0.065, 1.37, 0.50, -0.145, 1.50, 0.45, 0.048, 0.022, 0.76, 0.94, -3); // Left ear
+    b.angledBox(0.065, 1.37, 0.50, 0.145, 1.50, 0.45, 0.048, 0.022, 0.76, 0.94, -3); // Right ear
+    b.angledBox(-0.12, 0.72, 0.32, -0.11, 0.0, 0.33, 0.068, 0.072, 0.72, 0.48, -4); // Front L leg
+    b.angledBox(0.12, 0.72, -0.34, 0.11, 0.0, -0.37, 0.074, 0.082, 0.72, 0.48, -4); // Back R leg
+    b.angledBox(0.12, 0.72, 0.32, 0.11, 0.0, 0.33, 0.068, 0.072, 0.72, 0.48, -5); // Front R leg
+    b.angledBox(-0.12, 0.72, -0.34, -0.11, 0.0, -0.37, 0.074, 0.082, 0.72, 0.48, -5); // Back L leg
+    b.angledBox(-0.04, 1.38, 0.53, -0.16, 1.66, 0.44, 0.024, 0.024, 0.84, 0.98, -6); // Antler L main
+    b.angledBox(-0.10, 1.52, 0.49, -0.14, 1.64, 0.62, 0.018, 0.018, 0.88, 1.0, -6); // Antler L tine
+    b.angledBox(0.04, 1.38, 0.53, 0.16, 1.66, 0.44, 0.024, 0.024, 0.84, 0.98, -6); // Antler R main
+    b.angledBox(0.10, 1.52, 0.49, 0.14, 1.64, 0.62, 0.018, 0.018, 0.88, 1.0, -6); // Antler R tine
+    meshes.deer = b.build();
   }
 
   // ─── Ecological Chunk Population ────────────────────────────────────────────
@@ -4709,8 +4769,8 @@
         inAnyWaystone(x, z, 3.6) ||
         nearLandmark(x, z, 5.2) ||
         nearChunkCollider(x, z, 0.35) ||
-        pm > 0.52 ||
-        (pm > 0.24 && hash2D(cx + i, cz * 3, 974) < (pm - 0.24) * 3.2)
+        pm > 0.64 ||
+        (pm > 0.22 && hash2D(cx + i, cz * 3, 974) < (pm - 0.22) * 2.2)
       )
         continue;
       const n = getTerrainNormal(x, z);
@@ -4753,6 +4813,10 @@
       } else {
         if (i < 10) kind = "ferns";
         else if (i < 24) kind = "wildflowers";
+      }
+
+      if (pm > 0.24) {
+        sc *= lerp(1.0, 0.48, smoothstep(0.24, 0.62, pm));
       }
 
       pushInst(
@@ -4865,24 +4929,27 @@
       pushInst("reeds", x, h - 0.06, z, 0.78 + seed * 0.52, hash2D(cx, cz + i, 1097) * Math.PI * 2, 0.46 + seed * 0.34, seed);
     }
 
-    // Weathered Pastoral Dry-Stone Wall Segments in Wind-Step Terraces Meadows
+    // Weathered Pastoral Dry-Stone Wall Ruin Segments in Wind-Step Terraces
     if (midClim.wTerraces > 0.35) {
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 2; i++) {
         const x = ox + 4 + hash2D(cx * 13 + i, cz + 7, 1103) * (CHUNK_SIZE - 8),
           z = oz + 4 + hash2D(cx + 11, cz * 17 + i, 1109) * (CHUNK_SIZE - 8);
         const c = getClimate(x, z);
         if (c.wTerraces < 0.35 || c.islandMask < 0.2) continue;
         const h = getTerrainHeight(x, z, c);
         if (h < WATER_LEVEL + 1.8 || h > 28.0) continue;
-        if (inAnyVillage(x, z, 0.72, 1.5) || !inAnyVillage(x, z, 2.2, 65.0)) continue;
-        if (inAnyWaystone(x, z, 7.0) || nearLandmark(x, z, 7.5) || nearChunkCollider(x, z, 1.8) || getPathMask(x, z) > 0.16) continue;
+        if (inAnyVillage(x, z, 0.78, 2.0) || !inAnyVillage(x, z, 2.2, 65.0)) continue;
+        if (inAnyWaystone(x, z, 7.5) || nearLandmark(x, z, 8.0) || nearChunkCollider(x, z, 6.5) || getPathMask(x, z) > 0.14) continue;
         const n = getTerrainNormal(x, z);
-        if (n[1] < 0.85) continue;
-        if (hash2D(cx * 3 + i, cz * 11, 1117) > 0.55) continue;
+        if (n[1] < 0.86) continue;
+        if (hash2D(cx * 3 + i, cz * 11, 1117) > 0.26) continue;
         const seed = hash2D(cx + i, cz - i, 1123);
-        const sc = 0.85 + seed * 0.32;
-        const rot = Math.atan2(x + 165, -(z - 290)) + (seed - 0.5) * 0.45;
-        pushInst("stoneWalls", x, h - 0.08, z, sc, rot, 0.58 + seed * 0.16, seed);
+        const sc = 0.82 + seed * 0.32;
+        const slopeHoriz = Math.hypot(n[0], n[2]);
+        const rot = slopeHoriz > 0.04
+          ? Math.atan2(n[2], n[0]) + (seed - 0.5) * 0.28
+          : Math.atan2(x + 165, -(z - 290)) + (seed - 0.5) * 0.45;
+        pushInst("stoneWalls", x, h - 0.12, z, sc, rot, 0.52 + seed * 0.18, seed);
         colliders.push({ x, z, r: 1.05 * sc });
       }
     }

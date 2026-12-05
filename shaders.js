@@ -318,16 +318,17 @@
         float macro = vnoise(vWorldPos.xz * 0.032);
         soilA *= mix(0.90, 1.14, macro);
 
-        // Biome Albedo Blending (Wind-Step Terraces, Sun-Spring Glade, Mirror-Tide Sand, Alpine Snow, Natural Desire Trails)
+        // Biome Albedo Blending (Wind-Step Terraces, Sun-Spring Glade, Mirror-Tide Sand, Alpine Snow, Overgrown Dirt Pathways)
         vec2 pathUv = (vWorldPos.xz - uPathBounds.xy) * uPathBounds.z;
         float bakedPath = (pathUv.x > 0.0 && pathUv.x < 1.0 && pathUv.y > 0.0 && pathUv.y < 1.0) ? texture(uPathMask, pathUv).r : 0.0;
         float rawPath = max(vBiome.w, bakedPath);
-        float pathEdgeN = fbm2D(vWorldPos.xz * 0.34) * 0.56 + vnoise(vWorldPos.xz * 1.65) * 0.44;
-        float overgrow = fbm2D(vWorldPos.xz * 0.09);
+        float pathEdgeN = fbm2D(vWorldPos.xz * 0.34) * 0.58 + vnoise(vWorldPos.xz * 1.75) * 0.42;
+        float overgrow = fbm2D(vWorldPos.xz * 0.085);
+        float tuftCreep = smoothstep(0.54, 0.84, vnoise(vWorldPos.xz * 1.25)) * (1.0 - smoothstep(0.58, 0.94, rawPath));
         float pathFadeSlope = 1.0 - smoothstep(0.24, 0.44, slope);
         float pathFadeWater = smoothstep(0.18, 0.76, vWorldPos.y);
-        float pathMask = smoothstep(0.22, 0.78, rawPath + (pathEdgeN - 0.50) * 0.38 - smoothstep(0.48, 0.78, overgrow) * 0.26) * pathFadeSlope * pathFadeWater;
-        float pathCore = smoothstep(0.58, 0.95, rawPath + (pathEdgeN - 0.5) * 0.18);
+        float pathMask = smoothstep(0.16, 0.66, rawPath + (pathEdgeN - 0.48) * 0.36 - smoothstep(0.44, 0.80, overgrow) * 0.22) * (1.0 - tuftCreep * 0.40) * pathFadeSlope * pathFadeWater;
+        float pathCore = smoothstep(0.42, 0.88, rawPath + (pathEdgeN - 0.5) * 0.18) * pathFadeSlope * pathFadeWater;
         float sandM = 1.0 - smoothstep(-0.2, 1.35, vWorldPos.y);
         float snowM = smoothstep(0.45, 0.85, vBiome.z) * (1.0 - smoothstep(0.32, 0.58, slope));
 
@@ -340,17 +341,19 @@
         grassTint = mix(grassTint, gladeTint, clamp(vBiome.y, 0.0, 1.0));
 
         vec3 alb = soilA * grassTint;
-        // Organic patchy worn earth rather than uniform bright stripes
-        float pathGrit = 0.84 + 0.30 * vnoise(vWorldPos.xz * 8.5);
-        vec3 pathTerr = soilA * vec3(0.86, 0.80, 0.64) * pathGrit;
-        vec3 pathGlade = soilA * vec3(0.64, 0.59, 0.46) * pathGrit;
-        vec3 pathBay = soilA * vec3(0.68, 0.66, 0.62) * pathGrit;
-        vec3 pathSpires = soilA * vec3(0.84, 0.85, 0.88) * pathGrit;
+        // Neutral soil luminance so dirt paths inherit ground texture without green turf tinting
+        float soilLum = dot(soilA, vec3(0.299, 0.587, 0.114));
+        float pathGrit = 0.86 + 0.28 * vnoise(vWorldPos.xz * 7.8) + 0.14 * smoothstep(0.68, 0.92, vnoise(vWorldPos.xz * 19.0));
+        float soilGrain = 0.62 + 0.95 * soilLum;
+        vec3 pathTerr = vec3(0.44, 0.36, 0.25) * soilGrain * pathGrit;
+        vec3 pathGlade = vec3(0.30, 0.23, 0.16) * soilGrain * pathGrit;
+        vec3 pathBay = vec3(0.40, 0.37, 0.31) * soilGrain * pathGrit;
+        vec3 pathSpires = vec3(0.46, 0.45, 0.44) * soilGrain * pathGrit;
         vec3 pathCol = mix(pathTerr, pathGlade, clamp(vBiome.y, 0.0, 1.0));
         pathCol = mix(pathCol, pathBay, clamp(vBay * 1.25, 0.0, 1.0));
         pathCol = mix(pathCol, pathSpires, clamp(vSpires * 1.2, 0.0, 1.0));
-        pathCol *= mix(1.0, 0.84, pathCore * 0.65);
-        alb = mix(alb, pathCol, pathMask * 0.56);
+        pathCol *= mix(1.0, 0.84, pathCore * 0.55);
+        alb = mix(alb, pathCol, clamp(pathMask * 0.80, 0.0, 0.84));
 
         // Luminous ivory-cream sand flats & pale travertine mineral pool rims
         vec3 ivorySand = vec3(0.84, 0.80, 0.68) * (0.94 + 0.12 * macro);
@@ -425,6 +428,7 @@
         float wet = clamp(max(shoreWet, uWetness * (1.0 - snowM * 0.85)), 0.0, 1.0);
         alb *= mix(1.0, 0.72, wet);
         float rough = mix(mix(0.84, 0.72, rockM), 0.14, wet);
+        rough = mix(rough, 0.91, pathMask * 0.55 * (1.0 - wet));
         float geomNy = normalize(vNorm).y;
         if(uWetness > 0.2 && geomNy > 0.96 && snowM < 0.5){
           float pNoise = fbm2D(vWorldPos.xz * 0.18);
@@ -449,7 +453,7 @@
 
         float sh = (dist < 76.0 ? sampleShadow(vWorldPos, N) : 1.0) * evalCloudShadow(vWorldPos, uTime);
         float sunHit = clamp(max(dot(N, uSunDir), 0.0) * sh, 0.0, 1.0);
-        float grassMask = (1.0 - rockM) * (1.0 - sandM) * (1.0 - snowM) * (1.0 - pathMask * 0.85);
+        float grassMask = (1.0 - rockM) * (1.0 - sandM) * (1.0 - snowM) * (1.0 - pathMask * 0.90);
         vec3 warmGrassHi = mix(vec3(0.95, 1.00, 0.90), vec3(1.28, 1.16, 0.56), mix(1.0, uProvincePower.x, clamp(vBiome.x, 0.0, 1.0)));
         alb = mix(alb, alb * mix(vec3(0.68, 0.92, 0.78), warmGrassHi, smoothstep(0.08, 0.62, sunHit)), grassMask);
         vec3 direct = evalPBR(N, V, uSunDir, alb, rough, uSunCol * sh);
@@ -525,6 +529,62 @@
           float cs = cos(turnAng), sn = sin(turnAng);
           lp.xz = vec2(lp.x * cs - lp.z * sn, lp.x * sn + lp.z * cs);
           ln.xz = vec2(ln.x * cs - ln.z * sn, ln.x * sn + ln.z * cs);
+        }
+        if(uMatType == 18){
+          if(aInstMeta.y >= 0.5){
+            if(aSway < -5.5 && aInstMeta.z < 0.45){
+              lp = vec3(0.0);
+            } else {
+              float moveAmt = clamp(aInstMeta.w, 0.0, 1.0);
+              float grazeAmt = clamp(-aInstMeta.w, 0.0, 1.0);
+              if(aSway < -3.5 && aSway > -5.5 && moveAmt > 0.01){
+                float legSide = aSway < -4.5 ? -1.0 : 1.0;
+                float stride = sin(uTime * (4.6 + moveAmt * 4.4) + aInstMeta.z * 21.0) * moveAmt * 0.28 * legSide;
+                float zp = lp.z > 0.0 ? 0.32 : -0.34;
+                float dy = lp.y - 0.72, dz = lp.z - zp;
+                float cs = cos(stride), sn = sin(stride);
+                lp.y = 0.72 + dy * cs - dz * sn;
+                lp.z = zp + dy * sn + dz * cs;
+                float ny = ln.y * cs - ln.z * sn, nz = ln.y * sn + ln.z * cs;
+                ln.y = ny; ln.z = nz;
+              }
+              if((aSway < -2.5 && aSway > -3.5) || aSway < -5.5){
+                float nod = grazeAmt * (1.22 + 0.12 * sin(uTime * 1.4 + aInstMeta.z * 11.0)) + sin(uTime * 1.1 + aInstMeta.z * 7.0) * 0.03;
+                float dy = lp.y - 0.88, dz = lp.z - 0.32;
+                float cs = cos(nod), sn = sin(nod);
+                lp.y = 0.88 + dy * cs - dz * sn;
+                lp.z = 0.32 + dy * sn + dz * cs;
+                float ny = ln.y * cs - ln.z * sn, nz = ln.y * sn + ln.z * cs;
+                ln.y = ny; ln.z = nz;
+              }
+            }
+          } else {
+            float hopAmt = clamp(aInstMeta.w, 0.0, 1.0);
+            if(hopAmt > 0.01){
+              float pitch = sin(uTime * 10.0 + aInstMeta.z * 17.0) * 0.16 * hopAmt;
+              float cs = cos(pitch), sn = sin(pitch);
+              float dy = lp.y - 0.14;
+              lp.y = 0.14 + dy * cs - lp.z * sn;
+              lp.z = dy * sn + lp.z * cs;
+            } else if(aSway < -2.5 && aSway > -3.5){
+              lp.y += sin(uTime * 2.2 + aInstMeta.z * 19.0) * 0.008;
+            }
+          }
+        }
+        if(uMatType == 19){
+          if(aSway < -1.5 && aSway > -3.5){
+            float side = aSway < -2.5 ? 1.0 : -1.0;
+            float ang = ((0.18 + 0.82 * aInstMeta.w) * sin(uTime * (9.5 + aInstMeta.z * 4.2) + aInstMeta.z * 31.0) + 0.28) * side;
+            float cs = cos(ang), sn = sin(ang);
+            lp.xy = vec2(lp.x * cs - lp.y * sn, lp.x * sn + lp.y * cs);
+            ln.xy = vec2(ln.x * cs - ln.y * sn, ln.x * sn + ln.y * cs);
+          } else if(aSway < -4.5){
+            float side = aSway < -5.5 ? 1.0 : -1.0;
+            float ang = sin(uTime * 28.0 + aInstMeta.z * 40.0) * 0.26 * aInstMeta.w * side;
+            float cs = cos(ang), sn = sin(ang);
+            lp.xy = vec2(lp.x * cs - lp.y * sn, lp.x * sn + lp.y * cs);
+            ln.xy = vec2(ln.x * cs - ln.y * sn, ln.x * sn + ln.y * cs);
+          }
         }
         float bobY = 0.0, bobRoll = 0.0;
         if(uMatType == 6){
@@ -956,18 +1016,42 @@
           }
         }
         if(uMatType == 17){
-          if(vPartId > -2.5){
-            // Pastoral dry-stone wall blockwork with subtle moss
-            float stN = vnoise(vWorldPos.xz * 3.8 + vWorldPos.y * 5.0);
-            float moss = smoothstep(0.56, 0.85, vnoise(vWorldPos.xz * 1.1)) * 0.28;
-            alb = vec3(0.56, 0.54, 0.48) * (0.82 + 0.28 * stN);
-            alb = mix(alb, vec3(0.28, 0.38, 0.22), moss);
-            rough = 0.88; nStr = 0.78;
+          // Pastoral weathered dry-stone wall blockwork with mossy mortar crevices
+          float course = 0.76 + 0.24 * smoothstep(0.0, 0.20, abs(fract(vWorldPos.y * 3.8 + vnoise(vWorldPos.xz * 0.9) * 0.25) - 0.5));
+          float stN = vnoise(vWorldPos.xz * 3.4 + vWorldPos.y * 4.6);
+          float moss = smoothstep(0.46, 0.82, vnoise(vWorldPos.xz * 1.15)) * 0.42;
+          alb = tex.rgb * vec3(0.56, 0.52, 0.45) * course * (0.80 + 0.32 * stN);
+          alb = mix(alb, vec3(0.19, 0.30, 0.14), moss);
+          rough = 0.90; nStr = 0.84;
+        }
+        if(uMatType == 18){
+          // Shy Ground Wildlife (Hares & Deer): muted earthy fur & pale tail/antlers
+          if(vTint < 0.5){
+            vec3 fur = mix(vec3(0.32, 0.26, 0.19), vec3(0.41, 0.33, 0.24), vSeed);
+            alb = (vPartId > -2.5 && vPartId < -1.5) ? vec3(0.76, 0.74, 0.68) : fur;
           } else {
-            // Leaning weathered oak fence post
-            alb = vec3(0.34, 0.28, 0.21);
-            rough = 0.86; nStr = 0.25;
+            vec3 coat = mix(vec3(0.42, 0.30, 0.20), vec3(0.34, 0.27, 0.20), vSeed);
+            if(vPartId > -2.5 && vPartId < -1.5) coat = vec3(0.78, 0.75, 0.68);
+            else if(vPartId < -5.5) coat = vec3(0.56, 0.52, 0.44);
+            alb = coat;
           }
+          rough = 0.86; nStr = 0.0;
+        }
+        if(uMatType == 19){
+          // Meadow Butterflies & Riparian Dragonflies
+          if(vPartId > -3.5){
+            if(vPartId > -1.5){
+              alb = vec3(0.16, 0.14, 0.12);
+            } else {
+              vec3 wCream = vec3(0.92, 0.88, 0.76);
+              vec3 wSulfur = vec3(0.88, 0.78, 0.44);
+              vec3 wBlue = vec3(0.60, 0.75, 0.85);
+              alb = vTint < 0.34 ? wCream : (vTint < 0.67 ? wSulfur : wBlue);
+            }
+          } else {
+            alb = vPartId > -4.5 ? vec3(0.18, 0.42, 0.46) : vec3(0.74, 0.84, 0.86);
+          }
+          rough = 0.52; nStr = 0.0;
         }
 
         vec3 N = normalize(gl_FrontFacing ? vNorm : -vNorm);
@@ -986,15 +1070,15 @@
         rough = mix(rough, 0.20, uWetness * 0.58);
 
         // Prop-to-terrain base blending & contact AO (hides hard polygon intersection at ground level)
-        if(vLocalY < 0.45 && (((uMatType == 0 || uMatType == 8) && uAlphaTest == 0) || (uMatType == 1 && vPartId < -1.5) || uMatType == 7 || ((uMatType == 13 || uMatType == 14) && vPartId > -2.5))){
+        if(vLocalY < 0.45 && (((uMatType == 0 || uMatType == 8) && uAlphaTest == 0) || (uMatType == 1 && vPartId < -1.5) || uMatType == 7 || ((uMatType == 13 || uMatType == 14) && vPartId > -2.5) || uMatType == 17)){
           float baseBlend = 1.0 - smoothstep(0.0, 0.45, max(vLocalY, 0.0));
           vec3 baseCol = vWorldPos.y > 68.0 ? vec3(0.84, 0.87, 0.92) : mix(vec3(0.22, 0.28, 0.14), vec3(0.30, 0.25, 0.14), vnoise(vWorldPos.xz * 2.5));
           alb = mix(alb, baseCol, baseBlend * 0.58) * (1.0 - baseBlend * 0.28);
           rough = mix(rough, 0.88, baseBlend * 0.5);
         }
 
-        // Graceful moss & lichen on boulders, waystones, and cottage eaves
-        if(N.y > 0.25 && vWorldPos.y < 32.0 && (((uMatType == 0 || uMatType == 7 || uMatType == 8) && uAlphaTest == 0 && vPartId > -0.5) || (uMatType == 1 && vPartId > -1.5 && vPartId < -0.5))){
+        // Graceful moss & lichen on boulders, waystones, stone walls, and cottage eaves
+        if(N.y > 0.25 && vWorldPos.y < 32.0 && (((uMatType == 0 || uMatType == 7 || uMatType == 8) && uAlphaTest == 0 && vPartId > -0.5) || (uMatType == 1 && vPartId > -1.5 && vPartId < -0.5) || uMatType == 17)){
           float mossDir = smoothstep(0.2, 0.75, dot(N, normalize(vec3(0.0, 0.72, -0.69))));
           float mossMask = mossDir * smoothstep(0.38, 0.72, vnoise(vWorldPos.xz * 0.06)) * (0.55 + 0.45 * vnoise(vWorldPos.xz * 2.2)) * (1.0 - smoothstep(24.0, 32.0, vWorldPos.y));
           alb = mix(alb, vec3(0.24, 0.42, 0.18), mossMask * 0.52);
@@ -1179,20 +1263,27 @@
       GLSL_NOISE + GLSL_ATMO_PBR,
     );
 
-    // 6. Soaring Flapping White Birds
+    // 6. Soaring Flapping Biome Birds (gradual unlock & thermal drift)
     progs.birds = createProgram(
       gl,
       `
-      uniform mat4 uViewProj; uniform vec3 uCamPos; uniform float uTime, uSunY;
-      out float vAlpha, vShade;
+      uniform mat4 uViewProj; uniform vec3 uCamPos; uniform float uTime, uSunY, uActiveBirds;
+      out float vAlpha, vShade, vDist;
       void main(){
         int bId = gl_VertexID / 30, v = gl_VertexID % 30;
         float fId = float(bId);
-        float ang = uTime * (0.16 + mod(fId, 4.0)*0.03) + fId * 0.75;
-        float rad = 38.0 + mod(fId * 13.7, 46.0);
-        vec3 center = vec3(uCamPos.x + cos(ang)*rad, 24.0 + mod(fId*5.3, 18.0) + sin(uTime*0.7+fId)*2.5, uCamPos.z + sin(ang)*rad);
+        float unlockFade = smoothstep(fId, fId + 1.4, uActiveBirds);
+        vec2 thermAnchor = vec2(
+          hash12(vec2(fId, 1.7)) * 150.0 + uTime * (0.45 + hash12(vec2(fId, 2.3)) * 0.55),
+          hash12(vec2(fId, 3.1)) * 150.0 - uTime * (0.35 + hash12(vec2(fId, 4.7)) * 0.45)
+        );
+        vec2 thermXZ = uCamPos.xz + mod(thermAnchor - uCamPos.xz, 150.0) - 75.0;
+        float ang = uTime * (0.22 + mod(fId, 4.0) * 0.04) + fId * 1.15;
+        float rad = 11.0 + hash12(vec2(fId, 5.9)) * 17.0;
+        float alt = max(uCamPos.y, 10.0) + 11.0 + hash12(vec2(fId, 7.3)) * 22.0 + sin(uTime * 0.65 + fId) * 2.2;
+        vec3 center = vec3(thermXZ.x + cos(ang) * rad, alt, thermXZ.y + sin(ang) * rad);
         vec3 fwd = normalize(vec3(-sin(ang), 0.0, cos(ang)));
-        vec3 right = normalize(vec3(fwd.z, 0.0, -fwd.x) + vec3(0.0, 0.14, 0.0));
+        vec3 right = normalize(vec3(fwd.z, 0.0, -fwd.x) + vec3(0.0, 0.16, 0.0));
         vec3 up = normalize(cross(fwd, right));
         float glide = smoothstep(-0.2, 0.55, sin(uTime * 0.75 + fId * 1.9));
         float flap = sin(uTime * 6.8 + fId * 2.1) * 0.24 * glide;
@@ -1229,21 +1320,28 @@
         gl_Position = uViewProj * vec4(p, 1.0);
         float ndcY = gl_Position.y / max(gl_Position.w, 0.001);
         float frustumFade = 1.0 - smoothstep(0.55, 0.95, ndcY);
-        float lightFade = smoothstep(0.08, 0.28, uSunY);
-        float distFade = 1.0 - smoothstep(55.0, 92.0, length(center - uCamPos));
-        vAlpha = lightFade * frustumFade * distFade;
+        float lightFade = smoothstep(0.05, 0.26, uSunY);
+        float thermFade = 1.0 - smoothstep(48.0, 74.0, length(thermXZ - uCamPos.xz));
+        vDist = length(center - uCamPos);
+        float distFade = (1.0 - smoothstep(58.0, 96.0, vDist)) * thermFade;
+        vAlpha = unlockFade * lightFade * frustumFade * distFade;
         vShade = 0.72 + 0.35 * uSunY;
       }
     `,
       `
-      in float vAlpha, vShade;
+      uniform vec3 uRegionTint, uFogCol; uniform float uFogDensity;
+      in float vAlpha, vShade, vDist;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
       void main(){
         if(vAlpha <= 0.004) discard;
-        fragColor = vec4(vec3(0.95, 0.96, 0.98) * vShade, vAlpha);
+        vec3 col = uRegionTint * vShade;
+        float fogAmt = clamp(1.0 - exp(-vDist * uFogDensity * 0.85), 0.0, 0.75);
+        col = mix(col, uFogCol, fogAmt);
+        fragColor = vec4(col, vAlpha);
         fragOcc = vec4(0.0);
       }
     `,
+      GLSL_NOISE,
     );
 
     // 7. Weather (Rain Streaks + Snowflakes)
