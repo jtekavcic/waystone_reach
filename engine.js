@@ -765,10 +765,13 @@
             0.22;
         vertAO = applyPropAO(lists.cottages, wx, wz, 4.2, 0.32, vertAO);
         vertAO = applyPropAO(lists.arbors, wx, wz, 3.6, 0.28, vertAO);
+        vertAO = applyPropAO(lists.weatherStations, wx, wz, 4.2, 0.28, vertAO);
         vertAO = applyPropAO(lists.glasshouses, wx, wz, 4.4, 0.24, vertAO);
         vertAO = applyPropAO(lists.chalkWalls, wx, wz, 3.2, 0.24, vertAO);
         vertAO = applyPropAO(lists.aqueductArches, wx, wz, 4.2, 0.28, vertAO);
         vertAO = applyPropAO(lists.relays, wx, wz, 2.2, 0.22, vertAO);
+        vertAO = applyPropAO(lists.windVanes, wx, wz, 1.8, 0.2, vertAO);
+        vertAO = applyPropAO(lists.sunMirrors, wx, wz, 1.8, 0.2, vertAO);
         vertAO = applyPropAO(lists.lighthouses, wx, wz, 5.5, 0.3, vertAO);
         vertAO = applyPropAO(lists.waystones, wx, wz, 2.8, 0.24, vertAO);
         vertAO = applyPropAO(lists.conifers, wx, wz, 2.4, 0.2, vertAO);
@@ -1831,13 +1834,21 @@
       flightGain.gain.setTargetAtTime(flightMix * altFactor * 0.026, now, 0.35);
     }
 
-    // Diegetic Audio Compass: soft detuned hum when facing <= 25 deg of nearest unattuned relay or next locked waystone within 140m
+    // Diegetic Audio Compass: soft detuned hum when facing <= 25 deg of nearest active task, unattuned relay, or locked waystone within 140m
     if (compassGain) {
       let compTarget = 0;
       if (songMix > 0.05) {
         const fwdX = Math.sin(player.yaw),
           fwdZ = -Math.cos(player.yaw);
         const wg = getWorldGraph();
+        const guidance = typeof getActiveStoryGuidance === "function" ? getActiveStoryGuidance() : null;
+        let candT = null;
+        if (guidance && guidance.kind === "task" && guidance.nodes.length) {
+          for (const tn of guidance.nodes) {
+            const d = Math.hypot(tn.x - player.x, tn.z - player.z);
+            if (d <= 140 && (!candT || d < candT.dist)) candT = { ...tn, dist: d };
+          }
+        }
         const nr = getNearestRelay(player.x, player.z, true);
         const nw = getNearestWaystone(player.x, player.z, true);
         const candR = nr && nr.dist <= 140 ? nr : null;
@@ -1850,8 +1861,9 @@
           const wsReady = reqRelays.every((r) => attunedRelays.has(r.id));
           candW = { ...nw, score: wsReady ? nw.dist * 0.75 : nw.dist };
         }
-        const tgt =
-          candR && candW
+        const tgt = candT
+          ? candT
+          : candR && candW
             ? candW.score < candR.dist
               ? candW
               : candR
@@ -2375,6 +2387,34 @@
     if (!storyMode) return true;
     const tasks = getProvinceTasks(wg, prov);
     return tasks.every((t) => completedTasks.has(t.id));
+  }
+  function getActiveStoryGuidance() {
+    if (!storyMode) return null;
+    const wg = getWorldGraph();
+    const actOrder = [
+      { prov: 0, wsId: "act1_terraces", assignId: "village_0" },
+      { prov: 1, wsId: "act2_glade", assignId: "maren_workshop" },
+      { prov: 2, wsId: "act3_bay", assignId: "dock_2" },
+      { prov: 3, wsId: "act4_spires", assignId: "weather_3" },
+    ];
+    for (const act of actOrder) {
+      if (discoveredWaystones.has(act.wsId)) continue;
+      if (!discoveredJournal.has(act.assignId)) {
+        const n = wg.nodeById[act.assignId];
+        return n ? { kind: "assign", prov: act.prov, nodes: [n] } : null;
+      }
+      const tasks = getProvinceTasks(wg, act.prov).filter((t) => !completedTasks.has(t.id));
+      if (tasks.length > 0) {
+        return { kind: "task", prov: act.prov, nodes: tasks };
+      }
+      const relays = getProvinceRelays(wg, act.prov).filter((r) => !attunedRelays.has(r.id));
+      if (relays.length > 0) {
+        return { kind: "relay", prov: act.prov, nodes: relays };
+      }
+      const ws = wg.waystones.find((w) => w.province === act.prov);
+      return ws ? { kind: "waystone", prov: act.prov, nodes: [ws] } : null;
+    }
+    return null;
   }
   function updateObjectivePill() {
     const el = $("objective-pill");
@@ -3631,13 +3671,21 @@
       mmBufCtx.drawImage(mmTmp, 0, 0, 124, 124);
     }
     mmCtx.drawImage(mmBuf, 0, 0);
-    const plot = (wx, wz, col, rad) => {
+    const plot = (wx, wz, col, rad, shape = "circle") => {
       const mx = 62 + ((wx - player.x) / range) * 62,
         my = 62 + ((wz - player.z) / range) * 62;
       if (mx < 4 || mx > 120 || my < 4 || my > 120) return;
       mmCtx.fillStyle = col;
       mmCtx.beginPath();
-      mmCtx.arc(mx, my, rad, 0, Math.PI * 2);
+      if (shape === "diamond") {
+        mmCtx.moveTo(mx, my - rad);
+        mmCtx.lineTo(mx + rad, my);
+        mmCtx.lineTo(mx, my + rad);
+        mmCtx.lineTo(mx - rad, my);
+        mmCtx.closePath();
+      } else {
+        mmCtx.arc(mx, my, rad, 0, Math.PI * 2);
+      }
       mmCtx.fill();
     };
     const nv = getNearestVillage(player.x, player.z);
@@ -3648,6 +3696,18 @@
     }
     const nl = getNearestLighthouse(player.x, player.z);
     if (nl) plot(nl.x, nl.z, "#ff7b72", 4.2);
+    const guidance = getActiveStoryGuidance();
+    if (guidance && (guidance.kind === "task" || guidance.kind === "relay" || guidance.kind === "assign")) {
+      for (const n of guidance.nodes) {
+        const col =
+          n.taskKey === "anemometers"
+            ? "#7dd3fc"
+            : guidance.kind === "relay"
+              ? "#fcd34d"
+              : "#fbbf24";
+        plot(n.x, n.z, col, 4.4, "diamond");
+      }
+    }
     mmCtx.save();
     mmCtx.translate(62, 62);
     mmCtx.rotate(player.yaw);
@@ -3666,14 +3726,22 @@
   function drawCompass() {
     if (!isTelemetryOnline()) return;
     compCtx.clearRect(0, 0, 300, 34);
-    const drawMark = (ang, label, color, isIcon = false) => {
+    const drawMark = (ang, label, color, isIcon = false, isDiamond = false) => {
       let diff = ang - player.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       if (Math.abs(diff) > 1.35) return;
       const x = 150 + (diff / 1.35) * 145;
       compCtx.fillStyle = color;
-      if (isIcon) {
+      if (isDiamond) {
+        compCtx.beginPath();
+        compCtx.moveTo(x, 11.5);
+        compCtx.lineTo(x + 5.2, 17);
+        compCtx.lineTo(x, 22.5);
+        compCtx.lineTo(x - 5.2, 17);
+        compCtx.closePath();
+        compCtx.fill();
+      } else if (isIcon) {
         compCtx.beginPath();
         compCtx.arc(x, 17, 4.2, 0, Math.PI * 2);
         compCtx.fill();
@@ -3711,6 +3779,24 @@
         "#ff7b72",
         true,
       );
+    const guidance = getActiveStoryGuidance();
+    if (guidance && (guidance.kind === "task" || guidance.kind === "relay" || guidance.kind === "assign")) {
+      for (const n of guidance.nodes) {
+        const col =
+          n.taskKey === "anemometers"
+            ? "#7dd3fc"
+            : guidance.kind === "relay"
+              ? "#fcd34d"
+              : "#fbbf24";
+        drawMark(
+          Math.atan2(n.x - player.x, -(n.z - player.z)),
+          "",
+          col,
+          true,
+          true,
+        );
+      }
+    }
   }
 
   // ─── Atmosphere, Weather, Lightning & Adaptive Quality ──────────────────
@@ -3845,6 +3931,7 @@
     chimneyBuf = new Float32Array(64),
     fireBuf = new Float32Array(32),
     beaconBuf = new Float32Array(32),
+    beaconMetaBuf = new Float32Array(32),
     lhBuf = new Float32Array(16);
 
   function gatherDynamicSources(visChunks, camPos, t, glowInt) {
@@ -3889,12 +3976,35 @@
             ry = ch.lists.relays[j + 1],
             rz = ch.lists.relays[j + 2];
           const rd2 = (rx - camPos[0]) ** 2 + (rz - camPos[2]) ** 2;
-          if (rd2 < 22500) beacons.push([rd2, rx, ry, rz]);
+          if (rd2 < 25600) beacons.push([rd2, rx, ry, rz, 1.48, 13.0, 1.0, 0.62]);
+        }
+      }
+      if (ch.lists.windVanes) {
+        for (let j = 0; j < ch.lists.windVanes.length; j += 8) {
+          if (ch.lists.windVanes[j + 7] < 0.5) {
+            const vx = ch.lists.windVanes[j],
+              vy = ch.lists.windVanes[j + 1],
+              vz = ch.lists.windVanes[j + 2];
+            const vd2 = (vx - camPos[0]) ** 2 + (vz - camPos[2]) ** 2;
+            if (vd2 < 7225) lights.push([vd2 * 0.65, vx, vy + 3.4, vz, -1.35]);
+            if (vd2 < 28900) beacons.push([vd2, vx, vy, vz, 3.7, 12.0, 2.0, 0.55]);
+          }
+        }
+      }
+      if (ch.lists.sunMirrors) {
+        for (let j = 0; j < ch.lists.sunMirrors.length; j += 8) {
+          if (ch.lists.sunMirrors[j + 7] < 0.5) {
+            const mx = ch.lists.sunMirrors[j],
+              my = ch.lists.sunMirrors[j + 1],
+              mz = ch.lists.sunMirrors[j + 2];
+            const md2 = (mx - camPos[0]) ** 2 + (mz - camPos[2]) ** 2;
+            if (md2 < 12100) beacons.push([md2, mx, my, mz, 2.0, 9.5, 1.0, 0.45]);
+          }
         }
       }
       for (let j = 0; j < ch.lists.waystones.length; j += 8) {
         const x = ch.lists.waystones[j],
-          y = ch.lists.waystones[j + 1] + 2.8,
+          y = ch.lists.waystones[j + 1] + 3.6,
           z = ch.lists.waystones[j + 2];
         const d2 = (x - camPos[0]) ** 2 + (z - camPos[2]) ** 2;
         if (d2 < 10000)
@@ -3903,18 +4013,18 @@
             x,
             y,
             z,
-            ch.lists.waystones[j + 7] > 0.5 ? 3.8 : -3.8,
+            ch.lists.waystones[j + 7] > 0.5 ? 2.4 : -1.65,
           ]);
         if (
           ch.lists.waystones[j + 7] < 0.5 &&
           d2 < 48400 &&
           isTelemetryOnline()
         )
-          beacons.push([d2, x, ch.lists.waystones[j + 1], z]);
+          beacons.push([d2, x, ch.lists.waystones[j + 1], z, 5.2, 46.0, 0.0, 1.0]);
       }
       for (let j = 0; j < ch.lists.relays.length; j += 8) {
         const x = ch.lists.relays[j],
-          y = ch.lists.relays[j + 1] + 2.0,
+          y = ch.lists.relays[j + 1] + 1.8,
           z = ch.lists.relays[j + 2];
         const d2 = (x - camPos[0]) ** 2 + (z - camPos[2]) ** 2;
         if (d2 < 6400)
@@ -3923,7 +4033,7 @@
             x,
             y,
             z,
-            ch.lists.relays[j + 7] > 0.5 ? 2.6 : -2.2,
+            ch.lists.relays[j + 7] > 0.5 ? 1.8 : -1.2,
           ]);
       }
       for (let j = 0; j < ch.lists.lighthouses.length; j += 8) {
@@ -4001,6 +4111,10 @@
       beaconBuf[i * 4 + 1] = beacons[i][2];
       beaconBuf[i * 4 + 2] = beacons[i][3];
       beaconBuf[i * 4 + 3] = 1.0;
+      beaconMetaBuf[i * 4] = beacons[i][4];
+      beaconMetaBuf[i * 4 + 1] = beacons[i][5];
+      beaconMetaBuf[i * 4 + 2] = beacons[i][6];
+      beaconMetaBuf[i * 4 + 3] = beacons[i][7];
     }
     for (let i = 0; i < lhC; i++) {
       lhBuf[i * 4] = lighthouses[i][1];
@@ -4265,7 +4379,7 @@
       0.08,
     );
     drawShadowType(
-      meshes.decidTrunk,
+      meshes.snag,
       "snags",
       shChunks,
       textures.bark.alb,
@@ -4293,6 +4407,30 @@
       "arbors",
       shChunks,
       textures.cottage.alb,
+      0,
+      0.0,
+    );
+    drawShadowType(
+      meshes.weatherStation,
+      "weatherStations",
+      shChunks,
+      textures.cottage.alb,
+      0,
+      0.0,
+    );
+    drawShadowType(
+      meshes.windVane,
+      "windVanes",
+      shChunks,
+      textures.rock.alb,
+      0,
+      0.0,
+    );
+    drawShadowType(
+      meshes.sunMirror,
+      "sunMirrors",
+      shChunks,
+      textures.rock.alb,
       0,
       0.0,
     );
@@ -4518,7 +4656,7 @@
       0.08,
     );
     drawPropType(
-      meshes.decidTrunk,
+      meshes.snag,
       "snags",
       visChunks,
       textures.bark.alb,
@@ -4670,6 +4808,39 @@
       1,
     );
     drawPropType(
+      meshes.weatherStation,
+      "weatherStations",
+      visChunks,
+      textures.cottage.alb,
+      textures.cottage.nr,
+      0,
+      0,
+      0.0,
+      1,
+    );
+    drawPropType(
+      meshes.windVane,
+      "windVanes",
+      visChunks,
+      textures.rock.alb,
+      textures.rock.nr,
+      0,
+      0,
+      0.0,
+      13,
+    );
+    drawPropType(
+      meshes.sunMirror,
+      "sunMirrors",
+      visChunks,
+      textures.rock.alb,
+      textures.rock.nr,
+      0,
+      0,
+      0.0,
+      14,
+    );
+    drawPropType(
       meshes.glasshouse,
       "glasshouses",
       visChunks,
@@ -4690,6 +4861,7 @@
         0,
         0,
         0.0,
+        8,
       );
     }
     for (const [listKey, meshKey] of FORAGE_DRAW_DEFS) {
@@ -4876,7 +5048,7 @@
       textures.grass,
       null,
       1,
-      28,
+      44,
       0.12,
     );
     drawPropType(
@@ -4886,7 +5058,7 @@
       textures.wildflower,
       null,
       1,
-      28,
+      38,
       0.14,
     );
 
@@ -5046,9 +5218,10 @@
       gl.bindVertexArray(emptyVAO);
       gl.drawArrays(gl.TRIANGLES, 0, lhC * 12);
     }
-    if (bC > 0 && isTelemetryOnline()) {
+    if (bC > 0) {
       useCamProg(progs.beacon, vp, camPos, t);
       gl.uniform4fv(uLoc(progs.beacon, "uBeacons[0]"), beaconBuf);
+      gl.uniform4fv(uLoc(progs.beacon, "uBeaconMeta[0]"), beaconMetaBuf);
       gl.bindVertexArray(emptyVAO);
       gl.drawArrays(gl.TRIANGLES, 0, bC * 6);
     }

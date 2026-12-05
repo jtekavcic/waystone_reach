@@ -54,6 +54,9 @@
     "conduits",
     "signposts",
     "cairns",
+    "windVanes",
+    "sunMirrors",
+    "weatherStations",
     "forage_river_stone",
     "forage_white_aster",
     "forage_malachite_shard",
@@ -207,8 +210,8 @@
     weather_3: {
       act: 4, province: 3, author: 'Maren Vance',
       title: 'Weather Station Alpha',
-      summary: 'Clear rime ice from the two ridge wind-vanes, then follow the high trail {bearing} toward the high ridge.',
-      body: 'I set the arbor\'s wake trigger for 12°C—warm enough that the frost has broken for good and the terraces can bloom again. Clear the rime ice from the two ridge wind-vanes so the mountain air can reach the last stone. Brushing a crust of pale lichen off the limestone parapet, I calculate its slow radial growth without even trying: 312 years have passed since the Halcyon sailed. Follow the high trail {bearing}, {elevation} {terrainHint}.'
+      summary: 'Clear rime ice from the East Ridge wind-vane (near the approach) and the West Ridge wind-vane {bearing}, then follow the high ridge toward the Singing Stone.',
+      body: 'I set the arbor\'s wake trigger for 12°C—warm enough that the frost has broken for good and the terraces can bloom again. Clear the rime ice from both ridge wind-vanes—one stands on the East Ridge shoulder below the station and the second stands southwest along the West Ridge—so the mountain air can reach the last stone. Brushing a crust of pale lichen off the limestone parapet, I calculate its slow radial growth without even trying: 312 years have passed since the Halcyon sailed. Follow the high trail {bearing}, {elevation} {terrainHint}.'
     },
     relay_3_1: {
       act: 4, province: 3, author: 'Observation',
@@ -558,10 +561,10 @@
       }
     }
 
-    // Cloud-Crowned Waystone scenic alpine overlook shelf
-    const dOv = Math.hypot(x + 24, z + 212);
-    if (dOv < 24.0) {
-      h = lerp(h, 44.0, 1.0 - smoothstep(9.0, 24.0, dOv));
+    // Cloud-Crowned Waystone scenic alpine overlook promontory
+    const dOv = Math.hypot(x - 14, z + 216);
+    if (dOv < 16.0) {
+      h = lerp(h, 49.0, 1.0 - smoothstep(6.5, 16.0, dOv));
     }
 
     return h;
@@ -621,6 +624,7 @@
         z: 126,
         y: getRawHeight(-60, 126),
         rot: 0.4,
+        tint: 0.15,
       },
       {
         id: "act2_glade",
@@ -631,6 +635,7 @@
         z: -92,
         y: getRawHeight(-14, -92),
         rot: 1.2,
+        tint: 0.45,
       },
       {
         id: "act3_bay",
@@ -641,16 +646,18 @@
         z: 86,
         y: getRawHeight(232, 86),
         rot: 2.35,
+        tint: 0.72,
       },
       {
         id: "act4_spires",
         nodeId: "act4_spires",
         cx: 4,
         cz: 0,
-        x: -24,
-        z: -212,
-        y: getRawHeight(-24, -212),
+        x: 14,
+        z: -216,
+        y: getRawHeight(14, -216),
         rot: 0.0,
+        tint: 0.95,
       },
     ];
 
@@ -919,10 +926,10 @@
         act: 4,
         province: 3,
         role: "relay",
-        x: -88,
-        z: -168,
+        x: -54,
+        z: -172,
         nextId: "act4_spires",
-        landmarkHint: "up toward the summit cairns",
+        landmarkHint: "along the limestone ridge toward the overlook",
         terrainHint: "below the pale serrated spires",
         padR: 5.5,
       },
@@ -932,8 +939,8 @@
         act: 4,
         province: 3,
         role: "waystone",
-        x: -24,
-        z: -212,
+        x: 14,
+        z: -216,
         nextId: "cache_lighthouse_roof",
         landmarkHint: "out above the coastal sea-stack",
         terrainHint: "at the cloud-crowned mountain overlook",
@@ -1025,7 +1032,7 @@
         title: "Workshop Sun-Mirror",
         actionVerb: "Turn Sun-Mirror",
         unassignedHint: "Brass sun-mirror",
-        propType: "cairns",
+        propType: "sunMirrors",
         x: 44,
         z: -18,
         padR: 2.5,
@@ -1040,7 +1047,7 @@
         title: "Spring-Pool Sun-Mirror",
         actionVerb: "Turn Sun-Mirror",
         unassignedHint: "Brass sun-mirror",
-        propType: "cairns",
+        propType: "sunMirrors",
         x: -58,
         z: -32,
         padR: 2.5,
@@ -1085,9 +1092,9 @@
         title: "East Ridge Wind-Vane",
         actionVerb: "Clear Rime Ice",
         unassignedHint: "Frozen wind-vane",
-        propType: "cairns",
-        x: 76,
-        z: -158,
+        propType: "windVanes",
+        x: 72,
+        z: -176,
         padR: 3.0,
       },
       {
@@ -1100,9 +1107,9 @@
         title: "West Ridge Wind-Vane",
         actionVerb: "Clear Rime Ice",
         unassignedHint: "Frozen wind-vane",
-        propType: "cairns",
-        x: -14,
-        z: -152,
+        propType: "windVanes",
+        x: 10,
+        z: -174,
         padR: 3.0,
       },
     ];
@@ -1165,6 +1172,35 @@
       }
       return { from: aId, to: bId, width, conduit, relayId, hearthId, pts };
     };
+    const mkPolyline = (
+      aId,
+      bId,
+      midPts,
+      width,
+      conduit,
+      relayId = null,
+      hearthId = null,
+    ) => {
+      const a = nodeById[aId],
+        b = nodeById[bId];
+      const ctrl = [
+        { x: a.x, z: a.z },
+        ...(midPts || []),
+        { x: b.x, z: b.z },
+      ];
+      const pts = [];
+      for (let k = 0; k < ctrl.length - 1; k++) {
+        const p0 = ctrl[k],
+          p1 = ctrl[k + 1];
+        const segLen = Math.hypot(p1.x - p0.x, p1.z - p0.z) || 1;
+        const steps = Math.max(2, Math.ceil(segLen / 8));
+        for (let i = k === 0 ? 0 : 1; i <= steps; i++) {
+          const t = i / steps;
+          pts.push({ x: lerp(p0.x, p1.x, t), z: lerp(p0.z, p1.z, t) });
+        }
+      }
+      return { from: aId, to: bId, width, conduit, relayId, hearthId, pts };
+    };
 
     const paths = [
       // Act 1: Wind-Step Terraces (trail network + 3 stone hearth channels to Waystone I)
@@ -1196,13 +1232,13 @@
       mkCurve("dock_2", "relay_2_2", 14.0, 2.3, true, "relay_2_2", null),
       mkCurve("dock_2", "act3_bay", -5.0, 2.5, false, null, null),
       mkCurve("act3_bay", "mirror_lighthouse", 9.0, 2.2, false, null, null),
-      // Act 2 -> Act 4 & Cloud-Crowned Spires
-      mkCurve("maren_workshop", "task_anemo_1", 14.0, 2.5, false, null, null),
-      mkCurve("task_anemo_1", "weather_3", -9.0, 2.4, false, null, null),
-      mkCurve("weather_3", "task_anemo_2", 11.0, 2.3, false, null, null),
-      mkCurve("task_anemo_2", "relay_3_1", -8.0, 2.3, false, null, null),
-      mkCurve("weather_3", "relay_3_1", -14.0, 2.4, true, "relay_3_1", null),
-      mkCurve("relay_3_1", "act4_spires", 11.0, 2.4, true, "relay_3_1", null),
+      // Act 2 -> Act 4 & Cloud-Crowned Spires (walkable ridge switchbacks)
+      mkCurve("maren_workshop", "task_anemo_1", 10.0, 2.5, false, null, null),
+      mkCurve("task_anemo_1", "weather_3", -6.0, 2.4, false, null, null),
+      mkPolyline("weather_3", "task_anemo_2", [{ x: 34, z: -186 }], 2.4, false, null, null),
+      mkPolyline("task_anemo_2", "relay_3_1", [{ x: -22, z: -170 }], 2.4, false, null, null),
+      mkPolyline("weather_3", "act4_spires", [{ x: 34, z: -212 }], 2.4, false, null, null),
+      mkPolyline("relay_3_1", "act4_spires", [{ x: -16, z: -178 }, { x: 20, z: -196 }], 2.4, true, "relay_3_1", null),
     ];
 
     const conduitSegments = [];
@@ -1226,6 +1262,12 @@
         const sx = lerp(pts[idx].x, pts[idx + 1].x, u);
         const sz = lerp(pts[idx].z, pts[idx + 1].z, u);
         if (getRawHeight(sx, sz) < WATER_LEVEL + 0.15) continue;
+        // Guard against slabs climbing sheer cliffs (raw normal avoids recursive getWorldGraph call)
+        const e = 0.5;
+        const rnx = getRawHeight(sx - e, sz) - getRawHeight(sx + e, sz);
+        const rnz = getRawHeight(sx, sz - e) - getRawHeight(sx, sz + e);
+        const rny = (2 * e) / Math.hypot(rnx, 2 * e, rnz);
+        if (rny < 0.72) continue;
         const ddx = pts[idx + 1].x - pts[idx].x;
         const ddz = pts[idx + 1].z - pts[idx].z;
         conduitSegments.push({
@@ -1958,34 +2000,60 @@
 
     textures.wildflower = genCanvasTex(gl, 256, (ctx, s) => {
       ctx.clearRect(0, 0, s, s);
-      for (let i = 0; i < 16; i++) {
-        const x = s * (0.12 + (i / 16) * 0.76),
-          lean = (i % 2 ? 1 : -1) * (10 + (i % 4) * 8),
-          h = s * (0.58 + (i % 3) * 0.12);
-        ctx.strokeStyle = `rgb(${70 + (i % 16)},${118 + (i % 22)},${52 + (i % 12)})`;
-        ctx.lineWidth = 3.5;
+      // Basal grassy leaves radiating from centered root crown
+      for (let i = 0; i < 10; i++) {
+        const t = i / 9;
+        const bx = s * lerp(0.41, 0.59, t);
+        const spread = (t - 0.5) * s * 0.62;
+        const h = s * (0.24 + hash2D(i, 17, 701) * 0.22);
+        ctx.fillStyle = `rgb(${54 + (i % 18)},${102 + (i % 24)},${42 + (i % 12)})`;
+        ctx.beginPath();
+        ctx.moveTo(bx - 3.5, s);
+        ctx.quadraticCurveTo(bx + spread * 0.45, s - h * 0.55, bx + spread, s - h);
+        ctx.quadraticCurveTo(bx + spread * 0.48 + 4, s - h * 0.48, bx + 3.5, s);
+        ctx.closePath();
+        ctx.fill();
+      }
+      const palette = [
+        ["#fdfcf7", "#f2b830"], // White wildflower (dominant)
+        ["#fdfcf7", "#eab308"], // Crisp meadow daisy
+        ["#ffe268", "#c88612"], // Sunlit buttercup
+        ["#9fd3ff", "#3b76cc"], // Sky alpine bellflower
+      ];
+      // 7 organically splayed stems with varied heights (0.38..0.90)
+      const stems = [
+        [0.48, -0.28, 0.52, 0],
+        [0.44, -0.18, 0.74, 1],
+        [0.50, -0.05, 0.88, 0],
+        [0.53, 0.09, 0.80, 2],
+        [0.57, 0.22, 0.66, 0],
+        [0.42, -0.32, 0.40, 3],
+        [0.59, 0.30, 0.46, 1],
+      ];
+      for (let i = 0; i < stems.length; i++) {
+        const [xFrac, splay, hFrac, palIdx] = stems[i];
+        const x = s * xFrac;
+        const lean = splay * s;
+        const h = s * hFrac;
+        ctx.strokeStyle = `rgb(${64 + (i * 5) % 18},${114 + (i * 7) % 24},${48 + (i * 3) % 12})`;
+        ctx.lineWidth = 3.2;
         ctx.beginPath();
         ctx.moveTo(x, s);
-        ctx.quadraticCurveTo(x + lean * 0.45, s - h * 0.5, x + lean, s - h);
+        ctx.quadraticCurveTo(x + lean * 0.42, s - h * 0.52, x + lean, s - h);
         ctx.stroke();
         const bx = x + lean,
           by = s - h;
-        const palette = [
-          ["#fdfcf7", "#f2b830"], // White wildflower (dominant)
-          ["#fdfcf7", "#eab308"], // Crisp meadow daisy
-          ["#ffe268", "#c88612"], // Sunlit buttercup
-          ["#9fd3ff", "#3b76cc"], // Sky alpine bellflower
-        ];
-        const [petal, center] = palette[i % palette.length];
+        const [petal, center] = palette[palIdx];
+        const pScale = 0.78 + (i % 3) * 0.16;
         ctx.fillStyle = petal;
         for (let p = 0; p < 5; p++) {
-          const a = (p / 5) * Math.PI * 2 + i * 0.4;
+          const a = (p / 5) * Math.PI * 2 + i * 0.65;
           ctx.beginPath();
           ctx.ellipse(
-            bx + Math.cos(a) * 6.4,
-            by + Math.sin(a) * 6.4,
-            5.4,
-            3.5,
+            bx + Math.cos(a) * 6.0 * pScale,
+            by + Math.sin(a) * 6.0 * pScale,
+            5.2 * pScale,
+            3.3 * pScale,
             a,
             0,
             Math.PI * 2,
@@ -1994,7 +2062,7 @@
         }
         ctx.fillStyle = center;
         ctx.beginPath();
-        ctx.arc(bx, by, 3.4, 0, Math.PI * 2);
+        ctx.arc(bx, by, 3.2 * pScale, 0, Math.PI * 2);
         ctx.fill();
       }
     });
@@ -2019,19 +2087,44 @@
 
     textures.decidImp = genCanvasTex(gl, 128, (ctx, s) => {
       ctx.clearRect(0, 0, s, s);
-      ctx.fillStyle = "#c8cec8";
-      ctx.fillRect(s * 0.455, s * 0.36, s * 0.09, s * 0.64);
-      const blobs = [
-        [0.5, 0.28, 0.25, "#74aa62"],
-        [0.32, 0.36, 0.19, "#609652"],
-        [0.68, 0.36, 0.19, "#88bd6c"],
-        [0.42, 0.18, 0.18, "#9ec96e"],
-        [0.58, 0.2, 0.17, "#7eb464"],
-      ];
-      for (const [bx, by, br, col] of blobs) {
-        ctx.fillStyle = col;
+      // Forked silver-birch trunk & branches with dark lenticel ticks
+      ctx.strokeStyle = "#cfd4cf";
+      ctx.lineCap = "round";
+      ctx.lineWidth = s * 0.065;
+      ctx.beginPath();
+      ctx.moveTo(s * 0.5, s);
+      ctx.lineTo(s * 0.49, s * 0.46);
+      ctx.stroke();
+      ctx.lineWidth = s * 0.035;
+      ctx.beginPath();
+      ctx.moveTo(s * 0.49, s * 0.54);
+      ctx.lineTo(s * 0.34, s * 0.34);
+      ctx.moveTo(s * 0.49, s * 0.50);
+      ctx.lineTo(s * 0.66, s * 0.32);
+      ctx.stroke();
+      ctx.fillStyle = "#484a48";
+      for (let k = 0; k < 6; k++) {
+        ctx.fillRect(s * 0.47, s * (0.58 + k * 0.065), s * 0.05, 1.5);
+      }
+      // ~85 painterly leaf-cluster dabs in layered shadow/mid/sunlit sage tones
+      const dabs = [];
+      for (let i = 0; i < 85; i++) {
+        const a = i * 2.39996;
+        const r = Math.sqrt((i + 0.5) / 85) * 0.34;
+        const bx = 0.5 + Math.cos(a) * r * 1.12;
+        const by = 0.32 + Math.sin(a) * r * 0.82 - (1.0 - r * 2.2) * 0.03;
+        const rad = s * (0.042 + hash2D(i, 19, 733) * 0.045);
+        const shade = (0.38 - by) * 1.8 + (hash2D(i, 37, 739) - 0.5) * 0.35;
+        dabs.push({ bx: bx * s, by: by * s, rad, shade, rot: a });
+      }
+      dabs.sort((u, v) => u.shade - v.shade);
+      for (const d of dabs) {
+        if (d.shade < -0.08) ctx.fillStyle = "rgba(62, 92, 54, 0.92)";
+        else if (d.shade < 0.08) ctx.fillStyle = "rgba(86, 122, 66, 0.92)";
+        else if (d.shade < 0.24) ctx.fillStyle = "rgba(116, 152, 82, 0.90)";
+        else ctx.fillStyle = "rgba(154, 174, 96, 0.88)";
         ctx.beginPath();
-        ctx.arc(s * bx, s * by, s * br, 0, Math.PI * 2);
+        ctx.ellipse(d.bx, d.by, d.rad * 1.25, d.rad * 0.88, d.rot, 0, Math.PI * 2);
         ctx.fill();
       }
     });
@@ -2252,7 +2345,7 @@
           }
       },
       // Lightweight 1x1 quad card for small ground cover & distant impostors
-      card(cx, cy, cz, w, h, rotY, tilt, aoVal, swVal) {
+      card(cx, cy, cz, w, h, rotY, tilt, aoVal, swVal, aoBase = aoVal * 0.78) {
         const c = Math.cos(rotY),
           s = Math.sin(rotY),
           ct = Math.cos(tilt),
@@ -2266,8 +2359,8 @@
           inv = 1 / Math.hypot(nx, ny, nz);
         const base = pos.length / 3;
         const pts = [
-          [-hw, 0, 0, 0, 1, aoVal * 0.78, 0],
-          [hw, 0, 0, 1, 1, aoVal * 0.78, 0],
+          [-hw, 0, 0, 0, 1, aoBase, 0],
+          [hw, 0, 0, 1, 1, aoBase, 0],
           [hw, dy, dz, 1, 0, aoVal, swVal],
           [-hw, dy, dz, 0, 0, aoVal, swVal],
         ];
@@ -2580,93 +2673,97 @@
           addTri([gx, eaveWallY, gz], [gx, eaveWallY, -gz], [gx, ridgeY, 0], 1, 0, 0, gablePartId, 0.84);
         }
       },
-      // Smooth-normal granite boulder with ridged deformation
+      // Angular fractured limestone/basalt boulder (subdivided icosahedron + cleavage planes, zero polar pinch)
       facetedRock(r) {
-        const seg = 14,
-          rings = 10;
-        const pts = [],
-          norms = [],
-          uvs = [],
-          aos = [];
-        for (let j = 0; j <= rings; j++) {
-          const v = j / rings,
-            phi = v * Math.PI;
-          for (let i = 0; i <= seg; i++) {
-            const u = i / seg,
-              th = u * Math.PI * 2;
-            const nx = Math.sin(phi) * Math.cos(th),
-              ny = Math.cos(phi),
-              nz = Math.sin(phi) * Math.sin(th);
-            const ridge1 =
-              1.0 -
-              Math.abs(Math.sin(nx * 2.8 + nz * 2.4) * Math.cos(ny * 2.6));
-            const ridge2 =
-              1.0 - Math.abs(Math.cos(nx * 4.9 - ny * 3.7 + nz * 3.4));
-            const rad = r * (0.74 + ridge1 * 0.22 + ridge2 * 0.1);
-            pts.push([nx * rad, ny * rad * 0.68 + r * 0.28, nz * rad]);
-            norms.push([0, 0, 0]);
-            uvs.push([u * 2, v * 2]);
-            aos.push(0.5 + 0.5 * Math.max(0, ny));
-          }
-        }
-        const stride = seg + 1;
-        const addTriN = (ia, ib, ic) => {
-          const a = pts[ia],
-            b = pts[ib],
-            c = pts[ic];
-          const ux = b[0] - a[0],
-            uy = b[1] - a[1],
-            uz = b[2] - a[2];
-          const vx = c[0] - a[0],
-            vy = c[1] - a[1],
-            vz = c[2] - a[2];
-          const nx = uy * vz - uz * vy,
-            ny = uz * vx - ux * vz,
-            nz = ux * vy - uy * vx;
-          for (const k of [ia, ib, ic]) {
-            norms[k][0] += nx;
-            norms[k][1] += ny;
-            norms[k][2] += nz;
-          }
+        const phi = (1 + Math.sqrt(5)) * 0.5;
+        const rawV = [
+          [-1, phi, 0], [1, phi, 0], [-1, -phi, 0], [1, -phi, 0],
+          [0, -1, phi], [0, 1, phi], [0, -1, -phi], [0, 1, -phi],
+          [phi, 0, -1], [phi, 0, 1], [-phi, 0, -1], [-phi, 0, 1],
+        ].map((v) => {
+          const l = Math.hypot(v[0], v[1], v[2]);
+          return [v[0] / l, v[1] / l, v[2] / l];
+        });
+        let tris = [
+          [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+          [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+          [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+          [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+        ];
+        const midCache = new Map();
+        const getMid = (a, b) => {
+          const k = a < b ? `${a}_${b}` : `${b}_${a}`;
+          if (midCache.has(k)) return midCache.get(k);
+          const va = rawV[a], vb = rawV[b];
+          const mx = va[0] + vb[0], my = va[1] + vb[1], mz = va[2] + vb[2];
+          const ml = Math.hypot(mx, my, mz);
+          const id = rawV.length;
+          rawV.push([mx / ml, my / ml, mz / ml]);
+          midCache.set(k, id);
+          return id;
         };
-        const base = pos.length / 3;
-        for (let j = 0; j < rings; j++)
-          for (let i = 0; i < seg; i++) {
-            const a = j * stride + i,
-              b = a + stride;
-            if (j > 0) {
-              addTriN(a, a + 1, b);
-              idx.push(base + a, base + a + 1, base + b);
-            }
-            if (j < rings - 1) {
-              addTriN(a + 1, b + 1, b);
-              idx.push(base + a + 1, base + b + 1, base + b);
+        const sub = [];
+        for (const [a, b, c] of tris) {
+          const ab = getMid(a, b), bc = getMid(b, c), ca = getMid(c, a);
+          sub.push([a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]);
+        }
+        tris = sub;
+
+        // 6 deterministic cleavage planes + slight base flattening
+        const planes = [
+          [0.72, 0.56, 0.41, 0.78],
+          [-0.68, 0.48, -0.55, 0.76],
+          [0.24, 0.92, -0.31, 0.74],
+          [-0.44, -0.26, 0.86, 0.80],
+          [0.84, -0.30, -0.45, 0.79],
+          [-0.86, 0.22, 0.46, 0.77],
+        ];
+        const pts = rawV.map(([nx, ny, nz]) => {
+          const ridge = 1.0 - Math.abs(Math.sin(nx * 2.9 + nz * 2.1) * Math.cos(ny * 2.4));
+          let rad = r * (0.86 + ridge * 0.16);
+          let vx = nx * rad, vy = ny * rad * 0.74, vz = nz * rad;
+          for (const [px, py, pz, dist] of planes) {
+            const d = vx * px + vy * py + vz * pz - dist * r;
+            if (d > 0) {
+              vx -= px * d * 0.82;
+              vy -= py * d * 0.82;
+              vz -= pz * d * 0.82;
             }
           }
-        for (let j = 0; j <= rings; j++) {
-          const s = j * stride,
-            e = s + seg;
-          for (let c = 0; c < 3; c++) {
-            const sum = norms[s][c] + norms[e][c];
-            norms[s][c] = norms[e][c] = sum;
+          if (vy < -r * 0.42) vy = -r * 0.42 + (vy + r * 0.42) * 0.28;
+          return [vx, vy + r * 0.34, vz];
+        });
+
+        const smoothN = pts.map(() => [0, 0, 0]);
+        const faceN = [];
+        for (const [ia, ib, ic] of tris) {
+          const a = pts[ia], b = pts[ib], c = pts[ic];
+          const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+          const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+          const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+          const fl = Math.hypot(nx, ny, nz) || 1;
+          faceN.push([nx / fl, ny / fl, nz / fl]);
+          for (const k of [ia, ib, ic]) {
+            smoothN[k][0] += nx; smoothN[k][1] += ny; smoothN[k][2] += nz;
           }
         }
-        for (let k = 0; k < pts.length; k++) {
-          const n = norms[k],
-            len = Math.hypot(n[0], n[1], n[2]);
-          const inv = len > 1e-6 ? 1 / len : 1;
-          addV(
-            pts[k][0],
-            pts[k][1],
-            pts[k][2],
-            len > 1e-6 ? n[0] * inv : 0,
-            len > 1e-6 ? n[1] * inv : k < stride ? 1 : -1,
-            len > 1e-6 ? n[2] * inv : 0,
-            uvs[k][0],
-            uvs[k][1],
-            aos[k],
-            0,
-          );
+        for (let t = 0; t < tris.length; t++) {
+          const fn = faceN[t];
+          const base = pos.length / 3;
+          for (const k of tris[t]) {
+            const p = pts[k], sn = smoothN[k];
+            const sl = Math.hypot(sn[0], sn[1], sn[2]) || 1;
+            const nx = lerp(sn[0] / sl, fn[0], 0.72);
+            const ny = lerp(sn[1] / sl, fn[1], 0.72);
+            const nz = lerp(sn[2] / sl, fn[2], 0.72);
+            const nl = Math.hypot(nx, ny, nz) || 1;
+            const ax = Math.abs(fn[0]), ay = Math.abs(fn[1]), az = Math.abs(fn[2]);
+            const u = ay >= ax && ay >= az ? p[0] * 0.65 : ax > az ? p[2] * 0.65 : p[0] * 0.65;
+            const v = ay >= ax && ay >= az ? p[2] * 0.65 : p[1] * 0.65;
+            const aoV = 0.45 + 0.55 * clamp((p[1] / (r * 1.1)) * 0.7 + Math.max(0, ny / nl) * 0.3, 0, 1);
+            addV(p[0], p[1], p[2], nx / nl, ny / nl, nz / nl, u, v, aoV, 0);
+          }
+          idx.push(base, base + 1, base + 2);
         }
       },
       facetedRockAt(cx, cy, cz, rx, ry, rz, yaw, seed, partId = 0) {
@@ -3016,14 +3113,14 @@
     meshes.grass = b.build();
 
     b = makeBuilder(gl);
-    for (let i = 0; i < 2; i++)
-      b.card(0, 0, 0, 0.95, 0.92, (i * Math.PI) / 2 + 0.35, 0.16, 0.9, 0.82);
+    for (let i = 0; i < 3; i++)
+      b.curvedCard(0, 0, 0, 0.96, 0.88, (i * Math.PI) / 3 + 0.2, 0.28, 0.22, 0.14, 0.88, 0.78);
     meshes.wildflower = b.build();
 
     const buildImpostor = (w, h) => {
       const ib = makeBuilder(gl);
       for (let i = 0; i < 2; i++)
-        ib.card(0, 0, 0, w, h, i * Math.PI * 0.5 + 0.3, 0.0, 0.95, 0.35);
+        ib.card(0, 0, 0, w, h, i * Math.PI * 0.5 + 0.3, 0.0, 0.94, 0.35, 0.46);
       return ib.build();
     };
     meshes.coniferImpostor = buildImpostor(3.4, 12.6);
@@ -3089,15 +3186,29 @@
     b.box(0, 3.22, 0, 0.32, 0.38, 0.32, 1, 1);
     meshes.lampGlow = b.build();
 
-    // Waystone Stepped Base & Tapered Obelisk
+    // Waystone Sanctuary: Broad Stepped Dais + Tapered Shaft + Twin Cleft Tuning-Fork Pylons + Levitating Crystal
     b = makeBuilder(gl);
-    b.box(0, 0.18, 0, 2.05, 0.38, 1.85, 0.5, 0.76);
-    b.box(0, 0.5, 0, 1.48, 0.32, 1.32, 0.58, 0.84);
-    b.taperedBox(0, 2.55, 0, 1.05, 0.82, 0.62, 0.48, 3.85, 0.65, 0.98);
+    b.box(0, -0.18, 0, 4.4, 0.84, 4.4, 0.46, 0.74, -2); // Grounded stone plaza dais
+    b.box(0, 0.36, 0, 2.75, 0.32, 2.6, 0.54, 0.82, -2); // Middle plinth
+    b.box(0, 0.66, 0, 1.85, 0.3, 1.75, 0.62, 0.88); // Inner pedestal
+    b.taperedBox(0, 2.25, 0, 1.38, 1.15, 1.08, 0.92, 2.9, 0.66, 0.94); // Central monolith shaft
+    b.box(0, 3.68, 0, 1.24, 0.24, 1.04, 0.72, 0.92); // Shoulder collar
+    // Twin cleft pylons framing the levitating resonance crystal
+    b.taperedBox(-0.44, 5.05, 0, 0.42, 0.74, 0.24, 0.5, 2.65, 0.76, 1.0);
+    b.taperedBox(0.44, 5.05, 0, 0.42, 0.74, 0.24, 0.5, 2.65, 0.76, 1.0);
+    // Corner dais marker stones
+    for (const sx of [-1.85, 1.85])
+      for (const sz of [-1.85, 1.85])
+        b.box(sx, 0.36, sz, 0.42, 0.36, 0.42, 0.52, 0.78, -2);
     meshes.waystoneBody = b.build();
+
     b = makeBuilder(gl);
-    b.box(0, 2.35, 0, 0.92, 0.24, 0.72, 1, 1);
-    b.box(0, 4.65, 0, 0.34, 0.56, 0.34, 1, 1);
+    b.box(0, 2.72, 0, 1.28, 0.22, 1.08, 1, 1); // Waist rune band
+    b.box(-0.26, 4.75, 0, 0.08, 1.55, 0.22, 1, 1); // Inner left rune channel
+    b.box(0.26, 4.75, 0, 0.08, 1.55, 0.22, 1, 1); // Inner right rune channel
+    // Floating double-ended resonance crystal inside the cleft (y = 5.25)
+    b.hexCrystal(0, 5.2, 0, 0.2, 0.02, 0.58, 0, 0, 0.4);
+    b.hexCrystal(0, 5.2, 0, 0.2, 0.02, 0.58, Math.PI, 0, 0.4);
     meshes.waystoneRune = b.build();
 
     // Coastal Lighthouse Tower & Beacon
@@ -3242,14 +3353,20 @@
     b.box(0, 5.05, 0.58, 6.2, 0.48, 0.28, 0.86, 1.0, -2); // South channel parapet
     meshes.aqueductArch = b.build();
 
-    // Act 1: Relay Singing Stone & Rune Band
+    // Singing Stone: Distinct Acoustic Stone Arch / Hollowed Menhir with Suspended Chime Core
     b = makeBuilder(gl);
-    b.box(0, 0.16, 0, 1.45, 0.34, 1.35, 0.5, 0.76);
-    b.taperedBox(0, 1.62, 0, 0.82, 0.68, 0.48, 0.4, 2.75, 0.64, 0.96);
+    b.box(0, 0.05, 0, 1.98, 0.8, 1.15, 0.48, 0.76, -2); // Grounded stone threshold
+    b.angledBox(-0.66, 0.42, 0, -0.48, 2.28, 0, 0.42, 0.56, 0.62, 0.9); // Left leaning pillar
+    b.angledBox(0.66, 0.42, 0, 0.48, 2.28, 0, 0.42, 0.56, 0.62, 0.9); // Right leaning pillar
+    b.taperedBox(0, 2.5, 0, 1.42, 0.66, 0.92, 0.5, 0.56, 0.74, 0.98); // Sculpted acoustic lintel crown
     meshes.relayBody = b.build();
+
     b = makeBuilder(gl);
-    b.box(0, 1.55, 0, 0.74, 0.18, 0.6, 1, 1);
-    b.box(0, 3.12, 0, 0.26, 0.4, 0.26, 1, 1);
+    b.box(0, 2.52, 0, 0.72, 0.16, 0.62, 1, 1); // Lintel crest inlay
+    b.box(0, 1.48, 0, 0.05, 1.56, 0.05, 1, 1); // Vertical chime suspension rod
+    // Suspended diamond resonance chime inside open arch hollow (y = 1.48)
+    b.hexCrystal(0, 1.48, 0, 0.22, 0.02, 0.42, 0, 0, 0.25);
+    b.hexCrystal(0, 1.48, 0, 0.22, 0.02, 0.42, Math.PI, 0, 0.25);
     meshes.relayRune = b.build();
 
     // Act 1: Low Weathered Flagstone Channel Segment (height <= 0.14m, extends along +Z)
@@ -3277,6 +3394,71 @@
     b.box(-0.34, 0.09, 0.24, 0.24, 0.16, 0.2, 0.48, 0.68, -2);
     b.box(0.32, 0.08, -0.22, 0.22, 0.14, 0.18, 0.48, 0.68, -2);
     meshes.cairn = b.build();
+
+    // Act 4: Ridge Wind-Vane & Anemometer Mast (~4.2m tall, distinct frost-encased silhouette)
+    b = makeBuilder(gl);
+    b.box(0, 0.18, 0, 1.48, 1.15, 1.48, 0.46, 0.78, -2); // Grounded stone anchor plinth
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + 0.3;
+      b.angledBox(Math.cos(a) * 0.58, 0.72, Math.sin(a) * 0.58, 0, 1.95, 0, 0.09, 0.09, 0.55, 0.82, -3);
+    }
+    b.taperedBox(0, 2.35, 0, 0.18, 0.18, 0.12, 0.12, 3.25, 0.6, 0.92, -3); // Main iron mast (y=0.72..3.98)
+    b.box(0, 3.15, 0, 1.18, 0.07, 0.07, 0.72, 0.9, -3); // E-W cardinal arm
+    b.box(0, 3.15, 0, 0.07, 0.07, 1.18, 0.72, 0.9, -3); // N-S cardinal arm
+    b.box(0, 3.68, 0, 0.24, 0.18, 0.24, 0.78, 0.94, -4); // Brass bearing collar
+    // Rime-ice crystal encasement (hidden in vertex shader once cleared)
+    b.hexCrystal(0.1, 2.85, 0.06, 0.22, 0.05, 0.95, 0.55, 0.25, 0.3, -5);
+    b.hexCrystal(-0.08, 3.15, -0.05, 0.18, 0.04, 0.88, -0.45, 0.65, 1.8, -5);
+    b.hexCrystal(0.04, 3.55, -0.08, 0.2, 0.04, 0.92, 0.35, -0.58, 3.6, -5);
+    b.hexCrystal(-0.12, 3.72, 0.1, 0.16, 0.03, 0.76, -0.62, -0.32, 5.1, -5);
+    b.hexCrystal(0.32, 3.12, 0.02, 0.13, 0.03, 0.58, 0.15, 0.95, 0.8, -5);
+    b.hexCrystal(-0.28, 3.12, -0.04, 0.13, 0.03, 0.58, -0.15, -0.95, 2.4, -5);
+    // Rotating wind-vane arrow & 3-cup anemometer head (spins around Y once cleared)
+    b.box(0, 3.92, 0, 0.06, 0.07, 1.78, 0.84, 1.0, -6); // Arrow crossbar
+    b.taperedBox(0, 3.92, 0.96, 0.28, 0.08, 0.02, 0.02, 0.24, 0.88, 1.0, -6); // Arrow pointer
+    b.box(0, 4.02, -0.78, 0.05, 0.42, 0.54, 0.86, 1.0, -6); // Tall tailfin
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      const cx = Math.cos(a) * 0.56, cz = Math.sin(a) * 0.56;
+      b.angledBox(0, 4.18, 0, cx, 4.18, cz, 0.045, 0.045, 0.86, 0.98, -6);
+      b.box(cx, 4.18, cz, 0.18, 0.16, 0.14, 0.88, 1.0, -6);
+    }
+    meshes.windVane = b.build();
+
+    // Act 2: Brass Sun-Mirror Pedestal (~2.65m tall, distinct brass gimbal & golden mirror disk)
+    b = makeBuilder(gl);
+    b.box(0, 0.18, 0, 1.44, 0.96, 1.44, 0.48, 0.78, -2); // Grounded travertine base
+    b.taperedBox(0, 1.05, 0, 0.92, 0.92, 0.64, 0.64, 0.78, 0.58, 0.88, -2); // Pedestal column
+    b.box(0, 1.5, 0, 1.05, 0.12, 0.24, 0.76, 0.94, -3); // Brass gimbal yoke base
+    b.box(-0.48, 1.88, 0, 0.1, 0.78, 0.18, 0.78, 0.96, -3); // Left yoke arm
+    b.box(0.48, 1.88, 0, 0.1, 0.78, 0.18, 0.78, 0.96, -3); // Right yoke arm
+    b.angledBox(0, 1.72, -0.24, 0, 2.26, 0.24, 0.96, 0.1, 0.84, 0.98, -3); // Brass mirror bezel frame
+    b.angledBox(0, 1.75, -0.22, 0, 2.29, 0.26, 0.78, 0.08, 0.92, 1.0, -4); // Reflective golden mirror plate
+    meshes.sunMirror = b.build();
+
+    // Act 4: Weather Station Alpha (Alpine Stone Refuge + Dry-Stone Windbreak + Rooftop Anemometer Mast)
+    b = makeBuilder(gl);
+    b.box(0, -1.38, 0, 4.4, 3.64, 3.9, 0.4, 0.72, -2); // Deep stone plinth (to y=-3.2)
+    b.box(0, 1.48, -1.72, 4.0, 2.35, 0.3, 0.64, 0.94, 0); // Back wall
+    b.box(-1.86, 1.48, 0, 0.3, 2.35, 3.45, 0.64, 0.94, 0); // Left wall
+    b.box(1.86, 1.48, 0, 0.3, 2.35, 3.45, 0.64, 0.94, 0); // Right wall
+    b.box(-1.1, 1.48, 1.62, 1.55, 2.35, 0.26, 0.64, 0.94, 0); // Front left wall
+    b.box(1.22, 1.48, 1.62, 1.28, 2.35, 0.26, 0.64, 0.94, 0); // Front right wall
+    b.box(0.06, 2.35, 1.62, 1.38, 0.6, 0.28, 0.64, 0.94, 0); // Lintel
+    for (const sx of [-1.92, 1.92])
+      for (const sz of [-1.72, 1.72])
+        b.box(sx, 1.48, sz, 0.2, 2.4, 0.2, 0.55, 0.82, -3); // Timber corner posts
+    b.box(0.08, 1.25, 1.68, 1.12, 1.9, 0.12, 0.52, 0.76, -3); // Door frame
+    b.box(0.92, 1.18, 2.08, 0.12, 1.78, 0.95, 0.58, 0.82, -3); // Swung timber door
+    b.roof(0, 2.66, 0, 4.85, 1.65, 4.35, -1, 4.0, 3.45, 0); // Steep alpine slate/terracotta roof
+    // Low dry-stone windbreak parapet & exterior instrument table
+    b.box(-2.45, 0.55, 1.6, 0.38, 0.95, 1.85, 0.5, 0.78, -2);
+    b.box(-1.15, 0.55, 2.45, 1.2, 0.72, 0.65, 0.54, 0.8, -3);
+    // Tall 6.8m meteorological mast rising prominently above the roof ridge
+    b.taperedBox(-1.15, 4.95, -0.45, 0.18, 0.18, 0.1, 0.1, 3.9, 0.7, 0.96, -3);
+    b.box(-1.15, 6.25, -0.45, 1.45, 0.08, 0.08, 0.82, 0.96, -3);
+    b.box(-1.15, 6.72, -0.45, 0.07, 0.08, 1.25, 0.86, 1.0, -3);
+    meshes.weatherStation = b.build();
 
     // Windswept Dead-Pine Snag (weathered bare trunk & broken limbs)
     b = makeBuilder(gl);
@@ -3660,7 +3842,7 @@
       colliders.push({ x: r.x, z: r.z, r: 0.9 });
     }
 
-    // Task-gated Act Objective Props (Hearths, Sun-Prisms, Channel Lanterns, Anemometers)
+    // Task-gated Act Objective Props (Hearths, Sun-Mirrors, Channel Lanterns, Wind-Vanes)
     for (const tn of wg.nodes) {
       if (tn.role !== "task" || !inChunk(tn.x, tn.z)) continue;
       const ty = getTerrainHeight(tn.x, tn.z);
@@ -3681,6 +3863,36 @@
       } else if (tn.propType === "lamps") {
         pushInst("lamps", tn.x, ty, tn.z, 1.0, 0, 0, 0.5, done ? 1.0 : -1.0);
         colliders.push({ x: tn.x, z: tn.z, r: 0.45 });
+      } else if (tn.propType === "windVanes") {
+        const rot = Math.atan2(-(tn.x - 14), tn.z + 216) * 0.35 + 0.4;
+        pushInst(
+          "windVanes",
+          tn.x,
+          ty,
+          tn.z,
+          1.0,
+          rot,
+          0.5,
+          hash2D(Math.round(tn.x), Math.round(tn.z), 419),
+          done ? 1.0 : 0.0,
+        );
+        colliders.push({ x: tn.x, z: tn.z, r: 0.75 });
+      } else if (tn.propType === "sunMirrors") {
+        const tgtId = tn.id === "task_prism_1" ? "relay_1_2" : "relay_1_1";
+        const tgt = wg.nodeById[tgtId];
+        const rot = tgt ? Math.atan2(-(tgt.x - tn.x), tgt.z - tn.z) : 0.0;
+        pushInst(
+          "sunMirrors",
+          tn.x,
+          ty,
+          tn.z,
+          1.0,
+          rot,
+          0.5,
+          hash2D(Math.round(tn.x), Math.round(tn.z), 421),
+          done ? 1.0 : 0.0,
+        );
+        colliders.push({ x: tn.x, z: tn.z, r: 0.75 });
       } else {
         pushInst(
           "cairns",
@@ -3740,15 +3952,15 @@
       const nR3 = wg.nodeById.relay_3_1;
       const rot = Math.atan2(-(nR3.x - nWeather.x), nR3.z - nWeather.z);
       const wy = getTerrainHeight(nWeather.x, nWeather.z);
-      pushInst("arbors", nWeather.x, wy, nWeather.z, 1.0, rot, 0.72, 0.44);
-      colliders.push({ x: nWeather.x, z: nWeather.z, r: 1.9 });
+      pushInst("weatherStations", nWeather.x, wy, nWeather.z, 1.0, rot, 0.72, 0.44);
+      colliders.push({ x: nWeather.x, z: nWeather.z, r: 2.1 });
     }
     if (nWeather) {
-      const nR3 = wg.nodeById.relay_3_1;
+      const nVane2 = wg.nodeById.task_anemo_2 || wg.nodeById.relay_3_1;
       const spX = nWeather.x - 3.6,
-        spZ = nWeather.z - 2.8;
+        spZ = nWeather.z + 2.4;
       if (inChunk(spX, spZ)) {
-        const rot = Math.atan2(-(nR3.x - spX), nR3.z - spZ);
+        const rot = Math.atan2(-(nVane2.x - spX), nVane2.z - spZ);
         pushInst(
           "signposts",
           spX,
@@ -3810,11 +4022,11 @@
         w.z,
         1.0,
         w.rot,
-        0,
+        w.tint || 0.5,
         0.5,
         discoveredWaystones.has(w.id) ? 1.0 : 0.0,
       );
-      colliders.push({ x: w.x, z: w.z, r: 1.25 });
+      colliders.push({ x: w.x, z: w.z, r: 1.45 });
     }
     for (const lh of getIslandLighthouses()) {
       if (!inChunk(lh.x, lh.z)) continue;
@@ -3969,17 +4181,19 @@
       )
         continue;
       const n = getTerrainNormal(x, z);
+      if (n[1] < 0.64) continue;
       const isCoastal = h < WATER_LEVEL + 1.8;
       const isSteep = n[1] < 0.88;
-      const rockChance = c.wBay > 0.4 || c.wSpires > 0.4 ? 0.52 : 0.28;
+      const rockChance = c.wBay > 0.4 || c.wSpires > 0.4 ? 0.48 : 0.26;
       if (!isCoastal && !isSteep && hash2D(cx * 3 + i, cz * 7, 923) > rockChance)
         continue;
       const sc = 0.68 + hash2D(cx + i, cz + i, 929) * 1.08;
       const rockTint = c.wBay > 0.45 ? 0.15 : c.wSpires > 0.4 ? 0.82 : 0.62;
+      const rockSink = (1.0 - n[1]) * sc * 0.95 + 0.24 * sc;
       pushInst(
         "boulders",
         x,
-        h - 0.18,
+        h - rockSink,
         z,
         sc,
         hash2D(cx - i, cz, 937) * 6.28,
@@ -3996,11 +4210,14 @@
         if (!inChunk(sx, sz)) continue;
         const sh = getTerrainHeight(sx, sz);
         if (sh < WATER_LEVEL - 0.1) continue;
+        const sn = getTerrainNormal(sx, sz);
+        if (sn[1] < 0.62) continue;
         const ssc = sc * (0.28 + hash2D(cx - k, cz + i * 5, 949) * 0.28);
+        const satSink = (1.0 - sn[1]) * ssc * 0.95 + 0.24 * ssc;
         pushInst(
           "boulders",
           sx,
-          sh - 0.22 * ssc - 0.1,
+          sh - satSink,
           sz,
           ssc,
           sa + 1.1,
@@ -4034,7 +4251,7 @@
     }
 
     // Ground Cover: Waist-High Golden Terrace Grass, White Wildflowers, Glade Ferns & Alpine Plateaus
-    const coverCount = midClim.wTerraces > 0.35 ? 110 : 80;
+    const coverCount = midClim.wTerraces > 0.35 ? 140 : 110;
     for (let i = 0; i < coverCount; i++) {
       const x = ox + hash2D(cx * 23 + i, cz, 953) * CHUNK_SIZE,
         z = oz + hash2D(cx, cz * 29 + i, 967) * CHUNK_SIZE;
@@ -4051,6 +4268,9 @@
         continue;
       const n = getTerrainNormal(x, z);
       if (n[1] < 0.86) continue;
+
+      const patchN = fbm2D(x * 0.055, z * 0.055, 2, 971);
+      if (hash2D(cx * 13 + i, cz * 7 + i, 975) > 0.55 + patchN * 0.55) continue;
 
       const isTerrace = c.wTerraces > 0.35;
       const isGlade = c.wGlade > 0.35;
@@ -4079,9 +4299,10 @@
           tint = 0.42 + seed * 0.18;
         }
       } else if (isSpires) {
-        kind = i % 2 === 0 ? "wildflowers" : "grasses";
-        sc = 0.7 + hash2D(cx + i, cz, 977) * 0.55;
-        tint = 0.6 + seed * 0.2;
+        const flowerBand = patchN > 0.52 && i % 5 === 0;
+        kind = flowerBand ? "wildflowers" : "grasses";
+        sc = 0.68 + hash2D(cx + i, cz, 977) * 0.48;
+        tint = 0.55 + seed * 0.22;
       } else {
         if (i < 10) kind = "ferns";
         else if (i < 24) kind = "wildflowers";
