@@ -20,6 +20,7 @@
     getRegionInfo,
     getBiomeName,
     getIslandWaystones,
+    getIslandDocks,
     getWorldGraph,
     getPathMask,
     getNearestVillage,
@@ -2505,6 +2506,85 @@
   };
   const keys = {},
     touchMove = { x: 0, y: 0 };
+  const WADE_MAX_DEPTH = 0.45;
+  const boat = {
+    x: 295,
+    z: 126,
+    rot: 0,
+    speed: 0,
+    turnVel: 0,
+    sailing: false,
+    initialized: false,
+  };
+  const boatInstBuf = gl.createBuffer();
+  const boatInstData = new Float32Array(8);
+  function resetBoatToMooring() {
+    const docks = getIslandDocks();
+    const dk = docks && docks[0];
+    if (dk) {
+      boat.x =
+        dk.boatX !== undefined
+          ? dk.boatX
+          : dk.x + Math.cos(dk.seaAng) * 14.2 + Math.cos(dk.seaAng + 1.57) * 3.4;
+      boat.z =
+        dk.boatZ !== undefined
+          ? dk.boatZ
+          : dk.z + Math.sin(dk.seaAng) * 14.2 + Math.sin(dk.seaAng + 1.57) * 3.4;
+      boat.rot = dk.boatRot !== undefined ? dk.boatRot : dk.rot;
+    }
+    boat.speed = 0;
+    boat.turnVel = 0;
+    boat.sailing = false;
+    boat.initialized = true;
+  }
+  function getPierSurfaceHeight(x, z) {
+    const docks = getIslandDocks();
+    for (let i = 0; i < docks.length; i++) {
+      const dk = docks[i];
+      const dx = x - dk.x;
+      const dz = z - dk.z;
+      const c = Math.cos(dk.rot);
+      const s = Math.sin(dk.rot);
+      const localX = dx * c + dz * s;
+      const localZ = -dx * s + dz * c;
+      if (Math.abs(localX) <= 1.55 && localZ >= -1.0 && localZ <= 12.2) {
+        return WATER_LEVEL + 1.06;
+      }
+    }
+    return -Infinity;
+  }
+  function getWalkableHeight(x, z) {
+    return Math.max(getTerrainHeight(x, z), getPierSurfaceHeight(x, z));
+  }
+  function findBoatLandingSpot(bx, bz) {
+    const docks = getIslandDocks();
+    for (let i = 0; i < docks.length; i++) {
+      const dk = docks[i];
+      const px = dk.x - Math.sin(dk.rot) * 10.2;
+      const pz = dk.z + Math.cos(dk.rot) * 10.2;
+      if (Math.hypot(bx - px, bz - pz) < 10.5) {
+        return { x: px, z: pz, y: WATER_LEVEL + 1.06, isPier: true };
+      }
+    }
+    let best = null;
+    let bestD = Infinity;
+    const radii = [3.4, 5.4, 7.4, 9.6];
+    for (let ri = 0; ri < radii.length; ri++) {
+      const r = radii[ri];
+      for (let ai = 0; ai < 16; ai++) {
+        const a = (ai / 16) * Math.PI * 2;
+        const sx = bx + Math.cos(a) * r;
+        const sz = bz + Math.sin(a) * r;
+        const sh = getWalkableHeight(sx, sz);
+        if (sh >= WATER_LEVEL + 0.14 && r < bestD) {
+          bestD = r;
+          best = { x: sx, z: sz, y: sh, isPier: false };
+        }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
   let dragging = false,
     lastMX = 0,
     lastMY = 0,
@@ -2512,7 +2592,8 @@
     loreTimer = null,
     toastTimer = null,
     diagTimer = null,
-    lastGovToast = -999;
+    lastGovToast = -999,
+    lastWaterToast = -999;
 
   const CONTROL_PREFS_KEY = "waystone_reach_controls_v1";
   const controlPrefs = {
@@ -2759,6 +2840,11 @@
           z: player.z,
           yaw: player.yaw,
         },
+        boat: {
+          x: boat.x,
+          z: boat.z,
+          rot: boat.rot,
+        },
       };
       localStorage.setItem(getSaveKey(), JSON.stringify(payload));
     } catch (_) {}
@@ -2856,12 +2942,23 @@
         player.x = data.player.x;
         player.z = data.player.z;
         const minY =
-          Math.max(getTerrainHeight(player.x, player.z), WATER_LEVEL - 0.85) +
+          Math.max(getWalkableHeight(player.x, player.z), WATER_LEVEL - WADE_MAX_DEPTH) +
           1.72;
         player.y = Number.isFinite(data.player.y)
           ? Math.max(data.player.y, minY)
           : minY;
         if (Number.isFinite(data.player.yaw)) player.yaw = data.player.yaw;
+      }
+      resetBoatToMooring();
+      if (
+        data.boat &&
+        Number.isFinite(data.boat.x) &&
+        Number.isFinite(data.boat.z) &&
+        getTerrainHeight(data.boat.x, data.boat.z) < WATER_LEVEL - 0.1
+      ) {
+        boat.x = data.boat.x;
+        boat.z = data.boat.z;
+        if (Number.isFinite(data.boat.rot)) boat.rot = data.boat.rot;
       }
 
       if (storyMode) {
@@ -3174,6 +3271,12 @@
       const doneR = relays.filter((r) => attunedRelays.has(r.id)).length;
       if (doneR < relays.length) {
         el.innerHTML = `<b>Act ${actNum}:</b> ${act.relayLabel} (${doneR}/${relays.length})`;
+        return;
+      }
+      if (act.wsId === "act3_bay" && Math.hypot(player.x - 412, player.z - 134) > 36) {
+        el.innerHTML = boat.sailing
+          ? `<b>Act 3:</b> Sail east to the ivory sandbar &amp; Wake the Bay Waystone`
+          : `<b>Act 3:</b> Board the sailboat at the Halcyon Slipway to reach the Bay Waystone`;
         return;
       }
       el.innerHTML = `<b>Act ${actNum}:</b> Hold [E] to ${act.wsLabel}`;
@@ -3664,8 +3767,10 @@
 
     const gp = pollGamepad(dt);
     let keyTurn = 0;
-    if (keys["ArrowLeft"]) keyTurn -= 1.95 * dt;
-    if (keys["ArrowRight"]) keyTurn += 1.95 * dt;
+    if (!boat.sailing) {
+      if (keys["ArrowLeft"]) keyTurn -= 1.95 * dt;
+      if (keys["ArrowRight"]) keyTurn += 1.95 * dt;
+    }
     if (keyTurn !== 0) {
       lookBeat.active = false;
       player.yaw += keyTurn;
@@ -3685,7 +3790,61 @@
     const jumpPressed = keys["Space"] || touchJumpHeld || gp.jump;
     const sprintHeld = keys["ShiftLeft"] || keys["ShiftRight"] || gp.sprint;
 
-    if (player.flying) {
+    if (!boat.initialized) resetBoatToMooring();
+    if (boat.sailing && !player.flying) {
+      const steerInput = clamp(mx + (keys["ArrowRight"] ? 1 : 0) - (keys["ArrowLeft"] ? 1 : 0), -1, 1);
+      const maxBoatSpd = sprintHeld ? 16.5 : 13.0;
+      let targetSpd = boat.speed * Math.exp(-dt * 0.65);
+      if (mz > 0.05) {
+        targetSpd = lerp(boat.speed, maxBoatSpd * clamp(mz, 0, 1), clamp(dt * 2.1, 0, 1));
+      } else if (mz < -0.05) {
+        targetSpd = lerp(boat.speed, -4.2 * clamp(-mz, 0, 1), clamp(dt * 3.0, 0, 1));
+      }
+      boat.speed = clamp(targetSpd, -4.5, maxBoatSpd);
+      const turnAuthority = 0.65 + 0.55 * clamp(Math.abs(boat.speed) / 8.0, 0, 1);
+      const turnDir = boat.speed < -0.5 ? -1 : 1;
+      boat.turnVel = lerp(
+        boat.turnVel,
+        steerInput * 1.35 * turnAuthority * turnDir,
+        clamp(dt * 5.0, 0, 1),
+      );
+      const dRot = boat.turnVel * dt;
+      boat.rot += dRot;
+      player.yaw += dRot;
+
+      const bowX = -Math.sin(boat.rot);
+      const bowZ = Math.cos(boat.rot);
+      const stepX = bowX * boat.speed * dt;
+      const stepZ = bowZ * boat.speed * dt;
+      const canFloatAt = (tx, tz) => {
+        if (Math.hypot(tx, tz) > 640) return false;
+        if (getTerrainHeight(tx, tz) >= WATER_LEVEL - 0.18) return false;
+        if (getTerrainHeight(tx + bowX * 1.9, tz + bowZ * 1.9) >= WATER_LEVEL - 0.12) return false;
+        if (getPierSurfaceHeight(tx, tz) > -100) return false;
+        return true;
+      };
+      if (canFloatAt(boat.x + stepX, boat.z + stepZ)) {
+        boat.x += stepX;
+        boat.z += stepZ;
+      } else if (canFloatAt(boat.x + stepX, boat.z)) {
+        boat.x += stepX;
+        boat.speed *= 0.72;
+      } else if (canFloatAt(boat.x, boat.z + stepZ)) {
+        boat.z += stepZ;
+        boat.speed *= 0.72;
+      } else {
+        boat.speed *= 0.22;
+      }
+      const ph = boat.x * 0.17 + boat.z * 0.13;
+      const bobY = Math.sin(simTime * 1.65 + ph) * 0.16;
+      player.x = boat.x - bowX * 1.15;
+      player.z = boat.z - bowZ * 1.15;
+      player.y = WATER_LEVEL + 1.68 + bobY;
+      player.vx = bowX * boat.speed;
+      player.vz = bowZ * boat.speed;
+      player.vy = 0;
+      player.onGround = false;
+    } else if (player.flying) {
       if (jumpPressed) my += 1;
       if (keys["KeyC"] || keys["ControlLeft"] || gp.dive) my -= 1;
       const spd = sprintHeld ? 36 : 16;
@@ -3700,18 +3859,22 @@
       player.x += player.vx * dt;
       player.y += player.vy * dt;
       player.z += player.vz * dt;
-      const minH = getTerrainHeight(player.x, player.z) + 1.5;
+      const minH = Math.max(getWalkableHeight(player.x, player.z), WATER_LEVEL + 0.25) + 1.5;
       if (player.y < minH) {
         player.y = minH;
         player.vy = Math.max(0, player.vy);
       }
     } else {
-      const canSprint = !storyMode || subsystems[0] >= 0.5;
-      if (sprintHeld && !canSprint && simTime - lastGovToast > 12) {
+      const curFloorH = getWalkableHeight(player.x, player.z);
+      const inWater = curFloorH < WATER_LEVEL + 0.08;
+      const canSprint = (!storyMode || subsystems[0] >= 0.5) && !inWater;
+      if (sprintHeld && !canSprint && !inWater && simTime - lastGovToast > 12) {
         lastGovToast = simTime;
         showToast("Your stride feels heavy in the morning chill. Explore the terraces.");
       }
-      const spdMul = buffs.thymeTimer > 0 ? 1.25 : 1.0;
+      const wadeDepth = clamp(WATER_LEVEL - curFloorH, 0, WADE_MAX_DEPTH);
+      const wadeSlow = inWater ? lerp(0.82, 0.52, wadeDepth / WADE_MAX_DEPTH) : 1.0;
+      const spdMul = (buffs.thymeTimer > 0 ? 1.25 : 1.0) * wadeSlow;
       const spd = (sprintHeld && canSprint ? 12.2 : 6.2) * spdMul;
       const len = Math.max(1, Math.hypot(mx, mz));
       player.vx = lerp(
@@ -3748,16 +3911,52 @@
         }
       }
       if (jumpPressed && player.onGround) {
-        player.vy = 6.8;
+        player.vy = inWater ? 4.4 : 6.8;
         player.onGround = false;
       }
       player.vy -= 18.0 * dt;
-      player.x += player.vx * dt;
+      const nextX = player.x + player.vx * dt;
+      const nextZ = player.z + player.vz * dt;
+      const nextFloorH = getWalkableHeight(nextX, nextZ);
+      if (nextFloorH < WATER_LEVEL - WADE_MAX_DEPTH) {
+        const tryX = getWalkableHeight(nextX, player.z) >= WATER_LEVEL - WADE_MAX_DEPTH;
+        const tryZ = getWalkableHeight(player.x, nextZ) >= WATER_LEVEL - WADE_MAX_DEPTH;
+        if (tryX) {
+          player.x = nextX;
+          player.vz = 0;
+        } else if (tryZ) {
+          player.z = nextZ;
+          player.vx = 0;
+        } else {
+          // Gently push back toward shallower ground along terrain gradient
+          const gx =
+            getWalkableHeight(player.x + 1.0, player.z) -
+            getWalkableHeight(player.x - 1.0, player.z);
+          const gz =
+            getWalkableHeight(player.x, player.z + 1.0) -
+            getWalkableHeight(player.x, player.z - 1.0);
+          const gLen = Math.hypot(gx, gz) || 1;
+          player.vx = (gx / gLen) * 2.2;
+          player.vz = (gz / gLen) * 2.2;
+          player.x += player.vx * dt;
+          player.z += player.vz * dt;
+        }
+        if (simTime - lastWaterToast > 5.0) {
+          lastWaterToast = simTime;
+          showToast(
+            regNow.id === "bay"
+              ? "The bay is too deep to wade — board the sailboat at the Halcyon Slipway."
+              : "The water is too deep to wade.",
+          );
+        }
+      } else {
+        player.x = nextX;
+        player.z = nextZ;
+      }
       player.y += player.vy * dt;
-      player.z += player.vz * dt;
       resolveCollisions();
       const gH =
-        Math.max(getTerrainHeight(player.x, player.z), WATER_LEVEL - 0.85) +
+        Math.max(getWalkableHeight(player.x, player.z), WATER_LEVEL - WADE_MAX_DEPTH) +
         1.72;
       if (player.y <= gH) {
         player.y = gH;
@@ -3784,19 +3983,29 @@
           player.vz += dirZ * outVel * (0.65 + 0.35 * pushFactor);
         }
         const restoreSpd = 6.5 + pushFactor * 12.0;
-        player.vx = lerp(player.vx, dirX * restoreSpd, clamp(dt * (3.5 + pushFactor * 5.0), 0, 1));
-        player.vz = lerp(player.vz, dirZ * restoreSpd, clamp(dt * (3.5 + pushFactor * 5.0), 0, 1));
-        player.x += dirX * restoreSpd * pushFactor * dt * 0.65;
-        player.z += dirZ * restoreSpd * pushFactor * dt * 0.65;
-        if (!player.flying) {
-          resolveCollisions();
-          const gH2 =
-            Math.max(getTerrainHeight(player.x, player.z), WATER_LEVEL - 0.85) +
-            1.72;
-          if (player.y < gH2) {
-            player.y = gH2;
-            player.vy = 0;
-            player.onGround = true;
+        if (boat.sailing) {
+          boat.x += dirX * restoreSpd * pushFactor * dt * 0.65;
+          boat.z += dirZ * restoreSpd * pushFactor * dt * 0.65;
+          boat.speed *= 0.6;
+          const bowX = -Math.sin(boat.rot);
+          const bowZ = Math.cos(boat.rot);
+          player.x = boat.x - bowX * 1.15;
+          player.z = boat.z - bowZ * 1.15;
+        } else {
+          player.vx = lerp(player.vx, dirX * restoreSpd, clamp(dt * (3.5 + pushFactor * 5.0), 0, 1));
+          player.vz = lerp(player.vz, dirZ * restoreSpd, clamp(dt * (3.5 + pushFactor * 5.0), 0, 1));
+          player.x += dirX * restoreSpd * pushFactor * dt * 0.65;
+          player.z += dirZ * restoreSpd * pushFactor * dt * 0.65;
+          if (!player.flying) {
+            resolveCollisions();
+            const gH2 =
+              Math.max(getWalkableHeight(player.x, player.z), WATER_LEVEL - WADE_MAX_DEPTH) +
+              1.72;
+            if (player.y < gH2) {
+              player.y = gH2;
+              player.vy = 0;
+              player.onGround = true;
+            }
           }
         }
         const nowSec = performance.now() * 0.001;
@@ -3818,7 +4027,16 @@
         updateControlsPill();
       }
     }
-    if (player.flying) {
+    if (boat.sailing) {
+      const ph = boat.x * 0.17 + boat.z * 0.13;
+      const targetRoll = clamp(
+        -boat.turnVel * 0.045 + Math.sin(simTime * 1.25 + ph * 1.3) * 0.025,
+        -0.09,
+        0.09,
+      );
+      player.roll = lerp(player.roll, targetRoll, clamp(dt * 5.5, 0, 1));
+      player.bobOffset = lerp(player.bobOffset, 0, clamp(dt * 10, 0, 1));
+    } else if (player.flying) {
       let fDyaw = player.yaw - prevYaw;
       while (fDyaw > Math.PI) fDyaw -= Math.PI * 2;
       while (fDyaw < -Math.PI) fDyaw += Math.PI * 2;
@@ -4109,6 +4327,37 @@
             }
           }
         }
+      }
+    }
+
+    // Sailboat Boarding, Disembarking & Slipway Recall
+    if (boat.sailing) {
+      const landing = findBoatLandingSpot(boat.x, boat.z);
+      nextInteract = landing
+        ? {
+            kind: "boat_disembark",
+            landing,
+            prompt: landing.isPier ? "[E] Step onto Pier" : "[E] Disembark Ashore",
+          }
+        : null;
+    } else if (!player.flying) {
+      const boatDist = Math.hypot(player.x - boat.x, player.z - boat.z);
+      if (boatDist < 7.8 && Math.abs(player.y - (WATER_LEVEL + 1.6)) < 4.8) {
+        if (!nextInteract || boatDist < bestDist3) {
+          nextInteract = {
+            kind: "boat_board",
+            prompt: "[E] Board Sailboat",
+          };
+        }
+      } else if (
+        !nextInteract &&
+        getPierSurfaceHeight(player.x, player.z) > -100 &&
+        boatDist > 22.0
+      ) {
+        nextInteract = {
+          kind: "boat_recall",
+          prompt: "[E] Recall Sailboat to Slipway",
+        };
       }
     }
 
@@ -4441,6 +4690,52 @@
     ensureAudioStarted();
     const { kind, node } = activeInteract;
     const wg = getWorldGraph();
+    if (kind === "boat_board") {
+      boat.sailing = true;
+      boat.speed = 0;
+      boat.turnVel = 0;
+      player.flying = false;
+      player.vx = player.vy = player.vz = 0;
+      player.yaw = boat.rot + Math.PI;
+      const bowX = -Math.sin(boat.rot);
+      const bowZ = Math.cos(boat.rot);
+      player.x = boat.x - bowX * 1.15;
+      player.z = boat.z - bowZ * 1.15;
+      player.y = WATER_LEVEL + 1.68;
+      playTone(329.63, 0.22, 0.03, "sine");
+      showToast(
+        "Aboard the Day-Boat — [W/S] Trim Sail · [A/D] Steer · [Shift] Full Breeze · [E] Disembark near shore",
+        5200,
+      );
+      updateObjectivePill();
+      saveProgress();
+      return;
+    }
+    if (kind === "boat_disembark") {
+      const land = activeInteract.landing;
+      boat.sailing = false;
+      boat.speed = 0;
+      boat.turnVel = 0;
+      player.vx = player.vy = player.vz = 0;
+      if (land) {
+        player.x = land.x;
+        player.z = land.z;
+        player.y = land.y + 1.72;
+        player.onGround = true;
+      }
+      playTone(261.63, 0.18, 0.025, "sine");
+      showToast(land && land.isPier ? "Stepped onto the Halcyon Slipway." : "Stepped ashore.", 2600);
+      updateObjectivePill();
+      saveProgress();
+      return;
+    }
+    if (kind === "boat_recall") {
+      resetBoatToMooring();
+      playTone(392.0, 0.22, 0.03, "sine");
+      showToast("The day-boat drifts back beside the Halcyon Slipway pilings.", 3400);
+      saveProgress();
+      return;
+    }
     if (kind === "door") {
       playDoorLatchRattle();
       showToast(COTTAGE_DOOR_NOTES[activeInteract.door.msgIdx], 4800);
@@ -6915,17 +7210,35 @@
     );
 
     gl.disable(gl.CULL_FACE);
-    drawPropType(
-      meshes.boat,
-      "boats",
-      visChunks,
-      textures.cottage.alb,
-      textures.bark.nr,
-      0,
-      0,
-      0.0,
-      6,
-    );
+    if (meshes.boat && boat.initialized) {
+      boatInstData[0] = boat.x;
+      boatInstData[1] = WATER_LEVEL;
+      boatInstData[2] = boat.z;
+      boatInstData[3] = 1.05;
+      boatInstData[4] = boat.rot;
+      boatInstData[5] = 0.0;
+      boatInstData[6] = 0.7;
+      boatInstData[7] = 0.0;
+      gl.bindBuffer(gl.ARRAY_BUFFER, boatInstBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, boatInstData, gl.DYNAMIC_DRAW);
+      gl.bindVertexArray(meshes.boat.vao);
+      bindTex(progs.prop, 0, "uAlbTex", textures.cottage.alb);
+      bindTex(progs.prop, 1, "uNRTex", textures.bark.nr);
+      gl.uniform1i(uLoc(progs.prop, "uHasNR"), 1);
+      gl.uniform1i(uLoc(progs.prop, "uAlphaTest"), 0);
+      gl.uniform1f(uLoc(progs.prop, "uFadeDist"), 0);
+      gl.uniform1f(uLoc(progs.prop, "uMinFadeDist"), 0);
+      gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), 0.0);
+      gl.uniform1i(uLoc(progs.prop, "uMatType"), 6);
+      bindInstAttribs(boatInstBuf);
+      gl.drawElementsInstanced(
+        gl.TRIANGLES,
+        meshes.boat.count,
+        gl.UNSIGNED_SHORT,
+        0,
+        1,
+      );
+    }
     drawPropType(
       meshes.coniferFoliage,
       "conifers",
@@ -7562,7 +7875,14 @@
       return;
     }
     player.flying = !player.flying;
-    if (player.flying) player.y += 1.2;
+    if (player.flying) {
+      if (boat.sailing) {
+        boat.sailing = false;
+        boat.speed = 0;
+        boat.turnVel = 0;
+      }
+      player.y += 1.2;
+    }
     $("flight-btn").classList.toggle("active", player.flying);
     $("t-fly").classList.toggle("active", player.flying);
     showToast(
@@ -7607,7 +7927,7 @@
     showToast(
       storyMode
         ? "Story Mode: Explore the island one territory at a time"
-        : "Free Explore: Full island open — The Painter's Eye, Compass, Map, Water Glide & Flight enabled",
+        : "Free Explore: Full island open — The Painter's Eye, Compass, Map, Sailboat & Flight enabled",
     );
   }
   function resetWorldSeed(newSeed) {
@@ -7619,6 +7939,7 @@
     $("seed-input").value = W.seed;
     swoop.active = false;
     activeInteract = null;
+    resetBoatToMooring();
     $("interact-prompt").classList.remove("show");
     for (const ch of chunks.values()) destroyChunk(ch);
     chunks.clear();

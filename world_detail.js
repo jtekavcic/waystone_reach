@@ -224,8 +224,8 @@
       act: 3, province: 2, author: 'Hollis Chen',
       title: 'The Halcyon Slipway',
       stamp: 'HALCYON MANIFEST: 278 ABOARD · UNIT ARCA-07 "LARK" — STANDBY',
-      summary: 'Use Tidal Sea Glass to focus both breakwater lanterns along the harbor.',
-      body: 'Final Boarding List — The Halcyon, 278 aboard, 0 lost. Footnote: UNIT ARCA-07 ("LARK") — LEFT ON-SITE / STANDBY. Only the little day-boat remains moored beside the pilings.'
+      summary: 'Focus both harbor lanterns with Sea Glass, then sail the day-boat across the bay.',
+      body: 'Final Boarding List — The Halcyon, 278 aboard, 0 lost. Footnote: UNIT ARCA-07 ("LARK") — LEFT ON-SITE / STANDBY. Only the little day-boat remains moored beside the pilings—its canvas is still sound enough to carry you out to the sandbar and sea-stack.'
     },
     relay_2_1: {
       act: 3, province: 2, author: 'Observation',
@@ -247,10 +247,10 @@
     },
     act3_bay: {
       act: 3, province: 2, author: 'Awakening',
-      title: 'Waystone III: Water Glide & Bearings',
-      diagnostic: 'SUBSYSTEM_03: COMPASS_MAP [ONLINE] // BUOYANCY_FIELD [ACTIVE]',
-      summary: 'Compass, Chart & Water Glide unlocked! Clouds part over the high Spires.',
-      body: 'A bell-clear note rolls across the mirror flats. My boots skim effortlessly over shallow water as bearings and a coastal chart settle cleanly behind my sight.'
+      title: 'Waystone III: Harbor Bearings & Chart',
+      diagnostic: 'SUBSYSTEM_03: COMPASS_MAP [ONLINE] // COASTAL_BEARINGS [ACTIVE]',
+      summary: 'Compass & Island Chart unlocked! Clouds part over the high Spires.',
+      body: 'A bell-clear note rolls across the mirror flats. True bearings and a coastal chart settle cleanly behind my sight as the alpine cloud-wall lifts over the Spires.'
     },
     weather_3: {
       act: 4, province: 3, author: 'Maren Vance',
@@ -630,10 +630,30 @@
       const beachSlope2 = lerp(3.8, -1.45, smoothstep(205, 275, x));
       h = lerp(h, beachSlope2, coveM2);
     }
-    // Crescent Sandbar Spit for Act 3 Waystone
+    // Navigable Harbor Channel (opens Central Pocket Cove straight out into Mirror-Tide Bay)
+    if (x > 296 && x < 485 && z > 88 && z < 176) {
+      const chZ = 1.0 - smoothstep(16.0, 38.0, Math.abs(z - 128.0));
+      const chX = smoothstep(296.0, 326.0, x) * (1.0 - smoothstep(455.0, 485.0, x));
+      const chMask = chZ * chX;
+      if (chMask > 0.001) {
+        h = lerp(h, Math.min(h, -2.1), chMask);
+      }
+    }
+    // Deepen Mirror-Tide Bay shelf so sandbar & sea-stack require sailing rather than wading
+    if (x > 362 && x < 510 && z > 20 && z < 260) {
+      const shelfM =
+        smoothstep(362.0, 384.0, x) *
+        (1.0 - smoothstep(480.0, 510.0, x)) *
+        smoothstep(20.0, 50.0, z) *
+        (1.0 - smoothstep(230.0, 260.0, z));
+      if (shelfM > 0.001) {
+        h = lerp(h, Math.min(h, -1.85), shelfM);
+      }
+    }
+    // Crescent Sandbar Spit for Act 3 Waystone (true offshore island surrounded by navigable bay)
     const dSpit = Math.hypot(x - 412, z - 134);
-    if (dSpit < 28.0) {
-      h = lerp(h, 0.95, 1.0 - smoothstep(11.0, 28.0, dSpit));
+    if (dSpit < 26.0) {
+      h = lerp(h, 1.05, 1.0 - smoothstep(12.0, 26.0, dSpit));
     }
 
     // Dramatic Offshore Sea Stacks (craggy spruce-crowned monoliths rising out of Mirror-Tide Bay)
@@ -818,6 +838,11 @@
         seaAng: 0.0,
       };
     }
+    dock.boatX =
+      dock.x + Math.cos(dock.seaAng) * 14.2 + Math.cos(dock.seaAng + 1.57) * 3.4;
+    dock.boatZ =
+      dock.z + Math.sin(dock.seaAng) * 14.2 + Math.sin(dock.seaAng + 1.57) * 3.4;
+    dock.boatRot = dock.rot;
 
     // Full 4-Act World Graph & Deterministic Navigation Breadcrumbs (1.5x Island Scale)
     const rawNodes = [
@@ -4661,13 +4686,6 @@
     for (const dk of getIslandDocks()) {
       if (inChunk(dk.x, dk.z)) {
         pushInst("docks", dk.x, WATER_LEVEL, dk.z, 1.0, dk.rot, 0, 0.5);
-      }
-      const bx =
-        dk.x + Math.cos(dk.seaAng) * 14.2 + Math.cos(dk.seaAng + 1.57) * 3.4;
-      const bz =
-        dk.z + Math.sin(dk.seaAng) * 14.2 + Math.sin(dk.seaAng + 1.57) * 3.4;
-      if (inChunk(bx, bz)) {
-        pushInst("boats", bx, WATER_LEVEL, bz, 1.05, dk.rot + 0.45, 0, 0.7);
       }
     }
 
