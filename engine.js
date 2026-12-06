@@ -444,6 +444,14 @@
     reunited: false,
     reunionSite: "cliff",
   };
+  const part2State = {
+    unlocked: false,
+    lensMode: 0, // 0 = Painter's Eye, 1 = True Sight
+  };
+  let trueSightMix = 0.0;
+  let painterGhostMix = 0.0;
+  let revealAnimTimer = 0.0;
+  W.part2State = part2State;
   const mirrorAlign = new Map();
   const vaneChips = new Map();
   W.marbleState = marbleState;
@@ -473,6 +481,28 @@
     $("minimap-wrap").classList.toggle("subsystem-offline", offline);
     if ($("t-fly")) {
       $("t-fly").classList.toggle("touch-hidden", storyMode && subsystems[3] < 0.5);
+    }
+    updateLensHUD();
+  }
+  function updateLensHUD() {
+    document.body.classList.toggle("part2-unlocked", !!part2State.unlocked);
+    const isTS = part2State.unlocked && part2State.lensMode === 1;
+    const pill = $("lens-pill");
+    if (pill) {
+      pill.classList.toggle("true-sight", isTS);
+      pill.innerHTML = isTS
+        ? `<b>True Sight</b> · [O] Painter's Eye`
+        : `<b>Painter's Eye</b> · [O] True Sight`;
+    }
+    const btn = $("lens-toggle-btn");
+    if (btn) {
+      btn.textContent = isTS ? "Lens: True Sight (O)" : "Lens: Painter's Eye (O)";
+      btn.classList.toggle("active", isTS);
+      btn.classList.toggle("cyan-active", !isTS);
+    }
+    if ($("t-lens")) {
+      $("t-lens").classList.toggle("touch-hidden", !part2State.unlocked);
+      $("t-lens").textContent = isTS ? "Painter's Eye" : "True Sight";
     }
   }
   let currentAtmoKey = "quietMorning";
@@ -2651,22 +2681,23 @@
     const learnedLook = playerLookRadians >= 0.7;
     const learnedMove = playerMoveMeters >= 3.0;
     const learnedBoth = learnedLook && learnedMove;
+    const lensHint = part2State.unlocked ? " · <b>O</b> Lens" : "";
     if (controlPrefs.lookMode === "lock") {
       if (isPointerLocked) {
         cp.innerHTML =
-          "<b>WASD / Arrows</b> Move · <b>Mouse</b> Look · <b>E</b> Interact · <b>Esc</b> Cursor";
+          `<b>WASD / Arrows</b> Move · <b>Mouse</b> Look · <b>E</b> Interact${lensHint} · <b>Esc</b> Cursor`;
         cp.classList.toggle("emphasize", !learnedBoth);
         cp.classList.toggle("faded", learnedBoth);
       } else {
         cp.innerHTML = learnedLook
-          ? "<b>Click Screen</b> to Resume Look · <b>WASD / Arrows</b> Move · <b>E</b> Interact"
+          ? `<b>Click Screen</b> to Resume Look · <b>WASD / Arrows</b> Move · <b>E</b> Interact${lensHint}`
           : "<b>Click Screen</b> to Look Around · <b>WASD / Arrows</b> Move · <b>E</b> Interact";
         cp.classList.remove("faded");
         cp.classList.toggle("emphasize", !learnedLook);
       }
     } else {
       cp.innerHTML =
-        "<b>WASD / Arrows</b> Move · <b>Click &amp; Drag</b> Look · <b>E</b> Interact · <b>J</b> Journal";
+        `<b>WASD / Arrows</b> Move · <b>Click &amp; Drag</b> Look · <b>E</b> Interact${lensHint} · <b>J</b> Journal`;
       cp.classList.toggle("emphasize", !learnedBoth);
       cp.classList.toggle("faded", learnedBoth);
     }
@@ -2810,7 +2841,8 @@
   function getTotalJournalCount() {
     return (
       getWorldGraph().nodes.filter((n) => !!n.journal).length +
-      (discoveredJournal.has("marbles_reunited") ? 1 : 0)
+      (discoveredJournal.has("marbles_reunited") ? 1 : 0) +
+      (discoveredJournal.has("lighthouse_reveal") ? 1 : 0)
     );
   }
   function getSaveKey() {
@@ -2828,6 +2860,7 @@
         satchel: { ...satchel },
         activeTool,
         marbleState: { ...marbleState },
+        part2State: { ...part2State },
         mirrorAlign: [...mirrorAlign.entries()],
         vaneChips: [...vaneChips.entries()],
         cairns: playerCairns.slice(0, 64),
@@ -2910,6 +2943,23 @@
               y: rc.y,
               z: rc.z,
             });
+          } else if (jId === "lighthouse_reveal" && W.JOURNAL_TEMPLATES && W.JOURNAL_TEMPLATES.lighthouse_reveal) {
+            const tpl = W.JOURNAL_TEMPLATES.lighthouse_reveal;
+            const sock = wg.lighthouseSocketPos || { x: ISLAND.seaStack.x, y: 20, z: ISLAND.seaStack.z };
+            discoveredJournal.set(jId, {
+              id: jId,
+              order: 22,
+              act: tpl.act,
+              province: tpl.province,
+              author: tpl.author,
+              title: tpl.title,
+              diagnostic: tpl.diagnostic || null,
+              summary: tpl.summary,
+              body: tpl.body,
+              x: sock.x,
+              y: sock.y,
+              z: sock.z,
+            });
           }
         }
       }
@@ -2982,6 +3032,12 @@
       marbleState.reunited = !!(data.marbleState && data.marbleState.reunited);
       marbleState.reunionSite =
         (data.marbleState && data.marbleState.reunionSite) || "cliff";
+      part2State.unlocked = !!(data.part2State && data.part2State.unlocked);
+      part2State.lensMode =
+        part2State.unlocked && data.part2State && data.part2State.lensMode === 1 ? 1 : 0;
+      trueSightMix = part2State.unlocked && part2State.lensMode === 1 ? 1.0 : 0.0;
+      painterGhostMix = part2State.unlocked && part2State.lensMode === 0 ? 1.0 : 0.0;
+      revealAnimTimer = 0.0;
 
       mirrorAlign.clear();
       if (Array.isArray(data.mirrorAlign)) {
@@ -3085,6 +3141,27 @@
         y: rc.y,
         z: rc.z,
       };
+    } else if (
+      nodeId === "lighthouse_reveal" &&
+      W.JOURNAL_TEMPLATES &&
+      W.JOURNAL_TEMPLATES.lighthouse_reveal
+    ) {
+      const tpl = W.JOURNAL_TEMPLATES.lighthouse_reveal;
+      const sock = wg.lighthouseSocketPos || { x: ISLAND.seaStack.x, y: 20, z: ISLAND.seaStack.z };
+      jEntry = {
+        id: nodeId,
+        order: 22,
+        act: tpl.act,
+        province: tpl.province,
+        author: tpl.author,
+        title: tpl.title,
+        diagnostic: tpl.diagnostic || null,
+        summary: tpl.summary,
+        body: tpl.body,
+        x: sock.x,
+        y: sock.y,
+        z: sock.z,
+      };
     }
     if (!jEntry) return false;
     const isNew = !discoveredJournal.has(nodeId);
@@ -3100,6 +3177,10 @@
         }
       }
       if (jEntry.stamp) showDiagFlash(jEntry.stamp, 2600);
+      if (jEntry.anomaly) {
+        const anomalyMsg = jEntry.anomaly;
+        setTimeout(() => showDiagFlash(anomalyMsg, 400), jEntry.stamp ? 2850 : 400);
+      }
       if (persist) saveProgress();
     }
     if (showBanner) {
@@ -3280,6 +3361,15 @@
         return;
       }
       el.innerHTML = `<b>Act ${actNum}:</b> Hold [E] to ${act.wsLabel}`;
+      return;
+    }
+    if (part2State.unlocked) {
+      const lensTag = part2State.lensMode === 1 ? "True Sight" : "Painter's Eye";
+      el.innerHTML = `<b>New Reach (${lensTag}):</b> Press [O] to switch lens · Rebuild the Reach`;
+      return;
+    }
+    if (marbleState.hasBlue && marbleState.hasGreen) {
+      el.innerHTML = `<b>Lighthouse Gallery:</b> Fly ([F]) to the Lantern Gallery &amp; slot Sera's marbles`;
       return;
     }
     el.innerHTML = `<b>Flight Unlocked:</b> Fly ([F]) to the Lantern Gallery &amp; Terrace Rim Overlook`;
@@ -3681,6 +3771,12 @@
       }
     }
     if (painterFlash > 0) painterFlash = Math.max(0, painterFlash - dt * 0.65);
+    if (revealAnimTimer > 0) revealAnimTimer = Math.max(0, revealAnimTimer - dt);
+    const targetTS = part2State.unlocked && part2State.lensMode === 1 ? 1.0 : 0.0;
+    const targetPG = part2State.unlocked && part2State.lensMode === 0 ? 1.0 : 0.0;
+    const tsSpeed = revealAnimTimer > 0 ? 1.15 : 3.2;
+    trueSightMix += (targetTS - trueSightMix) * Math.min(1, dt * tsSpeed);
+    painterGhostMix += (targetPG - painterGhostMix) * Math.min(1, dt * 3.2);
     const prevBuffActive = buffs.seaGlassTimer > 0 || buffs.thymeTimer > 0;
     if (buffs.seaGlassTimer > 0) buffs.seaGlassTimer = Math.max(0, buffs.seaGlassTimer - dt);
     if (buffs.thymeTimer > 0) buffs.thymeTimer = Math.max(0, buffs.thymeTimer - dt);
@@ -4254,7 +4350,23 @@
         };
       }
     }
-    if (marbleState.hasBlue && marbleState.hasGreen && !marbleState.reunited) {
+    const canUseLighthouseSocket = () =>
+      !part2State.unlocked &&
+      (discoveredWaystones.has("act4_spires") || targetSubsystems[3] >= 0.5 || !storyMode) &&
+      marbleState.hasBlue &&
+      marbleState.hasGreen;
+    if (canUseLighthouseSocket() && wg.lighthouseSocketPos) {
+      const sock = wg.lighthouseSocketPos;
+      const sd = Math.hypot(player.x - sock.x, player.z - sock.z);
+      if (sd < 4.8 && Math.abs(player.y - (sock.y + 1.0)) < 5.0) {
+        nextInteract = {
+          kind: "lighthouse_socket",
+          pos: sock,
+          prompt: "Hold [E] Slot Sera's Marbles into the Prism Lens",
+        };
+      }
+    }
+    if (marbleState.hasBlue && marbleState.hasGreen && !marbleState.reunited && !nextInteract) {
       const rc = wg.reunionCairnPos;
       const bm = wg.blueMarblePos;
       const dCliff = rc ? Math.hypot(player.x - rc.x, player.z - rc.z) : 999;
@@ -4395,7 +4507,9 @@
       satchel.sea_glass > 0;
     const isHoldWaystone =
       activeInteract && activeInteract.kind === "waystone" && activeInteract.ready;
-    const holdDur = isHoldWaystone ? 1.35 : isHoldRelay ? 0.85 : isHoldLantern ? 0.75 : 0;
+    const isHoldSocket =
+      activeInteract && activeInteract.kind === "lighthouse_socket";
+    const holdDur = isHoldSocket ? 1.45 : isHoldWaystone ? 1.35 : isHoldRelay ? 0.85 : isHoldLantern ? 0.75 : 0;
     if (
       holdDur > 0 &&
       (keys["KeyE"] || touchInteractHeld || gamepadInteractHeld)
@@ -4685,6 +4799,122 @@
     saveProgress();
   }
 
+  function triggerLighthouseReveal(silent = false) {
+    const wg = getWorldGraph();
+    part2State.unlocked = true;
+    part2State.lensMode = 1;
+    if (silent) {
+      painterFlash = 0.0;
+      revealAnimTimer = 0.0;
+      trueSightMix = 1.0;
+      painterGhostMix = 0.0;
+      recordJournalNode("lighthouse_reveal", false, false);
+    } else {
+      painterFlash = 1.75;
+      revealAnimTimer = 4.5;
+      const sock = wg.lighthouseSocketPos || { x: ISLAND.seaStack.x, y: 20, z: ISLAND.seaStack.z };
+      pulseWave.active = true;
+      pulseWave.x = sock.x;
+      pulseWave.z = sock.z;
+      pulseWave.radius = 1.0;
+      pulseWave.intensity = 1.0;
+      pulseWaveColor = [0.42, 1.42, 1.85];
+      playMarbleChime(true);
+      playTone(146.83, 2.2, 0.07, "triangle");
+      showDiagFlash("OPTICAL_FILTER: PAINTERLY_04 [SUSPENDED]", 1800);
+      setTimeout(() => {
+        showDiagFlash("NEW REACH TELEMETRY: ATMOS TOXIC // BIOSPHERE 0.0%", 2600);
+      }, 1950);
+      recordJournalNode("lighthouse_reveal", true, false);
+      triggerLookBeat(0, getTerrainHeight(0, 0) + 12, 0, 2.8);
+    }
+    updateLensHUD();
+    updateObjectivePill();
+    updateControlsPill();
+    if (!silent) saveProgress();
+  }
+  function toggleLensMode() {
+    if (!part2State.unlocked) return;
+    part2State.lensMode = part2State.lensMode === 1 ? 0 : 1;
+    painterFlash = 0.42;
+    playTone(part2State.lensMode === 1 ? 392.0 : 587.33, 0.32, 0.035, "sine");
+    showDiagFlash(
+      part2State.lensMode === 1
+        ? "OPTICAL_FILTER: OFF // TRUE_SIGHT"
+        : "OPTICAL_FILTER: PAINTERLY_04 // MEMORY_BLUEPRINT",
+      900,
+    );
+    updateLensHUD();
+    updateObjectivePill();
+    saveProgress();
+  }
+  function jumpToPart2Playtest(autoReveal = false) {
+    const wg = getWorldGraph();
+    for (const w of getIslandWaystones()) {
+      const lore = getWaystoneLore(w);
+      const biome = getBiomeName(w.x, w.z, w.y);
+      const node = wg.nodeById[w.nodeId || w.id];
+      discoveredWaystones.set(w.id, {
+        ...w,
+        ...lore,
+        biome,
+        nodeId: node ? node.id : w.nodeId || w.id,
+        province: node ? node.province : w.province,
+      });
+      refreshWaystoneVisual(w);
+      if (node) recordJournalNode(node.id, false, false);
+    }
+    targetSubsystems.fill(1);
+    subsystems.fill(1);
+    targetProvincePower.fill(1);
+    provincePower.fill(1);
+    visualUnlockedStage = 3;
+    boundaryMist = 0.0;
+    marbleState.hasBlue = true;
+    marbleState.hasGreen = true;
+    refreshChalkWallMarble();
+    player.flying = true;
+    $("flight-btn").classList.add("active");
+    if ($("t-fly")) $("t-fly").classList.add("active");
+    if (storyMode && !userPickedAtmo) {
+      act2AtmoApplied = true;
+      setAtmoPreset("golden", false);
+      currentAtmo = JSON.parse(JSON.stringify(ATMOS.golden));
+    }
+    const sock = wg.lighthouseSocketPos || {
+      x: ISLAND.seaStack.x - 1.15,
+      y: getTerrainHeight(ISLAND.seaStack.x, ISLAND.seaStack.z) + 19.88,
+      z: ISLAND.seaStack.z + 0.85,
+    };
+    player.x = sock.x - 2.4;
+    player.y = sock.y + 1.4;
+    player.z = sock.z + 2.2;
+    player.vx = player.vy = player.vz = 0;
+    if (autoReveal) {
+      const dx = -player.x, dz = -player.z;
+      player.yaw = Math.atan2(dx, -dz);
+      player.pitch = -0.14;
+      triggerLighthouseReveal(true);
+      showToast("Playtest: Part II (True Sight) — Press [O] to toggle Painter's Eye", 4200);
+    } else {
+      part2State.unlocked = false;
+      part2State.lensMode = 0;
+      trueSightMix = 0.0;
+      painterGhostMix = 0.0;
+      revealAnimTimer = 0.0;
+      const dx = sock.x - player.x, dz = sock.z - player.z;
+      player.yaw = Math.atan2(dx, -dz);
+      player.pitch = clamp(Math.atan2((sock.y + 0.2) - player.y, Math.hypot(dx, dz)), -0.8, 0.5);
+      showToast("Playtest: At Lighthouse Gallery — Hold [E] to slot Sera's Marbles", 4600);
+    }
+    syncSubsystemHUD();
+    renderSatchelBar();
+    updateJournalTelemetry();
+    updateObjectivePill();
+    updateControlsPill();
+    updateChunks(99, Infinity);
+    drawMinimap(true);
+  }
   function attuneWaystone(fromHold = false) {
     if (!activeInteract) return;
     ensureAudioStarted();
@@ -4777,6 +5007,16 @@
       pulseWaveColor = [0.48, 1.45, 1.95];
       playMarbleChime(true);
       saveProgress();
+      activeInteract = null;
+      $("interact-prompt").classList.remove("show");
+      return;
+    }
+    if (kind === "lighthouse_socket") {
+      if (!fromHold) {
+        showToast("Hold [E] to slot Sera's marbles into the Prism Lens");
+        return;
+      }
+      triggerLighthouseReveal(false);
       activeInteract = null;
       $("interact-prompt").classList.remove("show");
       return;
@@ -4987,6 +5227,10 @@
     if (node.journal && node.journal.diagnostic) {
       showDiagFlash(node.journal.diagnostic, 1600);
     }
+    if (node.journal && node.journal.anomaly) {
+      const anomalyMsg = node.journal.anomaly;
+      setTimeout(() => showDiagFlash(anomalyMsg, 400), 1850);
+    }
     const prov = clamp(node.province ?? 0, 0, 3);
     targetSubsystems[prov] = 1.0;
     targetProvincePower[prov] = 1.0;
@@ -5146,7 +5390,12 @@
     for (const c of playerCairns) {
       plot(c.x, c.z, "#e2e8f0", 2.8, "diamond");
     }
-    if (marbleState.hasBlue && !marbleState.reunited) {
+    if (!part2State.unlocked && (discoveredWaystones.has("act4_spires") || targetSubsystems[3] >= 0.5 || !storyMode) && marbleState.hasBlue && marbleState.hasGreen) {
+      const wgMm = getWorldGraph();
+      if (wgMm.lighthouseSocketPos) {
+        plot(wgMm.lighthouseSocketPos.x, wgMm.lighthouseSocketPos.z, "#5eead4", 4.6, "diamond");
+      }
+    } else if (marbleState.hasBlue && !marbleState.reunited) {
       const wgMm = getWorldGraph();
       const mTgt = !marbleState.hasGreen ? wgMm.greenMarblePos : wgMm.reunionCairnPos;
       if (mTgt) plot(mTgt.x, mTgt.z, marbleState.hasGreen ? "#60a5fa" : "#34d399", 3.6);
@@ -5243,7 +5492,18 @@
         true,
       );
     }
-    if (marbleState.hasBlue && !marbleState.reunited) {
+    if (!part2State.unlocked && (discoveredWaystones.has("act4_spires") || targetSubsystems[3] >= 0.5 || !storyMode) && marbleState.hasBlue && marbleState.hasGreen) {
+      const wgC = getWorldGraph();
+      if (wgC.lighthouseSocketPos) {
+        drawMark(
+          Math.atan2(wgC.lighthouseSocketPos.x - player.x, -(wgC.lighthouseSocketPos.z - player.z)),
+          "",
+          "#5eead4",
+          true,
+          true,
+        );
+      }
+    } else if (marbleState.hasBlue && !marbleState.reunited) {
       const wgC = getWorldGraph();
       const mTgt = !marbleState.hasGreen ? wgC.greenMarblePos : wgC.reunionCairnPos;
       if (mTgt) {
@@ -5617,6 +5877,10 @@
       const gm = wgB.greenMarblePos;
       const gd2 = (gm.x - camPos[0]) ** 2 + (gm.z - camPos[2]) ** 2;
       if (gd2 < 32400) beacons.push([gd2, gm.x, gm.y, gm.z, 0.05, 7.5, 3.0, 0.55]);
+    } else if (!part2State.unlocked && (discoveredWaystones.has("act4_spires") || targetSubsystems[3] >= 0.5 || !storyMode) && marbleState.hasBlue && marbleState.hasGreen && wgB.lighthouseSocketPos) {
+      const sock = wgB.lighthouseSocketPos;
+      const sd2 = (sock.x - camPos[0]) ** 2 + (sock.z - camPos[2]) ** 2;
+      if (sd2 < 90000) beacons.push([sd2, sock.x, sock.y, sock.z, 0.12, 11.0, 3.0, 0.72]);
     } else if (marbleState.hasBlue && marbleState.hasGreen && !marbleState.reunited && wgB.reunionCairnPos) {
       const rc = wgB.reunionCairnPos;
       const rd2 = (rc.x - camPos[0]) ** 2 + (rc.z - camPos[2]) ** 2;
@@ -5700,6 +5964,7 @@
     leanAmt,
     matType = 0,
     minFadeDist = 0,
+    isFlora = 0,
   ) {
     const maxD2 = fadeDist > 1 ? (fadeDist + CHUNK_SIZE * 0.78) ** 2 : 0;
     let bound = false;
@@ -5723,6 +5988,8 @@
         gl.uniform1f(uLoc(progs.prop, "uMinFadeDist"), minFadeDist);
         gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), leanAmt);
         gl.uniform1i(uLoc(progs.prop, "uMatType"), matType);
+        const locFlora = uLoc(progs.prop, "uPropFlora");
+        if (locFlora) gl.uniform1f(locFlora, isFlora ? 1.0 : 0.0);
       }
       bindInstAttribs(ib.buf);
       gl.drawElementsInstanced(
@@ -5753,6 +6020,8 @@
         gl.uniform1f(uLoc(progs.prop, "uMinFadeDist"), minFadeDist);
         gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), 0.08);
         gl.uniform1i(uLoc(progs.prop, "uMatType"), 0);
+        const locFlora = uLoc(progs.prop, "uPropFlora");
+        if (locFlora) gl.uniform1f(locFlora, 1.0);
       }
       bindInstAttribs(ibBuf);
       gl.drawElementsInstanced(
@@ -5764,7 +6033,7 @@
       );
     }
   }
-  function drawShadowType(mesh, type, shChunks, albTex, alphaTest, leanAmt) {
+  function drawShadowType(mesh, type, shChunks, albTex, alphaTest, leanAmt, isFlora = 0) {
     let bound = false;
     for (let i = 0; i < shChunks.length; i++) {
       const ib = shChunks[i].instBufs[type];
@@ -5776,6 +6045,8 @@
         gl.uniform1i(uLoc(progs.shadow, "uAlphaTest"), alphaTest);
         gl.uniform1f(uLoc(progs.shadow, "uLeanAmt"), leanAmt);
         gl.uniform1i(uLoc(progs.shadow, "uIsInst"), 1);
+        const locFlora = uLoc(progs.shadow, "uPropFlora");
+        if (locFlora) gl.uniform1f(locFlora, isFlora ? 1.0 : 0.0);
       }
       bindInstAttribs(ib.buf);
       gl.drawElementsInstanced(
@@ -5797,13 +6068,15 @@
       rebuildScreenFBOs(w, h);
     }
   }
+  let activeRenderAtmo = null;
   function setAtmoUniforms(prog, camPos, sd, effFog, lC, cloudCover) {
+    const a = activeRenderAtmo || currentAtmo;
     gl.uniform3fv(uLoc(prog, "uCamPos"), camPos);
     gl.uniform3fv(uLoc(prog, "uSunDir"), sd);
-    gl.uniform3fv(uLoc(prog, "uSunCol"), currentAtmo.sunCol);
-    gl.uniform3fv(uLoc(prog, "uSkyZenith"), currentAtmo.zenith);
-    gl.uniform3fv(uLoc(prog, "uSkyHorizon"), currentAtmo.horizon);
-    gl.uniform3fv(uLoc(prog, "uFogCol"), currentAtmo.fog);
+    gl.uniform3fv(uLoc(prog, "uSunCol"), a.sunCol);
+    gl.uniform3fv(uLoc(prog, "uSkyZenith"), a.zenith);
+    gl.uniform3fv(uLoc(prog, "uSkyHorizon"), a.horizon);
+    gl.uniform3fv(uLoc(prog, "uFogCol"), a.fog);
     gl.uniform1f(uLoc(prog, "uFogDensity"), effFog);
     gl.uniform1f(uLoc(prog, "uLightning"), weatherState.lightning);
     gl.uniform1f(uLoc(prog, "uCloudCover"), cloudCover);
@@ -5813,6 +6086,8 @@
     if (locStage) gl.uniform1f(locStage, visualUnlockedStage);
     const locBMist = uLoc(prog, "uBoundaryMist");
     if (locBMist) gl.uniform1f(locBMist, boundaryMist);
+    const locTS = uLoc(prog, "uTrueSight");
+    if (locTS) gl.uniform1f(locTS, trueSightMix);
   }
 
   let lastTime = performance.now();
@@ -6363,6 +6638,10 @@
     gl.uniformMatrix4fv(uLoc(progs.shadow, "uLightVP"), false, lightVP);
     gl.uniform1f(uLoc(progs.shadow, "uTime"), t);
     gl.uniform1f(uLoc(progs.shadow, "uWind"), windStrength);
+    const locShTS = uLoc(progs.shadow, "uTrueSight");
+    if (locShTS) gl.uniform1f(locShTS, trueSightMix);
+    const locShFlora = uLoc(progs.shadow, "uPropFlora");
+    if (locShFlora) gl.uniform1f(locShFlora, 0.0);
     gl.uniform1i(uLoc(progs.shadow, "uIsInst"), 0);
     gl.uniform1i(uLoc(progs.shadow, "uAlphaTest"), 0);
     for (const ch of shChunks) {
@@ -6376,6 +6655,7 @@
       textures.bark.alb,
       0,
       0.08,
+      1,
     );
     drawShadowType(
       meshes.decidTrunk,
@@ -6384,6 +6664,7 @@
       textures.bark.alb,
       0,
       0.08,
+      1,
     );
     drawShadowType(
       meshes.snag,
@@ -6510,6 +6791,7 @@
         textures.bark.alb,
         0,
         0.0,
+        1,
       );
     if (meshes.stoneWall)
       drawShadowType(
@@ -6528,6 +6810,7 @@
       textures.pine,
       1,
       0.08,
+      1,
     );
     drawShadowType(
       meshes.decidFoliage,
@@ -6536,6 +6819,7 @@
       textures.leaf,
       1,
       0.08,
+      1,
     );
 
     // 2. Main HDR MRT Pass
@@ -6544,6 +6828,30 @@
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
+    const tsMix = trueSightMix;
+    activeRenderAtmo = tsMix > 0.001 ? {
+      sunCol: [
+        lerp(currentAtmo.sunCol[0], 2.45, tsMix),
+        lerp(currentAtmo.sunCol[1], 1.52, tsMix),
+        lerp(currentAtmo.sunCol[2], 0.76, tsMix),
+      ],
+      zenith: [
+        lerp(currentAtmo.zenith[0], 0.16, tsMix),
+        lerp(currentAtmo.zenith[1], 0.14, tsMix),
+        lerp(currentAtmo.zenith[2], 0.17, tsMix),
+      ],
+      horizon: [
+        lerp(currentAtmo.horizon[0], 0.54, tsMix),
+        lerp(currentAtmo.horizon[1], 0.36, tsMix),
+        lerp(currentAtmo.horizon[2], 0.20, tsMix),
+      ],
+      fog: [
+        lerp(currentAtmo.fog[0], 0.42, tsMix),
+        lerp(currentAtmo.fog[1], 0.30, tsMix),
+        lerp(currentAtmo.fog[2], 0.19, tsMix),
+      ],
+    } : currentAtmo;
+
     const effFog =
       currentAtmo.fogDensity *
       0.34 *
@@ -6551,6 +6859,7 @@
       (buffs.seaGlassTimer > 0 ? 0.62 : 1.0) *
       (1 + weatherState.rain * 0.42 + weatherState.snow * 0.35) *
       (1 + boundaryMist * 1.8) *
+      (1 + tsMix * 0.55) *
       clamp(1 - Math.max(0, player.y - 16) * 0.0085, 0.42, 1);
     const glowInt = clamp(1.65 - sd[1] * 1.15, 0.55, 1.9);
     const { lC, cC, fC, bC, lhC } = gatherDynamicSources(
@@ -6563,7 +6872,8 @@
       smoothstep(0.28, 0.06, sd[1]) *
       (1 - weatherState.rain * 0.85) *
       (1 - weatherState.snow * 0.85) *
-      lerp(0.12, 1.0, storyMode ? wildlifeState.ecoInsects : 1.0);
+      lerp(0.12, 1.0, storyMode ? wildlifeState.ecoInsects : 1.0) *
+      (1 - tsMix);
     const climNow = getClimate(player.x, player.z);
     const auroraStr =
       clamp(1.15 - climNow.temp * 0.55, 0.62, 1.0) *
@@ -6683,6 +6993,9 @@
       0,
       tree3DFade,
       0.08,
+      0,
+      0,
+      1,
     );
     drawPropType(
       meshes.decidTrunk,
@@ -6693,6 +7006,9 @@
       0,
       tree3DFade,
       0.08,
+      0,
+      0,
+      1,
     );
     if (meshes.fallenLog) {
       drawPropType(
@@ -6705,6 +7021,8 @@
         110,
         0.0,
         0,
+        0,
+        1,
       );
     }
     if (meshes.stoneWall) {
@@ -6787,6 +7105,8 @@
       gl.uniform1f(uLoc(progs.prop, "uFadeDist"), 0);
       gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), 0);
       gl.uniform1i(uLoc(progs.prop, "uMatType"), 8);
+      const locStoneFlora = uLoc(progs.prop, "uPropFlora");
+      if (locStoneFlora) gl.uniform1f(locStoneFlora, 0.0);
       gl.bindBuffer(gl.ARRAY_BUFFER, render._stoneBuf);
       gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW);
       bindInstAttribs(render._stoneBuf);
@@ -6816,6 +7136,11 @@
           mInst.push(base.x + 0.11, base.y, base.z + 0.04, 1.0, 0, 0.85, 0.5, 1.0);
         }
       }
+      if (part2State.unlocked && wgM.lighthouseSocketPos) {
+        const sk = wgM.lighthouseSocketPos;
+        mInst.push(sk.x - 0.12, sk.y, sk.z, 1.05, 0, 0.15, 0.4, 1.0);
+        mInst.push(sk.x + 0.12, sk.y, sk.z + 0.04, 1.05, 0, 0.85, 0.5, 1.0);
+      }
       if (mInst.length > 0) {
         if (!render._marbleBuf) render._marbleBuf = gl.createBuffer();
         gl.bindVertexArray(meshes.glassMarble.vao);
@@ -6825,6 +7150,8 @@
         gl.uniform1f(uLoc(progs.prop, "uFadeDist"), 0);
         gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), 0);
         gl.uniform1i(uLoc(progs.prop, "uMatType"), 15);
+        const locMarbleFlora = uLoc(progs.prop, "uPropFlora");
+        if (locMarbleFlora) gl.uniform1f(locMarbleFlora, 0.0);
         gl.bindBuffer(gl.ARRAY_BUFFER, render._marbleBuf);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mInst), gl.DYNAMIC_DRAW);
         bindInstAttribs(render._marbleBuf);
@@ -6860,6 +7187,8 @@
       gl.uniform1f(uLoc(progs.prop, "uFadeDist"), 0);
       gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), 0);
       gl.uniform1i(uLoc(progs.prop, "uMatType"), 15);
+      const locPetalFlora = uLoc(progs.prop, "uPropFlora");
+      if (locPetalFlora) gl.uniform1f(locPetalFlora, 0.0);
       gl.bindBuffer(gl.ARRAY_BUFFER, render._petalBuf);
       gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW);
       bindInstAttribs(render._petalBuf);
@@ -6896,6 +7225,8 @@
       gl.uniform1f(uLoc(progs.prop, "uMinFadeDist"), 0);
       gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), 0);
       gl.uniform1i(uLoc(progs.prop, "uMatType"), matType);
+      const locWFlora = uLoc(progs.prop, "uPropFlora");
+      if (locWFlora) gl.uniform1f(locWFlora, 1.0);
       gl.bindBuffer(gl.ARRAY_BUFFER, render[bufKey]);
       gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW);
       bindInstAttribs(render[bufKey]);
@@ -7230,6 +7561,8 @@
       gl.uniform1f(uLoc(progs.prop, "uMinFadeDist"), 0);
       gl.uniform1f(uLoc(progs.prop, "uLeanAmt"), 0.0);
       gl.uniform1i(uLoc(progs.prop, "uMatType"), 6);
+      const locBoatFlora = uLoc(progs.prop, "uPropFlora");
+      if (locBoatFlora) gl.uniform1f(locBoatFlora, 0.0);
       bindInstAttribs(boatInstBuf);
       gl.drawElementsInstanced(
         gl.TRIANGLES,
@@ -7248,6 +7581,9 @@
       1,
       tree3DFade,
       0.08,
+      0,
+      0,
+      1,
     );
     drawPropType(
       meshes.decidFoliage,
@@ -7258,6 +7594,9 @@
       1,
       tree3DFade,
       0.08,
+      0,
+      0,
+      1,
     );
     if (distantForest) {
       if (distantForest.sectors && distantForest.sectors.length) {
@@ -7291,6 +7630,8 @@
         76,
         0.08,
         0,
+        0,
+        1,
       );
     }
     if (meshes.reeds) {
@@ -7304,6 +7645,8 @@
         72,
         0.0,
         16,
+        0,
+        1,
       );
     }
     drawPropType(
@@ -7315,6 +7658,9 @@
       1,
       56,
       0.1,
+      0,
+      0,
+      1,
     );
     drawPropType(
       meshes.grass,
@@ -7325,6 +7671,9 @@
       1,
       44,
       0.12,
+      0,
+      0,
+      1,
     );
     drawPropType(
       meshes.wildflower,
@@ -7335,6 +7684,9 @@
       1,
       38,
       0.14,
+      0,
+      0,
+      1,
     );
 
     // 2c-sky. Sky Dome (depth-tested at far plane after opaque terrain & props)
@@ -7346,20 +7698,22 @@
     const invVP = invertM4(vp);
     gl.uniformMatrix4fv(uLoc(progs.sky, "uInvVP"), false, invVP);
     gl.uniform3fv(uLoc(progs.sky, "uSunDir"), sd);
-    gl.uniform3fv(uLoc(progs.sky, "uSunCol"), currentAtmo.sunCol);
-    gl.uniform3fv(uLoc(progs.sky, "uSkyZenith"), currentAtmo.zenith);
-    gl.uniform3fv(uLoc(progs.sky, "uSkyHorizon"), currentAtmo.horizon);
+    gl.uniform3fv(uLoc(progs.sky, "uSunCol"), activeRenderAtmo.sunCol);
+    gl.uniform3fv(uLoc(progs.sky, "uSkyZenith"), activeRenderAtmo.zenith);
+    gl.uniform3fv(uLoc(progs.sky, "uSkyHorizon"), activeRenderAtmo.horizon);
     gl.uniform1f(uLoc(progs.sky, "uTime"), t);
     gl.uniform1f(uLoc(progs.sky, "uCloudCover"), cloudCover);
     gl.uniform1f(uLoc(progs.sky, "uLightning"), weatherState.lightning);
     gl.uniform1f(uLoc(progs.sky, "uAuroraStrength"), auroraStr);
+    const locSkyTS = uLoc(progs.sky, "uTrueSight");
+    if (locSkyTS) gl.uniform1f(locSkyTS, tsMix);
     gl.bindVertexArray(emptyVAO);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.depthFunc(gl.LESS);
     gl.depthMask(true);
 
     // 2d. Soaring Birds (daylight and dusk only, gradually introduced as hearths/stones awaken)
-    const ecoBirdsEff = storyMode ? wildlifeState.ecoBirds : 1.0;
+    const ecoBirdsEff = (storyMode ? wildlifeState.ecoBirds : 1.0) * (1 - tsMix);
     if (sd[1] > 0.05 && ecoBirdsEff > 0.02) {
       const activeBirds = ecoBirdsEff * 24.0 * (1 - weatherState.storm * 0.85);
       const birdCount = Math.min(24, Math.ceil(activeBirds + 1));
@@ -7380,7 +7734,7 @@
       gl.uniform1f(uLoc(progs.birds, "uSunY"), sd[1]);
       gl.uniform1f(uLoc(progs.birds, "uActiveBirds"), activeBirds);
       gl.uniform3fv(uLoc(progs.birds, "uRegionTint"), birdTint);
-      gl.uniform3fv(uLoc(progs.birds, "uFogCol"), currentAtmo.fog);
+      gl.uniform3fv(uLoc(progs.birds, "uFogCol"), activeRenderAtmo.fog);
       gl.uniform1f(uLoc(progs.birds, "uFogDensity"), effFog);
       gl.bindVertexArray(emptyVAO);
       gl.drawArrays(gl.TRIANGLES, 0, birdCount * 30);
@@ -7481,10 +7835,12 @@
       }
     }
     const pScale = canvas.height * 0.82;
-    if (cC > 0) {
+    if (cC > 0 && tsMix < 0.85) {
       useCamProg(progs.particles, vp, camPos, t);
       gl.uniform1f(uLoc(progs.particles, "uWind"), windStrength);
       gl.uniform1f(uLoc(progs.particles, "uPointScale"), pScale);
+      const locPartTS0 = uLoc(progs.particles, "uTrueSight");
+      if (locPartTS0) gl.uniform1f(locPartTS0, tsMix);
       gl.uniform4fv(uLoc(progs.particles, "uSources[0]"), chimneyBuf);
       gl.uniform1i(uLoc(progs.particles, "uKind"), 0);
       gl.bindVertexArray(emptyVAO);
@@ -7494,6 +7850,8 @@
       useCamProg(progs.particles, vp, camPos, t);
       gl.uniform1f(uLoc(progs.particles, "uWind"), windStrength);
       gl.uniform1f(uLoc(progs.particles, "uPointScale"), pScale);
+      const locPartTS1 = uLoc(progs.particles, "uTrueSight");
+      if (locPartTS1) gl.uniform1f(locPartTS1, tsMix);
       gl.uniform4fv(uLoc(progs.particles, "uSources[0]"), fireBuf);
       gl.bindVertexArray(emptyVAO);
       gl.uniform1i(uLoc(progs.particles, "uKind"), 6);
@@ -7509,6 +7867,8 @@
       useCamProg(progs.particles, vp, camPos, t);
       gl.uniform1f(uLoc(progs.particles, "uWind"), windStrength);
       gl.uniform1f(uLoc(progs.particles, "uPointScale"), pScale);
+      const locPartTS2 = uLoc(progs.particles, "uTrueSight");
+      if (locPartTS2) gl.uniform1f(locPartTS2, tsMix);
       gl.bindVertexArray(emptyVAO);
       if (autumnStr > 0.02) {
         gl.uniform1f(uLoc(progs.particles, "uStrength"), autumnStr);
@@ -7556,10 +7916,13 @@
           pollenRegion *
           (storyMode ? wildlifeState.ecoInsects : 1.0)
         : 0;
-    if (fC > 0 || fireflyInt > 0.02 || moteStr > 0.02) {
+    const moteStrEff = Math.max(moteStr, tsMix * 0.65);
+    if (fC > 0 || fireflyInt > 0.02 || moteStrEff > 0.02) {
       useCamProg(progs.particles, vp, camPos, t);
       gl.uniform1f(uLoc(progs.particles, "uWind"), windStrength);
       gl.uniform1f(uLoc(progs.particles, "uPointScale"), pScale);
+      const locPartTS3 = uLoc(progs.particles, "uTrueSight");
+      if (locPartTS3) gl.uniform1f(locPartTS3, tsMix);
       gl.bindVertexArray(emptyVAO);
       if (fC > 0) {
         gl.uniform4fv(uLoc(progs.particles, "uSources[0]"), fireBuf);
@@ -7571,8 +7934,8 @@
         gl.uniform1i(uLoc(progs.particles, "uKind"), 2);
         gl.drawArrays(gl.POINTS, 0, 200);
       }
-      if (moteStr > 0.02) {
-        gl.uniform1f(uLoc(progs.particles, "uStrength"), moteStr);
+      if (moteStrEff > 0.02) {
+        gl.uniform1f(uLoc(progs.particles, "uStrength"), moteStrEff);
         gl.uniform1i(uLoc(progs.particles, "uKind"), 5);
         gl.drawArrays(gl.POINTS, 0, 140);
       }
@@ -7728,6 +8091,10 @@
     if (locCompSubs) gl.uniform4fv(locCompSubs, effSubs);
     const locPFlash = uLoc(progs.composite, "uPainterFlash");
     if (locPFlash) gl.uniform1f(locPFlash, painterFlash);
+    const locCompTS = uLoc(progs.composite, "uTrueSight");
+    if (locCompTS) gl.uniform1f(locCompTS, tsMix);
+    const locCompPG = uLoc(progs.composite, "uPainterGhost");
+    if (locCompPG) gl.uniform1f(locCompPG, painterGhostMix);
     const locSsaoStr = uLoc(progs.composite, "uSsaoStrength");
     if (locSsaoStr) gl.uniform1f(locSsaoStr, ssaoEnabled ? 1.0 : 0.0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -7963,6 +8330,11 @@
     marbleState.pineEchoSeen = false;
     marbleState.reunited = false;
     marbleState.reunionSite = "cliff";
+    part2State.unlocked = false;
+    part2State.lensMode = 0;
+    trueSightMix = 0.0;
+    painterGhostMix = 0.0;
+    revealAnimTimer = 0.0;
     mirrorAlign.clear();
     vaneChips.clear();
     buffs.seaGlassTimer = 0;
@@ -8242,6 +8614,11 @@
     $("seed-go").onclick = () => resetWorldSeed($("seed-input").value);
     $("seed-rand").onclick = () =>
       resetWorldSeed(Math.floor(1000 + Math.random() * 90000));
+    if ($("lens-pill")) $("lens-pill").onclick = toggleLensMode;
+    if ($("lens-toggle-btn")) $("lens-toggle-btn").onclick = toggleLensMode;
+    if ($("t-lens")) $("t-lens").onclick = toggleLensMode;
+    if ($("skip-reveal-btn")) $("skip-reveal-btn").onclick = () => jumpToPart2Playtest(false);
+    if ($("skip-part2-btn")) $("skip-part2-btn").onclick = () => jumpToPart2Playtest(true);
     const enterBtn = $("loader-enter-btn");
     if (enterBtn) enterBtn.onclick = dismissLoader;
 
@@ -8277,6 +8654,7 @@
         else if (e.code === "KeyE") attuneWaystone();
         else if (e.code === "KeyR") triggerWorldPlay();
         else if (e.code === "KeyQ") cycleActiveTool(1);
+        else if (e.code === "KeyO") toggleLensMode();
         else if (e.code === "KeyG") startSwoopToLandmark();
         else if (e.code === "KeyX") startSwoopToRegion();
         else if (e.code === "KeyV") toggleTour();
@@ -8569,6 +8947,13 @@
     drawMinimap(true);
     bindUI();
 
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("part2") === "1") {
+      jumpToPart2Playtest(true);
+    } else if (params.get("reveal") === "1") {
+      jumpToPart2Playtest(false);
+    }
+
     // Render first frame behind the mist before revealing the entry button
     lastTime = performance.now();
     requestAnimationFrame(render);
@@ -8583,6 +8968,9 @@
     if (statusEl) statusEl.classList.add("hidden");
     if (enterBtn) enterBtn.classList.add("ready");
     loaderReady = true;
+    if (params.get("part2") === "1" || params.get("reveal") === "1") {
+      dismissLoader();
+    }
   }
 
   bootstrap();

@@ -28,7 +28,7 @@
   `;
   const GLSL_ATMO_PBR = `
     uniform vec3 uCamPos, uSunDir, uSunCol, uSkyZenith, uSkyHorizon, uFogCol;
-    uniform float uFogDensity, uExposure, uLightning, uCloudCover, uUnlockedStage, uBoundaryMist;
+    uniform float uFogDensity, uExposure, uLightning, uCloudCover, uUnlockedStage, uBoundaryMist, uTrueSight;
     uniform vec4 uPointLights[8]; uniform int uPointLightCount;
 
     float evalCloudShadow(vec3 wp, float t){
@@ -53,6 +53,7 @@
     // 3-point hemisphere ambient (ground bounce + horizon + zenith) + sky specular IBL
     vec3 evalAmbientIBL(vec3 N, vec3 V, vec3 alb, float rough, float ao){
       vec3 groundCol = mix(uSkyHorizon * 0.30, vec3(0.16, 0.17, 0.12), 0.45);
+      groundCol = mix(groundCol, vec3(0.11, 0.09, 0.07), uTrueSight * 0.7);
       vec3 skyAmb = mix(uSkyHorizon * 0.44, uSkyZenith * 0.68, clamp(N.y, 0.0, 1.0));
       vec3 hemi = mix(groundCol, skyAmb, smoothstep(-0.6, 0.35, N.y));
       float goldenMask = smoothstep(0.0, 0.08, uSunDir.y) * (1.0 - smoothstep(0.14, 0.34, uSunDir.y)) * (1.0 - smoothstep(0.4, 0.85, uCloudCover));
@@ -203,7 +204,7 @@
       skyDomeVS,
       `
       uniform mat4 uInvVP; uniform vec3 uSunDir, uSunCol, uSkyZenith, uSkyHorizon;
-      uniform float uTime, uCloudCover, uLightning, uAuroraStrength;
+      uniform float uTime, uCloudCover, uLightning, uAuroraStrength, uTrueSight;
       in vec2 vUv;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
       void main(){
@@ -233,7 +234,7 @@
           if(st > 0.9922){
             float tw = 0.55 + 0.45 * sin(uTime * 3.2 + st * 900.0);
             vec3 stCol = mix(vec3(0.78, 0.88, 1.0), vec3(1.0, 0.90, 0.76), fract(st * 137.0));
-            sky += stCol * smoothstep(0.9922, 1.0, st) * tw * night * smoothstep(0.03, 0.24, dir.y) * 1.85;
+            sky += stCol * smoothstep(0.9922, 1.0, st) * tw * night * smoothstep(0.03, 0.24, dir.y) * 1.85 * (1.0 - uTrueSight * 0.45);
           }
           if(uAuroraStrength > 0.02 && dir.y > 0.08){
             vec2 aUv = dir.xz / (dir.y + 0.22);
@@ -241,7 +242,7 @@
             float ribbon = exp(-abs(wave) * 3.4) * fbm2D(vec2(aUv.x * 2.2, aUv.y * 0.6 - uTime * 0.07));
             float vMask = smoothstep(0.08, 0.32, dir.y) * (1.0 - smoothstep(0.55, 0.92, dir.y));
             vec3 aCol = mix(vec3(0.12, 1.55, 0.82), vec3(0.62, 0.30, 1.45), smoothstep(0.22, 0.62, dir.y));
-            sky += aCol * ribbon * vMask * night * uAuroraStrength * 1.15;
+            sky += aCol * ribbon * vMask * night * uAuroraStrength * 1.15 * (1.0 - uTrueSight * 0.85);
           }
           float slot = floor(uTime * 0.14);
           float phase = fract(uTime * 0.14);
@@ -269,8 +270,15 @@
             vec3 cCol = mix(shadowCol, brightCol, clamp(lit * (0.48 + 0.52 * sunDot), 0.0, 1.0));
             cCol += uSunCol * silver;
             cCol += vec3(0.65, 0.78, 1.0) * uLightning * 1.4;
+            if(uTrueSight > 0.001){
+              vec3 toxicCloud = mix(vec3(0.24, 0.19, 0.15), vec3(0.88, 0.62, 0.34), clamp(lit, 0.0, 1.0));
+              cCol = mix(cCol, toxicCloud, uTrueSight * 0.78);
+            }
             sky = mix(sky, cCol, c * smoothstep(0.02, 0.22, dir.y) * 0.84);
           }
+        }
+        if(uTrueSight > 0.001){
+          sky = mix(sky, vec3(0.46, 0.31, 0.17) * max(uSunDir.y * 1.4 + 0.25, 0.18), exp(-h * 4.8) * uTrueSight * 0.55);
         }
         sky += vec3(0.32, 0.42, 0.58) * uLightning;
         fragColor = vec4(sky, 1.0);
@@ -488,7 +496,25 @@
         float sunHit = clamp(max(dot(N, uSunDir), 0.0) * sh, 0.0, 1.0);
         float grassMask = (1.0 - rockM) * (1.0 - sandM) * (1.0 - snowM) * (1.0 - pathMask * 0.90);
         vec3 warmGrassHi = mix(vec3(0.95, 1.00, 0.90), vec3(1.28, 1.16, 0.56), mix(1.0, uProvincePower.x, clamp(vBiome.x, 0.0, 1.0)));
-        alb = mix(alb, alb * mix(vec3(0.68, 0.92, 0.78), warmGrassHi, smoothstep(0.08, 0.62, sunHit)), grassMask);
+        alb = mix(alb, alb * mix(vec3(0.68, 0.92, 0.78), warmGrassHi, smoothstep(0.08, 0.62, sunHit)), grassMask * (1.0 - uTrueSight));
+        if(uTrueSight > 0.001){
+          float ashN = fbm2D2(vWorldPos.xz * 0.032 + vec2(1.7, -3.4));
+          float sulfStreak = smoothstep(0.56, 0.80, fbm2D(vWorldPos.xz * 0.045 + vec2(3.7, -2.1)));
+          float gritN = 0.82 + 0.34 * vnoise(vWorldPos.xz * 1.85);
+          vec3 basaltAsh = mix(vec3(0.12, 0.115, 0.11), vec3(0.21, 0.19, 0.16), ashN) * gritN;
+          vec3 sulfCol = vec3(0.46, 0.34, 0.14) * gritN;
+          vec3 barrenSoil = mix(basaltAsh, sulfCol, sulfStreak * (1.0 - sandM * 0.55));
+          vec3 cliffBasalt = mix(vec3(0.11, 0.105, 0.10), vec3(0.22, 0.19, 0.15), clamp(vnoise(vWorldPos.xz * 0.14 + vWorldPos.y * 0.12), 0.0, 1.0)) * gritN;
+          vec3 ironScree = mix(vec3(0.24, 0.21, 0.19), vec3(0.36, 0.32, 0.28), ashN);
+          vec3 barrenRock = mix(cliffBasalt, ironScree, clamp(vSpires * 1.15, 0.0, 1.0));
+          vec3 barrenAlb = mix(barrenSoil, barrenRock, clamp(rockM + wallMask * 0.7, 0.0, 1.0));
+          barrenAlb = mix(barrenAlb, vec3(0.17, 0.16, 0.13) * gritN, sandM * 0.85);
+          float highAshFrost = snowM * smoothstep(105.0, 155.0, vWorldPos.y);
+          barrenAlb = mix(barrenAlb, vec3(0.56, 0.54, 0.50), highAshFrost * 0.72);
+          barrenAlb *= mix(1.0, 0.72, wet);
+          alb = mix(alb, barrenAlb, uTrueSight);
+          rough = mix(rough, mix(0.88, 0.42, wet * 0.85), uTrueSight * 0.75);
+        }
         vec3 direct = evalPBR(N, V, uSunDir, alb, rough, uSunCol * sh);
         if(uPulseWave.w > 0.001){
           float pDist = length(vWorldPos.xz - uPulseWave.xy);
@@ -531,7 +557,7 @@
       layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNorm; layout(location=2) in vec2 aUV;
       layout(location=3) in float aAO; layout(location=4) in float aSway;
       layout(location=5) in vec4 aInstPosScale; layout(location=6) in vec4 aInstMeta;
-      uniform mat4 uViewProj; uniform vec3 uPlayerPos; uniform float uTime, uWind, uLeanAmt, uFadeDist; uniform int uMatType;
+      uniform mat4 uViewProj; uniform vec3 uPlayerPos; uniform float uTime, uWind, uLeanAmt, uFadeDist, uTrueSight, uPropFlora; uniform int uMatType;
       out vec3 vWorldPos, vNorm; out vec2 vUV; out float vAO, vTint, vPartId, vEmissive, vSeed, vLocalY;
       void main(){
         vec3 lp = aPos;
@@ -637,8 +663,13 @@
         } else {
           R = instBasis(aInstMeta.x, uLeanAmt, aInstMeta.z);
         }
-        vec3 wp = aInstPosScale.xyz + vec3(0.0, bobY, 0.0) + (R * lp) * aInstPosScale.w;
-        wp = applyWindSway(wp, aInstPosScale.xyz, max(aSway, 0.0), uTime, uWind);
+        float floraScale = 1.0;
+        if(uPropFlora > 0.5 && uTrueSight > 0.001){
+          floraScale = 1.0 - smoothstep(0.05, 0.90, uTrueSight);
+          lp *= floraScale;
+        }
+        vec3 wp = aInstPosScale.xyz + vec3(0.0, bobY * floraScale, 0.0) + (R * lp) * aInstPosScale.w;
+        wp = applyWindSway(wp, aInstPosScale.xyz, max(aSway, 0.0) * floraScale, uTime, uWind);
         if(aSway > 0.01 && uFadeDist > 1.0){
           vec2 dp = wp.xz - uPlayerPos.xz; float d = length(dp);
           if(d < 1.85 && abs(wp.y - uPlayerPos.y) < 2.2){
@@ -767,7 +798,7 @@
             float barkGrain = 0.88 + 0.18 * vnoise(vWorldPos.xz * 2.5 + vWorldPos.y * 1.6);
             alb = mix(vec3(0.84, 0.86, 0.84) * barkGrain, vec3(0.38, 0.36, 0.34), lenticel * 0.55);
             if(vLocalY < 0.75){
-              float rootMoss = (1.0 - smoothstep(0.0, 0.75, vLocalY)) * (0.55 + 0.45 * vnoise(vWorldPos.xz * 3.2));
+              float rootMoss = (1.0 - smoothstep(0.0, 0.75, vLocalY)) * (0.55 + 0.45 * vnoise(vWorldPos.xz * 3.2)) * (1.0 - uTrueSight);
               alb = mix(alb, vec3(0.24, 0.42, 0.22), rootMoss * 0.62);
             }
             rough = 0.78;
@@ -1052,7 +1083,7 @@
           // Pastoral weathered dry-stone wall blockwork with mossy mortar crevices
           float course = 0.76 + 0.24 * smoothstep(0.0, 0.20, abs(fract(vWorldPos.y * 3.8 + vnoise(vWorldPos.xz * 0.9) * 0.25) - 0.5));
           float stN = vnoise(vWorldPos.xz * 3.4 + vWorldPos.y * 4.6);
-          float moss = smoothstep(0.46, 0.82, vnoise(vWorldPos.xz * 1.15)) * 0.42;
+          float moss = smoothstep(0.46, 0.82, vnoise(vWorldPos.xz * 1.15)) * 0.42 * (1.0 - uTrueSight);
           alb = tex.rgb * vec3(0.56, 0.52, 0.45) * course * (0.80 + 0.32 * stN);
           alb = mix(alb, vec3(0.19, 0.30, 0.14), moss);
           rough = 0.90; nStr = 0.84;
@@ -1106,6 +1137,7 @@
         if(vLocalY < 0.45 && (((uMatType == 0 || uMatType == 8) && uAlphaTest == 0) || (uMatType == 1 && vPartId < -1.5) || uMatType == 7 || ((uMatType == 13 || uMatType == 14) && vPartId > -2.5) || uMatType == 17)){
           float baseBlend = 1.0 - smoothstep(0.0, 0.45, max(vLocalY, 0.0));
           vec3 baseCol = vWorldPos.y > 68.0 ? vec3(0.84, 0.87, 0.92) : mix(vec3(0.22, 0.28, 0.14), vec3(0.30, 0.25, 0.14), vnoise(vWorldPos.xz * 2.5));
+          baseCol = mix(baseCol, vec3(0.14, 0.13, 0.11), uTrueSight);
           alb = mix(alb, baseCol, baseBlend * 0.58) * (1.0 - baseBlend * 0.28);
           rough = mix(rough, 0.88, baseBlend * 0.5);
         }
@@ -1113,15 +1145,19 @@
         // Graceful moss & lichen on boulders, waystones, stone walls, and cottage eaves
         if(N.y > 0.25 && vWorldPos.y < 32.0 && (((uMatType == 0 || uMatType == 7 || uMatType == 8) && uAlphaTest == 0 && vPartId > -0.5) || (uMatType == 1 && vPartId > -1.5 && vPartId < -0.5) || uMatType == 17)){
           float mossDir = smoothstep(0.2, 0.75, dot(N, normalize(vec3(0.0, 0.72, -0.69))));
-          float mossMask = mossDir * smoothstep(0.38, 0.72, vnoise(vWorldPos.xz * 0.06)) * (0.55 + 0.45 * vnoise(vWorldPos.xz * 2.2)) * (1.0 - smoothstep(24.0, 32.0, vWorldPos.y));
+          float mossMask = mossDir * smoothstep(0.38, 0.72, vnoise(vWorldPos.xz * 0.06)) * (0.55 + 0.45 * vnoise(vWorldPos.xz * 2.2)) * (1.0 - smoothstep(24.0, 32.0, vWorldPos.y)) * (1.0 - uTrueSight);
           alb = mix(alb, vec3(0.24, 0.42, 0.18), mossMask * 0.52);
           rough = mix(rough, 0.78, mossMask * 0.4);
         }
 
         if(vWorldPos.y > 68.0 && N.y > 0.55 && (((uMatType == 0 || uMatType == 7 || uMatType == 8) && uAlphaTest == 0 && vPartId > -0.5) || (uMatType == 1 && vPartId > -1.5 && vPartId < -0.5))){
-          float snowCap = smoothstep(68.0, 78.0, vWorldPos.y) * smoothstep(0.55, 0.78, N.y);
+          float snowCap = smoothstep(68.0, 78.0, vWorldPos.y) * smoothstep(0.55, 0.78, N.y) * (1.0 - uTrueSight * 0.7);
           alb = mix(alb, vec3(0.90, 0.94, 0.98), snowCap);
           rough = mix(rough, 0.58, snowCap);
+        }
+        if(uTrueSight > 0.001 && uMatType != 2 && uMatType != 3 && uMatType != 5 && uMatType != 12 && uMatType != 15){
+          vec3 grayDust = vec3(dot(alb, vec3(0.30, 0.55, 0.15))) * vec3(0.68, 0.62, 0.55);
+          alb = mix(alb, grayDust, uTrueSight * 0.62);
         }
 
         float sh = (dist < 76.0 ? sampleShadow(vWorldPos, N) : 1.0) * evalCloudShadow(vWorldPos, uTime);
@@ -1166,16 +1202,21 @@
       `
       layout(location=0) in vec3 aPos; layout(location=2) in vec2 aUV; layout(location=4) in float aSway;
       layout(location=5) in vec4 aInstPosScale; layout(location=6) in vec4 aInstMeta;
-      uniform mat4 uLightVP; uniform float uTime, uWind, uLeanAmt; uniform int uIsInst;
+      uniform mat4 uLightVP; uniform float uTime, uWind, uLeanAmt, uTrueSight, uPropFlora; uniform int uIsInst;
       out vec2 vUV;
       void main(){
         vec3 wp = aPos;
         if(uIsInst == 1){
           vec3 lp = aPos;
           if(uLeanAmt > 0.01) lp.y *= 0.82 + fract(aInstMeta.z * 37.3) * 0.36;
+          float floraScale = 1.0;
+          if(uPropFlora > 0.5 && uTrueSight > 0.001){
+            floraScale = 1.0 - smoothstep(0.05, 0.90, uTrueSight);
+            lp *= floraScale;
+          }
           mat3 R = instBasis(aInstMeta.x, uLeanAmt, aInstMeta.z);
           wp = aInstPosScale.xyz + (R * lp) * aInstPosScale.w;
-          wp = applyWindSway(wp, aInstPosScale.xyz, max(aSway, 0.0), uTime, uWind);
+          wp = applyWindSway(wp, aInstPosScale.xyz, max(aSway, 0.0) * floraScale, uTime, uWind);
         }
         vUV = aUV;
         gl_Position = uLightVP * vec4(wp, 1.0);
@@ -1269,13 +1310,18 @@
         vec3 absorb = exp(-d * vec3(0.48, 0.18, 0.11));
         vec3 shallow = mix(vec3(0.14, 0.48, 0.52), vec3(0.16, 0.86, 0.80), gladeW);
         vec3 deep = mix(vec3(0.02, 0.11, 0.22), vec3(0.04, 0.44, 0.52), gladeW);
+        if(uTrueSight > 0.001){
+          shallow = mix(shallow, vec3(0.24, 0.25, 0.12), uTrueSight);
+          deep = mix(deep, vec3(0.03, 0.04, 0.05), uTrueSight);
+        }
         vec3 waterCol = mix(deep, shallow, absorb);
 
         vec2 scrSize = vec2(textureSize(uReflCol, 0));
         vec2 scrUv = gl_FragCoord.xy / scrSize;
         vec2 refrUv = clamp(scrUv + N.xz * clamp(d * 0.55, 0.0, 1.0) * 0.028, 0.002, 0.998);
         if(texture(uReflDepth, refrUv).r <= gl_FragCoord.z) refrUv = scrUv;
-        vec3 refrCol = texture(uReflCol, refrUv).rgb * mix(mix(vec3(0.55, 0.85, 0.88), vec3(0.52, 0.98, 0.92), gladeW), vec3(1.0), absorb);
+        vec3 refrTint = mix(mix(vec3(0.55, 0.85, 0.88), vec3(0.52, 0.98, 0.92), gladeW), vec3(0.46, 0.48, 0.26), uTrueSight);
+        vec3 refrCol = texture(uReflCol, refrUv).rgb * mix(refrTint, vec3(1.0), absorb);
         vec3 bodyCol = mix(waterCol, refrCol, clamp(absorb.g * mix(0.88, 0.74, gladeW), 0.0, 0.92));
 
         vec3 H = normalize(V + uSunDir);
@@ -1291,8 +1337,10 @@
         }
 
         float reflMix = mix(clamp(F * 0.90 + 0.08, 0.0, 1.0), clamp(0.58 + F * 0.40, 0.0, 0.96), bayW);
-        vec3 col = mix(bodyCol, envRefl, reflMix) + spec;
-        col = mix(col, mix(vec3(0.88, 0.93, 0.97), vec3(0.84, 0.98, 0.96), gladeW), clamp(foam * 0.72, 0.0, 0.78));
+        vec3 oilSlick = vec3(0.38, 0.26, 0.48) * pow(1.0 - max(dot(N, V), 0.0), 3.0) * (0.5 + 0.5 * sin(vWorldPos.x * 0.4 + vWorldPos.z * 0.35 + uTime * 0.6)) * uTrueSight * 0.35;
+        vec3 col = mix(bodyCol, envRefl, reflMix) + spec + oilSlick;
+        vec3 foamCol = mix(mix(vec3(0.88, 0.93, 0.97), vec3(0.84, 0.98, 0.96), gladeW), vec3(0.62, 0.54, 0.34), uTrueSight * 0.8);
+        col = mix(col, foamCol, clamp(foam * 0.72, 0.0, 0.78));
         col = applyAtmosphereFog(col, vWorldPos, 0.95);
         float lockedMask = evalTerritoryLockedMask(vWorldPos.xz);
         col = applyLockedMistVeil(col, lockedMask);
@@ -1582,7 +1630,7 @@
       }
     `,
       `
-      uniform int uKind; uniform float uStrength, uTime; in float vLife, vSeed, vIgnite;
+      uniform int uKind; uniform float uStrength, uTime, uTrueSight; in float vLife, vSeed, vIgnite;
       layout(location=0) out vec4 fragColor; layout(location=1) out vec4 fragOcc;
       void main(){
         if(uKind == 1){
@@ -1638,7 +1686,7 @@
           float a = soft * vLife * uStrength * 0.48;
           fragColor = vec4(vec3(0.92, 0.96, 1.0), a); fragOcc = vec4(0.0);
         } else {
-          vec3 c = vec3(1.35, 1.18, 0.78);
+          vec3 c = mix(vec3(1.35, 1.18, 0.78), vec3(0.85, 0.52, 0.22), uTrueSight);
           float a = soft * vLife * uStrength * 0.28;
           fragColor = vec4(c, a); fragOcc = vec4(0.0);
         }
@@ -1851,7 +1899,7 @@
       fsQuadVS,
       `
       uniform sampler2D uSceneTex, uBloomTex, uRayTex, uDepthTex, uSsaoTex;
-      uniform float uExposure, uTime, uUnderwater, uDofAmount, uFocusDist, uRayGain, uSunFlare, uPainterFlash, uSsaoStrength;
+      uniform float uExposure, uTime, uUnderwater, uDofAmount, uFocusDist, uRayGain, uSunFlare, uPainterFlash, uSsaoStrength, uTrueSight, uPainterGhost;
       uniform vec2 uSunUV;
       uniform vec4 uSubsystems;
       in vec2 vUv; out vec4 fragColor;
@@ -1911,6 +1959,18 @@
         float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
         col = mix(vec3(luma), col, mix(0.92, 1.14, opt));
         col *= mix(vec3(0.95, 0.98, 1.04), vec3(1.03, 1.01, 0.96), opt);
+        if(uTrueSight > 0.001){
+          col = mix(col, col * vec3(1.04, 0.98, 0.90), uTrueSight * 0.55);
+        }
+        if(uPainterGhost > 0.001){
+          float gC = linDepth(texture(uDepthTex, uv).r);
+          float gR = linDepth(texture(uDepthTex, uv + vec2(ts.x * 2.0, 0.0)).r);
+          float gU = linDepth(texture(uDepthTex, uv + vec2(0.0, ts.y * 2.0)).r);
+          float gEdge = clamp((abs(gR - gC) + abs(gU - gC)) / max(gC * 0.08, 0.35), 0.0, 1.0);
+          col += vec3(0.45, 0.88, 0.92) * gEdge * 0.18 * uPainterGhost;
+          float edgeGlow = smoothstep(0.28, 0.72, length(vUv - 0.5));
+          col = mix(col, col * vec3(1.04, 1.01, 0.94) + vec3(0.02, 0.05, 0.06), edgeGlow * 0.35 * uPainterGhost);
+        }
         if(uPainterFlash > 0.002){
           float dC = linDepth(texture(uDepthTex, uv).r);
           float dR = linDepth(texture(uDepthTex, uv + vec2(ts.x * 2.0, 0.0)).r);

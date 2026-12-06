@@ -217,6 +217,7 @@
       act: 2, province: 1, author: 'Awakening',
       title: "Waystone II: The Painter's Eye",
       diagnostic: 'SUBSYSTEM_02: OPTICAL_FILTER [PAINTERLY_04_OK] // WILDLIFE [ON]',
+      anomaly: 'ATMOS_O2: 0.04% [MASKED_BY_PAINTERLY_04]',
       summary: "The Painter's Eye blooms into sunlit gold as sea-fog lifts off Mirror-Tide Bay.",
       body: 'For one heartbeat the woods flicker into stark blueprint lines before blooming into cream-and-gold light. White birds wheel upward as sea-fog clears from the bay.'
     },
@@ -256,6 +257,7 @@
       act: 4, province: 3, author: 'Maren Vance',
       title: 'Weather Station Alpha',
       stamp: 'LICHEN GROWTH: 312 SUMMERS · WAKE TRIGGER 12.0°C',
+      anomaly: 'SOIL_BIOMASS: NULL // CALIBRATION_REPLAY',
       summary: '312 years since the Halcyon sailed. Clear rime ice from both ridge wind-vanes.',
       body: 'I set the arbor wake trigger for 12°C—warm enough that the frost broke for good. Brushing lichen from the parapet gives the exact span: 312 summers have passed.'
     },
@@ -290,6 +292,13 @@
       diagnostic: 'KEEPSAKE_COMPLETE: BLUE_AND_GREEN [REUNITED]',
       summary: 'Blue and green glass rest side by side. Three centuries later, Lark kept the promise.',
       body: 'Side by side on the high stone cairn, Sera’s blue and green glass marbles catch the valley sun together—a small bright chime ringing out for everyone who sailed away.'
+    },
+    lighthouse_reveal: {
+      act: 5, province: 2, author: 'Maren Vance',
+      title: 'The Blueprint of Home',
+      diagnostic: 'OPTICAL_FILTER: PAINTERLY_04 [SUSPENDED] // NEW_REACH_TELEMETRY [LIVE]',
+      summary: "The Painter's Eye lifts—revealing the barren New Reach beneath Maren's memory of home.",
+      body: "If you slotted Sera's glass into the lens, Lark, then your wings work and you're ready to see the rock we sent you to. The valley you walked was our Old Reach—its final quiet days before the Halcyon sailed into the dark. I wrote it into your lenses not to fool you, but so you'd carry a living blueprint of home. Make this dead stone breathe, light the tower, and bring us down."
     }
   };
   W.ACT1_TEMPLATES = W.JOURNAL_TEMPLATES;
@@ -1289,6 +1298,7 @@
         title: tpl.title,
         diagnostic: tpl.diagnostic || null,
         stamp: tpl.stamp || null,
+        anomaly: tpl.anomaly || null,
         summary: tpl.summary
           ? W.resolveSpatialTokens(tpl.summary, n, toNode)
           : null,
@@ -1549,6 +1559,11 @@
       y: lhRoof.y + 0.08,
       z: lhRoof.z - 0.85,
     };
+    const lighthouseSocketPos = {
+      x: lhRoof.x - 1.15,
+      y: lhRoof.y + 0.28,
+      z: lhRoof.z + 0.85,
+    };
     const cliffCache = nodeById.cache_terrace_cliff;
     const reunionCairnPos = {
       x: cliffCache.x,
@@ -1572,6 +1587,7 @@
       pathMask,
       blueMarblePos,
       greenMarblePos,
+      lighthouseSocketPos,
       reunionCairnPos,
     };
 
