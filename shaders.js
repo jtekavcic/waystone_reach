@@ -13,6 +13,18 @@
       for(int i=0;i<4;i++){ v+=a*vnoise(p); p=m*p*2.03; a*=0.5; }
       return v;
     }
+    float fbm2D2(vec2 p){
+      float v=0.0, a=0.6667; mat2 m=mat2(0.8,-0.6,0.6,0.8);
+      for(int i=0;i<2;i++){ v+=a*vnoise(p); p=m*p*2.03; a*=0.5; }
+      return v;
+    }
+    vec3 vnoiseGrad(vec2 p){
+      vec2 i=floor(p), f=fract(p);
+      vec2 u=f*f*(3.0-2.0*f), du=6.0*f*(1.0-f);
+      float a=hash12(i), b=hash12(i+vec2(1.0,0.0)), c=hash12(i+vec2(0.0,1.0)), d=hash12(i+vec2(1.0,1.0));
+      float k1=b-a, k2=c-a, k3=a-b-c+d;
+      return vec3(a + k1*u.x + k2*u.y + k3*u.x*u.y, du * vec2(k1 + k3*u.y, k2 + k3*u.x));
+    }
   `;
   const GLSL_ATMO_PBR = `
     uniform vec3 uCamPos, uSunDir, uSunCol, uSkyZenith, uSkyHorizon, uFogCol;
@@ -21,7 +33,7 @@
 
     float evalCloudShadow(vec3 wp, float t){
       vec2 cUv = (wp.xz + uSunDir.xz / max(uSunDir.y, 0.22) * (135.0 - wp.y)) * 0.0042 + vec2(t * 0.008, t * 0.004);
-      float c = smoothstep(0.54 - uCloudCover * 0.18, 0.82, fbm2D(cUv));
+      float c = smoothstep(0.54 - uCloudCover * 0.18, 0.82, fbm2D2(cUv));
       return 1.0 - c * 0.65 * smoothstep(0.04, 0.22, uSunDir.y);
     }
 
@@ -185,9 +197,10 @@
     const fsQuadVS = `out vec2 vUv; void main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); vUv=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }`;
 
     // 1. Sky Dome: Rayleigh/Mie + Self-Shadowed FBM Clouds + Moon + Starfield + Aurora + Shooting Stars
+    const skyDomeVS = `out vec2 vUv; void main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); vUv=p; gl_Position=vec4(p*2.0-1.0,1.0,1.0); }`;
     progs.sky = createProgram(
       gl,
-      fsQuadVS,
+      skyDomeVS,
       `
       uniform mat4 uInvVP; uniform vec3 uSunDir, uSunCol, uSkyZenith, uSkyHorizon;
       uniform float uTime, uCloudCover, uLightning, uAuroraStrength;
@@ -274,8 +287,15 @@
       `
       layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNorm; layout(location=2) in vec4 aBiome; layout(location=3) in vec3 aGroundData;
       uniform mat4 uViewProj;
+      uniform vec4 uSkirtHole;
       out vec3 vWorldPos, vNorm; out vec4 vBiome; out float vAO, vBay, vSpires;
-      void main(){ vWorldPos=aPos; vNorm=aNorm; vBiome=aBiome; vAO=aGroundData.x; vBay=aGroundData.y; vSpires=aGroundData.z; gl_Position=uViewProj*vec4(aPos,1.0); }
+      void main(){
+        vec3 wp = aPos;
+        if(uSkirtHole.z > uSkirtHole.x && wp.x > uSkirtHole.x && wp.x < uSkirtHole.z && wp.z > uSkirtHole.y && wp.z < uSkirtHole.w){
+          wp.y -= 0.45;
+        }
+        vWorldPos=wp; vNorm=aNorm; vBiome=aBiome; vAO=aGroundData.x; vBay=aGroundData.y; vSpires=aGroundData.z; gl_Position=uViewProj*vec4(wp,1.0);
+      }
     `,
       `
       uniform sampler2D uSoilAlb, uSoilNR, uRockAlb, uRockNR, uPathMask;
@@ -308,12 +328,11 @@
         vec2 uv = vWorldPos.xz * 0.16;
         vec3 soilA = mix(texture(uSoilAlb, uv).rgb, texture(uSoilAlb, uv*0.37 + 0.41).rgb, 0.45) * 1.12;
         float turfDetail = mix(0.88 + 0.24 * vnoise(vWorldPos.xz * 2.2), 1.0, smoothstep(28.0, 110.0, dist));
-        float meadowPatch = fbm2D(vWorldPos.xz * 0.085);
+        float meadowPatch = fbm2D2(vWorldPos.xz * 0.085);
         float cloverFleck = vnoise(vWorldPos.xz * 0.65);
         vec3 meadowTint = mix(vec3(0.92, 0.98, 0.88), vec3(1.12, 1.06, 0.84), smoothstep(0.32, 0.74, meadowPatch));
         meadowTint = mix(meadowTint, vec3(0.86, 1.04, 0.84), smoothstep(0.58, 0.88, cloverFleck) * 0.35);
         soilA *= turfDetail * meadowTint;
-        vec4 soilNR = mix(texture(uSoilNR, uv), texture(uSoilNR, uv*0.37 + 0.41), 0.45);
 
         float macro = vnoise(vWorldPos.xz * 0.032);
         soilA *= mix(0.90, 1.14, macro);
@@ -322,13 +341,7 @@
         vec2 pathUv = (vWorldPos.xz - uPathBounds.xy) * uPathBounds.z;
         float bakedPath = (pathUv.x > 0.0 && pathUv.x < 1.0 && pathUv.y > 0.0 && pathUv.y < 1.0) ? texture(uPathMask, pathUv).r : 0.0;
         float rawPath = max(vBiome.w, bakedPath);
-        float pathEdgeN = fbm2D(vWorldPos.xz * 0.34) * 0.58 + vnoise(vWorldPos.xz * 1.75) * 0.42;
-        float overgrow = fbm2D(vWorldPos.xz * 0.085);
-        float tuftCreep = smoothstep(0.54, 0.84, vnoise(vWorldPos.xz * 1.25)) * (1.0 - smoothstep(0.58, 0.94, rawPath));
-        float pathFadeSlope = 1.0 - smoothstep(0.24, 0.44, slope);
-        float pathFadeWater = smoothstep(0.18, 0.76, vWorldPos.y);
-        float pathMask = smoothstep(0.16, 0.66, rawPath + (pathEdgeN - 0.48) * 0.36 - smoothstep(0.44, 0.80, overgrow) * 0.22) * (1.0 - tuftCreep * 0.40) * pathFadeSlope * pathFadeWater;
-        float pathCore = smoothstep(0.42, 0.88, rawPath + (pathEdgeN - 0.5) * 0.18) * pathFadeSlope * pathFadeWater;
+        float pathMask = 0.0;
         float sandM = 1.0 - smoothstep(-0.2, 1.35, vWorldPos.y);
         float snowM = smoothstep(0.45, 0.85, vBiome.z) * (1.0 - smoothstep(0.32, 0.58, slope));
 
@@ -341,19 +354,28 @@
         grassTint = mix(grassTint, gladeTint, clamp(vBiome.y, 0.0, 1.0));
 
         vec3 alb = soilA * grassTint;
-        // Neutral soil luminance so dirt paths inherit ground texture without green turf tinting
-        float soilLum = dot(soilA, vec3(0.299, 0.587, 0.114));
-        float pathGrit = 0.86 + 0.28 * vnoise(vWorldPos.xz * 7.8) + 0.14 * smoothstep(0.68, 0.92, vnoise(vWorldPos.xz * 19.0));
-        float soilGrain = 0.62 + 0.95 * soilLum;
-        vec3 pathTerr = vec3(0.44, 0.36, 0.25) * soilGrain * pathGrit;
-        vec3 pathGlade = vec3(0.30, 0.23, 0.16) * soilGrain * pathGrit;
-        vec3 pathBay = vec3(0.40, 0.37, 0.31) * soilGrain * pathGrit;
-        vec3 pathSpires = vec3(0.46, 0.45, 0.44) * soilGrain * pathGrit;
-        vec3 pathCol = mix(pathTerr, pathGlade, clamp(vBiome.y, 0.0, 1.0));
-        pathCol = mix(pathCol, pathBay, clamp(vBay * 1.25, 0.0, 1.0));
-        pathCol = mix(pathCol, pathSpires, clamp(vSpires * 1.2, 0.0, 1.0));
-        pathCol *= mix(1.0, 0.84, pathCore * 0.55);
-        alb = mix(alb, pathCol, clamp(pathMask * 0.80, 0.0, 0.84));
+        if(rawPath > 0.005){
+          float pathEdgeN = fbm2D2(vWorldPos.xz * 0.34) * 0.58 + vnoise(vWorldPos.xz * 1.75) * 0.42;
+          float overgrow = meadowPatch;
+          float tuftCreep = smoothstep(0.54, 0.84, vnoise(vWorldPos.xz * 1.25)) * (1.0 - smoothstep(0.58, 0.94, rawPath));
+          float pathFadeSlope = 1.0 - smoothstep(0.24, 0.44, slope);
+          float pathFadeWater = smoothstep(0.18, 0.76, vWorldPos.y);
+          pathMask = smoothstep(0.16, 0.66, rawPath + (pathEdgeN - 0.48) * 0.36 - smoothstep(0.44, 0.80, overgrow) * 0.22) * (1.0 - tuftCreep * 0.40) * pathFadeSlope * pathFadeWater;
+          float pathCore = smoothstep(0.42, 0.88, rawPath + (pathEdgeN - 0.5) * 0.18) * pathFadeSlope * pathFadeWater;
+          // Neutral soil luminance so dirt paths inherit ground texture without green turf tinting
+          float soilLum = dot(soilA, vec3(0.299, 0.587, 0.114));
+          float pathGrit = 0.86 + 0.28 * vnoise(vWorldPos.xz * 7.8) + 0.14 * smoothstep(0.68, 0.92, vnoise(vWorldPos.xz * 19.0));
+          float soilGrain = 0.62 + 0.95 * soilLum;
+          vec3 pathTerr = vec3(0.44, 0.36, 0.25) * soilGrain * pathGrit;
+          vec3 pathGlade = vec3(0.30, 0.23, 0.16) * soilGrain * pathGrit;
+          vec3 pathBay = vec3(0.40, 0.37, 0.31) * soilGrain * pathGrit;
+          vec3 pathSpires = vec3(0.46, 0.45, 0.44) * soilGrain * pathGrit;
+          vec3 pathCol = mix(pathTerr, pathGlade, clamp(vBiome.y, 0.0, 1.0));
+          pathCol = mix(pathCol, pathBay, clamp(vBay * 1.25, 0.0, 1.0));
+          pathCol = mix(pathCol, pathSpires, clamp(vSpires * 1.2, 0.0, 1.0));
+          pathCol *= mix(1.0, 0.84, pathCore * 0.55);
+          alb = mix(alb, pathCol, clamp(pathMask * 0.80, 0.0, 0.84));
+        }
 
         // Luminous ivory-cream sand flats & pale travertine mineral pool rims
         vec3 ivorySand = vec3(0.84, 0.80, 0.68) * (0.94 + 0.12 * macro);
@@ -366,22 +388,30 @@
         float wallMask = smoothstep(0.22, 0.52, vBiome.x) * smoothstep(0.16, 0.28, slope) * (1.0 - smoothstep(0.55, 0.75, slope)) * (1.0 - sandM);
         vec3 rockA = vec3(0.52, 0.50, 0.46);
         if(rockM > 0.005 || wallMask > 0.005){
-          vec3 rockDetail = triplanarCol(uRockAlb, vWorldPos, N, 0.13);
           vec3 rockMacro = triplanarCol(uRockAlb, vWorldPos + vec3(17.3, 9.1, -11.7), N, 0.036);
-          vec3 rockBase = mix(rockDetail, rockMacro, 0.45);
-          float basaltCol = 0.78 + 0.28 * abs(sin(vnoise(vWorldPos.xz * 1.4) * 9.42));
-          vec3 wetBasalt = rockBase * vec3(0.24, 0.28, 0.35) * basaltCol;
-          vec3 coastalCrag = rockBase * vec3(0.78, 0.67, 0.50) * (0.86 + 0.28 * vnoise(vWorldPos.xz * 0.35 + vWorldPos.y * 0.18));
-          vec3 basaltRock = mix(wetBasalt, coastalCrag, smoothstep(2.8, 12.5, vWorldPos.y));
-          float streak = fbm2D(vec2(vWorldPos.x * 0.085 + vWorldPos.z * 0.085, vWorldPos.y * 0.022));
-          float crevice = fbm2D(vWorldPos.xz * 0.028 + vWorldPos.y * 0.035);
-          float strataBand = 0.72 + 0.28 * sin(vWorldPos.y * 0.18 + fbm2D(vWorldPos.xz * 0.018) * 5.0);
-          float cragAO = mix(0.58, 1.08, clamp(streak * 0.52 + crevice * 0.48, 0.0, 1.0)) * mix(0.84, 1.06, strataBand);
-          vec3 weatherCol = mix(vec3(0.62, 0.68, 0.78), vec3(1.06, 1.02, 0.94), clamp(streak * 0.65 + crevice * 0.45, 0.0, 1.0));
-          vec3 limestoneRock = rockBase * vec3(0.96, 0.94, 0.90) * weatherCol * cragAO;
+          vec3 rockBase = rockMacro;
+          if(dist < 220.0){
+            vec3 rockDetail = triplanarCol(uRockAlb, vWorldPos, N, 0.13);
+            rockBase = mix(rockDetail, rockMacro, mix(0.45, 1.0, smoothstep(140.0, 220.0, dist)));
+          }
           vec3 valleyRock = rockBase * vec3(0.86, 0.82, 0.74);
-          rockA = mix(valleyRock, basaltRock, clamp(vBay * 1.4, 0.0, 1.0));
-          rockA = mix(rockA, limestoneRock, clamp(vSpires * 1.35, 0.0, 1.0));
+          rockA = valleyRock;
+          if(vBay > 0.01){
+            float basaltCol = 0.78 + 0.28 * abs(sin(vnoise(vWorldPos.xz * 1.4) * 9.42));
+            vec3 wetBasalt = rockBase * vec3(0.24, 0.28, 0.35) * basaltCol;
+            vec3 coastalCrag = rockBase * vec3(0.78, 0.67, 0.50) * (0.86 + 0.28 * vnoise(vWorldPos.xz * 0.35 + vWorldPos.y * 0.18));
+            vec3 basaltRock = mix(wetBasalt, coastalCrag, smoothstep(2.8, 12.5, vWorldPos.y));
+            rockA = mix(rockA, basaltRock, clamp(vBay * 1.4, 0.0, 1.0));
+          }
+          if(vSpires > 0.01){
+            float streak = fbm2D2(vec2(vWorldPos.x * 0.085 + vWorldPos.z * 0.085, vWorldPos.y * 0.022));
+            float crevice = fbm2D2(vWorldPos.xz * 0.028 + vWorldPos.y * 0.035);
+            float strataBand = 0.72 + 0.28 * sin(vWorldPos.y * 0.18 + crevice * 5.0);
+            float cragAO = mix(0.58, 1.08, clamp(streak * 0.52 + crevice * 0.48, 0.0, 1.0)) * mix(0.84, 1.06, strataBand);
+            vec3 weatherCol = mix(vec3(0.62, 0.68, 0.78), vec3(1.06, 1.02, 0.94), clamp(streak * 0.65 + crevice * 0.45, 0.0, 1.0));
+            vec3 limestoneRock = rockBase * vec3(0.96, 0.94, 0.90) * weatherCol * cragAO;
+            rockA = mix(rockA, limestoneRock, clamp(vSpires * 1.35, 0.0, 1.0));
+          }
           if(wallMask > 0.01){
             float course = 0.84 + 0.16 * smoothstep(0.0, 0.18, abs(fract(vWorldPos.y * 2.4 + vnoise(vWorldPos.xz * 0.6) * 0.18) - 0.5));
             float block = 0.88 + 0.24 * vnoise(vWorldPos.xz * 1.8 + vWorldPos.y * 1.4);
@@ -401,6 +431,7 @@
         // Micro-Normal Perturbation (Soil + Dual-Scale Triplanar Rock Normals + Distant Mountain Macro-Relief)
         float nFade = 1.0 - smoothstep(18.0, 82.0, dist);
         if(nFade > 0.01){
+          vec4 soilNR = mix(texture(uSoilNR, uv), texture(uSoilNR, uv*0.37 + 0.41), 0.45);
           vec3 tSoil = soilNR.rgb * 2.0 - 1.0;
           vec3 soilPert = vec3(tSoil.x, 0.0, tSoil.y) * 0.46 * (1.0 - sandM * 0.85);
           vec3 rockPert = vec3(0.0);
@@ -413,11 +444,13 @@
         }
         float macroFade = 1.0 - smoothstep(450.0, 1400.0, dist);
         if(macroFade > 0.01 && (rockM > 0.05 || vSpires > 0.15 || vWorldPos.y > 42.0)){
-          float h0 = fbm2D(vWorldPos.xz * 0.022 + vec2(0.0, vWorldPos.y * 0.015));
-          float hx = fbm2D((vWorldPos.xz + vec2(4.0, 0.0)) * 0.022 + vec2(0.0, vWorldPos.y * 0.015));
-          float hz = fbm2D((vWorldPos.xz + vec2(0.0, 4.0)) * 0.022 + vec2(0.0, vWorldPos.y * 0.015));
+          vec2 mp = vWorldPos.xz * 0.022 + vec2(0.0, vWorldPos.y * 0.015);
+          vec3 g1 = vnoiseGrad(mp);
+          vec3 g2 = vnoiseGrad(mp * 2.03 + vec2(11.7, -7.3));
+          float h0 = g1.x * 0.67 + g2.x * 0.33;
+          vec2 grad = g1.yz * 0.67 + g2.yz * 0.67;
           float strata = sin(vWorldPos.y * 0.12 + h0 * 4.2) * 0.22;
-          vec3 mPert = vec3((h0 - hx) * 1.45, strata, (h0 - hz) * 1.45);
+          vec3 mPert = vec3(-grad.x * 0.28, strata, -grad.y * 0.28);
           float cliffW = clamp(rockM * 1.15 + vSpires * 0.45, 0.0, 1.0);
           N = normalize(N + mPert * cliffW * macroFade * 0.72);
         }
@@ -478,7 +511,7 @@
           float lockG = 1.0 - smoothstep(0.0, 1.0, uUnlockedStage);
           float lockB = 1.0 - smoothstep(1.0, 2.0, uUnlockedStage);
           float lockS = 1.0 - smoothstep(2.0, 3.0, uUnlockedStage);
-          float mistBreak = 0.72 + 0.28 * fbm2D(vWorldPos.xz * 0.018);
+          float mistBreak = 0.72 + 0.28 * fbm2D2(vWorldPos.xz * 0.018);
           lockedMask = smoothstep(0.18, 0.52, vBiome.y * lockG + vBay * lockB + vSpires * lockS) * mistBreak;
           lockedMask *= (1.0 - smoothstep(38.0, 92.0, vWorldPos.y));
         }
@@ -1224,7 +1257,11 @@
           float c = smoothstep(0.50 - uCloudCover * 0.18, 0.82, fbm2D(cUv));
           skyRefl = mix(skyRefl, uSunCol * 0.92 + vec3(0.40), c * 0.72 * bayW);
         }
-        vec3 envRefl = traceSSR(vWorldPos, R, skyRefl);
+        vec3 envRefl = skyRefl;
+        if(wDist < 240.0){
+          vec3 ssr = traceSSR(vWorldPos, R, skyRefl);
+          envRefl = mix(ssr, skyRefl, smoothstep(170.0, 240.0, wDist));
+        }
 
         // RGB Beer-Lambert depth absorption + Shallow-Water Refraction + Mineral Turquoise Springs
         float d = max(vDepth, 0.0);
@@ -1244,10 +1281,13 @@
         vec3 spec = uSunCol * pow(max(dot(N, H), 0.0), 240.0) * 2.8 * evalCloudShadow(vWorldPos, uTime);
 
         // Organic FBM shoreline surf foam (gentler in mirror flats and warm springs)
-        float foamN = fbm2D(vWorldPos.xz * 0.85 - vec2(uTime * 0.22, uTime * 0.16));
-        float waveLine = 0.5 + 0.5 * sin(vDepth * 9.0 - uTime * 3.0 + foamN * 4.5);
-        float foam = (1.0 - smoothstep(0.0, 0.62, d)) * smoothstep(0.32, 0.72, foamN * 0.7 + waveLine * 0.45);
-        foam *= mix(1.0, 0.28, max(bayW, gladeW * 0.7));
+        float foam = 0.0;
+        if(d < 0.72 && wDist < 220.0){
+          float foamN = fbm2D(vWorldPos.xz * 0.85 - vec2(uTime * 0.22, uTime * 0.16));
+          float waveLine = 0.5 + 0.5 * sin(vDepth * 9.0 - uTime * 3.0 + foamN * 4.5);
+          foam = (1.0 - smoothstep(0.0, 0.62, d)) * smoothstep(0.32, 0.72, foamN * 0.7 + waveLine * 0.45);
+          foam *= mix(1.0, 0.28, max(bayW, gladeW * 0.7));
+        }
 
         float reflMix = mix(clamp(F * 0.90 + 0.08, 0.0, 1.0), clamp(0.58 + F * 0.40, 0.0, 0.96), bayW);
         vec3 col = mix(bodyCol, envRefl, reflMix) + spec;
