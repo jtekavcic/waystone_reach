@@ -1135,6 +1135,7 @@
           float sssBoost = vEmissive > 0.5 ? 1.08 : 1.02;
           vec3 transCol = alb * vec3(1.14, 1.08, 0.72) * sssBoost * impScale;
           direct += transCol * uSunCol * (sss * sh + wrap * 0.16 * sh) * vAO;
+          direct += alb * uSkyHorizon * 0.06 * vAO;
         }
 
         vec3 amb = evalAmbientIBL(N, V, alb, rough, vAO);
@@ -1450,11 +1451,15 @@
       void main(){
         float radial = 1.0 - smoothstep(0.18, 1.0, length(vQuadUV));
         if(radial <= 0.002) discard;
+        vec3 toFrag = vWorldPos - uCamPos;
+        float dist = length(toFrag);
+        float absVy = abs(toFrag.y) / max(dist, 0.001);
+        float grazeFade = smoothstep(0.08, 0.28, absVy) * smoothstep(1.2, 3.6, abs(uCamPos.y - vWorldPos.y));
+        if(grazeFade <= 0.002) discard;
         float wisp = vnoise(vWorldPos.xz * 0.055 + vec2(uTime * 0.025, -uTime * 0.015)) * 0.65
                    + vnoise(vWorldPos.xz * 0.14 - vec2(uTime * 0.035, uTime * 0.02)) * 0.35;
-        float dist = length(uCamPos - vWorldPos);
         float distFade = smoothstep(8.0, 22.0, dist) * (1.0 - smoothstep(70.0, 130.0, dist));
-        float a = radial * smoothstep(0.28, 0.78, wisp) * distFade * uMistStrength * 0.24;
+        float a = radial * smoothstep(0.28, 0.78, wisp) * distFade * grazeFade * uMistStrength * 0.24;
         if(a <= 0.003) discard;
         vec3 col = mix(uFogCol, uSunCol * 1.05, 0.22);
         fragColor = vec4(col, a);
@@ -1866,7 +1871,8 @@
         vec3 mn = min(scene, min(min(sN, sS), min(sE, sW)));
         vec3 mx = max(scene, max(max(sN, sS), max(sE, sW)));
         vec3 amp = clamp(min(mn, 2.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0);
-        vec3 wCas = -0.14 * sqrt(amp);
+        amp *= smoothstep(0.012, 0.085, mx);
+        vec3 wCas = -0.10 * sqrt(amp);
         scene = max((scene + (sN + sS + sE + sW) * wCas) / (1.0 + 4.0 * wCas), vec3(0.0));
         if(uDofAmount > 0.01){
           float cD = linDepth(texture(uDepthTex, uv).r);
@@ -1916,8 +1922,11 @@
         }
         float vig = 1.0 - dot(vUv - 0.5, vUv - 0.5) * 0.36;
         col *= vig;
-        col += (hash12(gl_FragCoord.xy + fract(uTime)) - 0.5) * 0.016;
-        fragColor = vec4(pow(max(col, 0.0), vec3(1.0 / 2.2)), 1.0);
+        vec3 srgb = pow(max(col, 0.0), vec3(1.0 / 2.2));
+        float d1 = hash12(gl_FragCoord.xy + fract(uTime));
+        float d2 = hash12(gl_FragCoord.xy + vec2(17.1, 31.7) + fract(uTime * 1.37));
+        srgb += (d1 - d2) * (1.0 / 255.0);
+        fragColor = vec4(clamp(srgb, 0.0, 1.0), 1.0);
       }
     `,
       "",

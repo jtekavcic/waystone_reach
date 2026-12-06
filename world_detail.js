@@ -23,11 +23,11 @@
     },
     gladeCenter: { x: -15, z: -22, r: 192 },
     bayCenter: { x: 342, z: 128, r: 222 },
-    seaStack: { x: 492, z: 162, r: 30 },
+    seaStack: { x: 518, z: 152, r: 28 },
     seaStacks: [
-      { x: 492, z: 162, r: 30, h: 12.5, trees: 3 },
+      { x: 518, z: 152, r: 28, h: 12.2, trees: 0 },
       { x: 392, z: 84, r: 15, h: 25.0, trees: 3 },
-      { x: 432, z: 124, r: 17, h: 21.0, trees: 4 },
+      { x: 460, z: 74, r: 17, h: 21.0, trees: 3 },
       { x: 446, z: 226, r: 23, h: 20.5, trees: 7 },
       { x: 326, z: 54, r: 13, h: 19.0, trees: 2 },
       { x: 356, z: 258, r: 18, h: 24.0, trees: 4 },
@@ -43,7 +43,7 @@
   };
   // Walkable high-mountain ascent spine for Act 4 (climbs 8m -> 138m amid 190-245m peaks)
   const SPIRES_SPINE = [
-    [118, -118, 8.0, 128, -195, 28.0],
+    [126, -134, 9.9, 128, -195, 28.0],
     [128, -195, 28.0, 132, -268, 58.0],
     [132, -268, 58.0, 204, -294, 82.0],
     [132, -268, 58.0, 46, -306, 78.0],
@@ -191,14 +191,15 @@
       act: 1, province: 0, author: 'Awakening',
       title: 'Waystone I: Stride & Song',
       diagnostic: 'SUBSYSTEM_01: STRIDE_LIMIT [RELEASED] // SCORE_SYNTH [ONLINE]',
-      summary: 'Chimes wake and your stride lightens (Sprint unlocked). Mist lifts over the Glade.',
-      body: 'A warm hum settles behind my ribs as silent wind-chimes stir all across the valley. Beyond the terrace rim, white mist parts to reveal silver-white birch canopy.'
+      summary: 'Chimes wake and your stride lightens (Sprint unlocked). Mist parts down the birch trail.',
+      body: 'A warm hum settles behind my ribs as silent wind-chimes stir across the valley. Beyond the northern rim, white mist parts over silver-white birches—revealing a worn dirt path winding down toward a lone timber workshop.'
     },
     maren_workshop: {
       act: 2, province: 1, author: 'Maren Vance',
       title: "Maren's Pigment Workshop",
-      summary: 'Bring Malachite Shards to polish and align the two brass sun-mirrors.',
-      body: 'Crushed malachite sits sealed in wax jars on the bench. Hollis ordered me to wipe Unit 07 before boarding—I refused, and tuned the two sun-mirrors by the warm springs instead.'
+      stamp: 'BENCH LEDGER · UNIT ARCA-07 "LARK" — WIPE ORDER REFUSED',
+      summary: "Maren refused Hollis's order to wipe you—and left notes to align the two brass sun-mirrors.",
+      body: 'Hollis ordered every caretaker unit wiped before the Halcyon sailed—I refused. Sera named you Lark, and I spent our last night rewriting your lenses into The Painter’s Eye so you’d wake to sunlit color instead of cold distances. Polish the two brass sun-mirrors with malachite from the warm springs to wake the Glade.'
     },
     relay_1_1: {
       act: 2, province: 1, author: 'Maren Vance',
@@ -512,18 +513,21 @@
       hGlade = 3.6 + fbm2D(wx * 0.005, wz * 0.005, 3, 101) * 7.8;
     }
 
-    // 3. Mirror-Tide Bay: PNW rugged 32-54m spruce headlands carved by sheltered pocket coves
+    // 3. Mirror-Tide Bay: PNW rugged spruce headlands framing a wide ocean-facing bay
     let hBay = 0;
     if (wBay > 0.001) {
-      const dBay = Math.hypot(
-        (wx - ISLAND.bayCenter.x) * 0.92,
-        (wz - ISLAND.bayCenter.z) * 1.05,
+      const dxInland = Math.min(wx - ISLAND.bayCenter.x, 0);
+      const dBayOpen = Math.hypot(
+        dxInland * 0.95,
+        (wz - ISLAND.bayCenter.z) * 0.88,
       );
       const inlandRise = smoothstep(72, 235, 390 - wx);
       const crag = fbm2D(wx * 0.014, wz * 0.014, 3, 179);
       const headlandH = 21.0 + inlandRise * 18.0 + crag * 16.5;
-      const shelfDrop = 1.0 - smoothstep(105, 195, dBay);
-      hBay = lerp(headlandH, -1.6, shelfDrop * smoothstep(285, 385, wx));
+      const bayOpening =
+        (1.0 - smoothstep(105, 205, dBayOpen)) * smoothstep(275, 375, wx);
+      const seaFloor = lerp(-1.35, -4.8, smoothstep(415, 565, wx));
+      hBay = lerp(headlandH, seaFloor, bayOpening);
     }
 
     // 4. Cloud-Crowned Spires: towering 165-245m Dolomite peaks visible across the Reach + walkable ascent spine
@@ -627,7 +631,7 @@
       h = lerp(h, beachSlope2, coveM2);
     }
     // Crescent Sandbar Spit for Act 3 Waystone
-    const dSpit = Math.hypot(x - 352, z - 128);
+    const dSpit = Math.hypot(x - 412, z - 134);
     if (dSpit < 28.0) {
       h = lerp(h, 0.95, 1.0 - smoothstep(11.0, 28.0, dSpit));
     }
@@ -643,10 +647,22 @@
         h = Math.max(h, stH);
       }
     }
-    // Ensure flat usable footing atop the Lighthouse Sea Stack
+    // Ensure flat usable footing atop the Lighthouse Sea Stack + walkable west basalt ramp
     const dLh = Math.hypot(x - ISLAND.seaStack.x, z - ISLAND.seaStack.z);
     if (dLh < 16.0) {
       h = lerp(h, 11.8, 1.0 - smoothstep(7.0, 16.0, dLh));
+    }
+    if (x >= 468 && x <= 520 && z >= 138 && z <= 166) {
+      const ax = 478, az = 152, ah = 0.2, bx = 510, bz = 152, bh = 11.8;
+      const vx = bx - ax, vz = bz - az;
+      const t = clamp(((x - ax) * vx + (z - az) * vz) / (vx * vx + vz * vz), 0, 1);
+      const dRamp = Math.hypot(x - (ax + vx * t), z - (az + vz * t));
+      if (dRamp < 11.0) {
+        const rw = 1.0 - smoothstep(4.5, 11.0, dRamp);
+        const rampH = lerp(ah, bh, t);
+        if (t > 0.1) h = lerp(h, Math.max(h, rampH), rw);
+        else h = lerp(h, rampH, rw * 0.7);
+      }
     }
 
     // Geothermal turquoise mineral pools with gentle travertine rims
@@ -706,9 +722,9 @@
         id: "maren_workshop",
         cx: 2,
         cz: 2,
-        x: 118,
-        z: -118,
-        y: getRawHeight(118, -118),
+        x: -76,
+        z: 56,
+        y: getRawHeight(-76, 56),
         radius: 15,
       },
     ];
@@ -730,9 +746,9 @@
         nodeId: "act2_glade",
         cx: 2,
         cz: 0,
-        x: -22,
-        z: -148,
-        y: getRawHeight(-22, -148),
+        x: 2,
+        z: -162,
+        y: getRawHeight(2, -162),
         rot: 1.2,
         tint: 0.45,
       },
@@ -741,9 +757,9 @@
         nodeId: "act3_bay",
         cx: 3,
         cz: 0,
-        x: 352,
-        z: 128,
-        y: getRawHeight(352, 128),
+        x: 412,
+        z: 134,
+        y: getRawHeight(412, 134),
         rot: 2.35,
         tint: 0.72,
       },
@@ -787,7 +803,7 @@
           rot: 0.14,
           seaAng: 0.14 + Math.PI * 0.5,
         };
-        dock.seaAng = Math.atan2(128 - dz, 352 - dx);
+        dock.seaAng = Math.atan2(134 - dz, 412 - dx);
         dock.rot = dock.seaAng - Math.PI * 0.5;
         break;
       }
@@ -880,22 +896,23 @@
         role: "waystone",
         x: -88,
         z: 192,
-        nextId: "act2_glade",
-        landmarkHint: "down the birch-lined valley",
+        nextId: "maren_workshop",
+        landmarkHint: "down the birch trail to Maren's workshop",
         terrainHint: "beyond the far terrace wall",
         padR: 0,
       },
-      // Act 2: Sun-Spring Glade (distributed across r = 192m valley)
+      // Act 2: Sun-Spring Glade (spread ~125-295m across the birch valley)
       {
         id: "maren_workshop",
         order: 7,
         act: 2,
         province: 1,
         role: "landmark",
-        x: 118,
-        z: -118,
-        nextId: "relay_1_1",
-        landmarkHint: "across the steaming pools",
+        autoDiscover: true,
+        x: -76,
+        z: 56,
+        nextId: "task_prism_2",
+        landmarkHint: "past the warm springs toward the timber hut",
         terrainHint: "beneath the silver-birch canopy",
         padR: 0,
       },
@@ -905,10 +922,10 @@
         act: 2,
         province: 1,
         role: "relay",
-        x: -146,
-        z: 48,
+        x: -122,
+        z: -148,
         nextId: "relay_1_2",
-        landmarkHint: "around the steaming basin",
+        landmarkHint: "across the steaming pools",
         terrainHint: "beside the broad warm spring",
         padR: 5.5,
       },
@@ -918,8 +935,8 @@
         act: 2,
         province: 1,
         role: "relay",
-        x: 142,
-        z: 44,
+        x: 126,
+        z: -134,
         nextId: "act2_glade",
         landmarkHint: "into the birch hollow",
         terrainHint: "by the leaning pine above the springs",
@@ -931,23 +948,24 @@
         act: 2,
         province: 1,
         role: "waystone",
-        x: -22,
-        z: -148,
+        x: 2,
+        z: -162,
         nextId: "dock_2",
         landmarkHint: "down toward the coastal cliffs",
         terrainHint: "beyond the silver-birch hollow",
         padR: 0,
       },
-      // Act 3: Mirror-Tide Bay (spanning full coastal shelf)
+      // Act 3: Mirror-Tide Bay (spanning full coastal shelf & open bay)
       {
         id: "dock_2",
         order: 11,
         act: 3,
         province: 2,
         role: "landmark",
+        autoDiscover: true,
         x: dock.x,
         z: dock.z,
-        nextId: "relay_2_1",
+        nextId: "task_lantern_1",
         landmarkHint: "along the outer headland",
         terrainHint: "down where the wooden pier meets the mirror flats",
         padR: 0,
@@ -958,8 +976,8 @@
         act: 3,
         province: 2,
         role: "relay",
-        x: 276,
-        z: -8,
+        x: 396,
+        z: -54,
         nextId: "relay_2_2",
         landmarkHint: "across the bay flats",
         terrainHint: "along the spruce-crowned north promontory",
@@ -971,8 +989,8 @@
         act: 3,
         province: 2,
         role: "relay",
-        x: 266,
-        z: 286,
+        x: 382,
+        z: 304,
         nextId: "mirror_lighthouse",
         landmarkHint: "across the mirror shoals",
         terrainHint: "above the south cove headland",
@@ -984,6 +1002,7 @@
         act: 3,
         province: 2,
         role: "landmark",
+        autoDiscover: true,
         x: ISLAND.seaStack.x,
         z: ISLAND.seaStack.z,
         nextId: "act3_bay",
@@ -997,8 +1016,8 @@
         act: 3,
         province: 2,
         role: "waystone",
-        x: 352,
-        z: 128,
+        x: 412,
+        z: 134,
         nextId: "weather_3",
         landmarkHint: "up the mountain pass",
         terrainHint: "on the ivory sandbar in the heart of the bay",
@@ -1011,6 +1030,7 @@
         act: 4,
         province: 3,
         role: "landmark",
+        autoDiscover: true,
         x: 132,
         z: -268,
         nextId: "relay_3_1",
@@ -1132,13 +1152,13 @@
         requiredItem: "malachite_shard",
         targetRelayId: "relay_1_2",
         alignSteps: 3,
-        assignBy: null,
-        title: "Workshop Sun-Mirror",
+        assignBy: "maren_workshop",
+        title: "East Springs Sun-Mirror",
         actionVerb: "Polish & Align Mirror",
-        unassignedHint: "Brass sun-mirror",
+        unassignedHint: "Tarnished brass sun-mirror — check Maren's Hut on the birch trail first",
         propType: "sunMirrors",
-        x: 84,
-        z: -18,
+        x: 112,
+        z: -16,
         padR: 2.5,
       },
       {
@@ -1150,13 +1170,13 @@
         requiredItem: "malachite_shard",
         targetRelayId: "relay_1_1",
         alignSteps: 3,
-        assignBy: null,
-        title: "Spring-Pool Sun-Mirror",
+        assignBy: "maren_workshop",
+        title: "West Springs Sun-Mirror",
         actionVerb: "Polish & Align Mirror",
-        unassignedHint: "Brass sun-mirror",
+        unassignedHint: "Tarnished brass sun-mirror — check Maren's Hut on the birch trail first",
         propType: "sunMirrors",
-        x: -118,
-        z: -62,
+        x: -182,
+        z: -38,
         padR: 2.5,
       },
       {
@@ -1166,13 +1186,13 @@
         role: "task",
         taskKey: "lanterns",
         requiredItem: "sea_glass",
-        assignBy: null,
+        assignBy: "dock_2",
         title: "North Headland Lantern",
         actionVerb: "Focus & Light Lantern",
-        unassignedHint: "Unlit channel lantern",
+        unassignedHint: "Unlit breakwater lantern — check the Halcyon Slipway dock first",
         propType: "lamps",
-        x: 236,
-        z: 16,
+        x: 248,
+        z: -28,
         padR: 4.0,
       },
       {
@@ -1182,13 +1202,13 @@
         role: "task",
         taskKey: "lanterns",
         requiredItem: "sea_glass",
-        assignBy: null,
+        assignBy: "dock_2",
         title: "South Cove Lantern",
         actionVerb: "Focus & Light Lantern",
-        unassignedHint: "Unlit channel lantern",
+        unassignedHint: "Unlit cove lantern — check the Halcyon Slipway dock first",
         propType: "lamps",
-        x: 226,
-        z: 224,
+        x: 232,
+        z: 268,
         padR: 4.0,
       },
       {
@@ -1198,10 +1218,10 @@
         role: "task",
         taskKey: "anemometers",
         requiredItem: "alpine_thyme",
-        assignBy: null,
+        assignBy: "weather_3",
         title: "East Ridge Wind-Vane",
         actionVerb: "Thaw Wind-Vane",
-        unassignedHint: "Frozen wind-vane",
+        unassignedHint: "Frozen wind-vane — read the log at Weather Station Alpha first",
         propType: "windVanes",
         x: 204,
         z: -294,
@@ -1214,10 +1234,10 @@
         role: "task",
         taskKey: "anemometers",
         requiredItem: "alpine_thyme",
-        assignBy: null,
+        assignBy: "weather_3",
         title: "West Ridge Wind-Vane",
         actionVerb: "Thaw Wind-Vane",
-        unassignedHint: "Frozen wind-vane",
+        unassignedHint: "Frozen wind-vane — read the log at Weather Station Alpha first",
         propType: "windVanes",
         x: -88,
         z: -304,
@@ -1367,22 +1387,22 @@
       mkNaturalTrail("task_hearth_3", "relay_0_2", 9.0, 1.6, false, null, null),
       mkNaturalTrail("relay_0_1", "ws_0", -12.0, 1.6, true, "relay_0_1", null),
       mkNaturalTrail("relay_0_2", "ws_0", 14.0, 1.6, true, "relay_0_2", null),
-      // Act 1 -> Act 2 & Sun-Spring Glade
-      mkNaturalTrail("ws_0", "relay_1_1", -18.0, 1.7, false, null, null),
-      mkNaturalTrail("relay_1_1", "task_prism_2", 10.0, 1.5, false, null, null),
-      mkNaturalTrail("relay_1_1", "act2_glade", 18.0, 1.6, false, "relay_1_1", null),
-      mkNaturalTrail("act2_glade", "maren_workshop", -12.0, 1.6, false, null, null),
-      mkNaturalTrail("maren_workshop", "task_prism_1", 9.0, 1.5, false, null, null),
-      mkNaturalTrail("task_prism_1", "relay_1_2", -10.0, 1.5, false, null, null),
-      mkNaturalTrail("relay_1_2", "act2_glade", -16.0, 1.6, false, "relay_1_2", null),
+      // Act 1 -> Act 2 & Sun-Spring Glade (via Maren's Workshop)
+      mkNaturalTrail("ws_0", "maren_workshop", -14.0, 1.8, false, null, null),
+      mkNaturalTrail("maren_workshop", "task_prism_2", 14.0, 1.6, false, null, null),
+      mkNaturalTrail("task_prism_2", "relay_1_1", -12.0, 1.6, false, null, null),
+      mkNaturalTrail("relay_1_1", "act2_glade", 14.0, 1.6, false, "relay_1_1", null),
+      mkNaturalTrail("maren_workshop", "task_prism_1", 16.0, 1.6, false, null, null),
+      mkNaturalTrail("task_prism_1", "relay_1_2", -12.0, 1.6, false, null, null),
+      mkNaturalTrail("relay_1_2", "act2_glade", -14.0, 1.6, false, "relay_1_2", null),
       // Act 2 -> Act 3 & Mirror-Tide Bay Headlands & Coves
-      mkNaturalTrail("relay_1_2", "task_lantern_1", 12.0, 1.6, false, null, null),
-      mkNaturalTrail("task_lantern_1", "relay_2_1", -6.0, 1.5, false, null, null),
-      mkNaturalTrail("task_lantern_1", "dock_2", -14.0, 1.7, false, null, null),
-      mkNaturalTrail("dock_2", "task_lantern_2", 12.0, 1.6, false, null, null),
-      mkNaturalTrail("task_lantern_2", "relay_2_2", 8.0, 1.5, false, null, null),
-      // Act 2 -> Act 4 & Cloud-Crowned Spires (walking SPIRES_SPINE 8m -> 138m)
-      mkNaturalTrail("maren_workshop", "weather_3", 0, 1.7, false, null, null, [{ x: 128, z: -195 }]),
+      mkNaturalTrail("task_prism_1", "dock_2", 18.0, 1.7, false, null, null),
+      mkNaturalTrail("dock_2", "task_lantern_1", -12.0, 1.6, false, null, null),
+      mkNaturalTrail("task_lantern_1", "relay_2_1", 14.0, 1.6, false, null, null),
+      mkNaturalTrail("dock_2", "task_lantern_2", 14.0, 1.6, false, null, null),
+      mkNaturalTrail("task_lantern_2", "relay_2_2", -12.0, 1.6, false, null, null),
+      // Act 2 -> Act 4 & Cloud-Crowned Spires (walking SPIRES_SPINE 9.9m -> 138m)
+      mkNaturalTrail("relay_1_2", "weather_3", 0, 1.7, false, null, null, [{ x: 128, z: -195 }]),
       mkNaturalTrail("weather_3", "task_anemo_1", 4.0, 1.5, false, null, null),
       mkNaturalTrail("weather_3", "task_anemo_2", 0, 1.6, false, null, null, [{ x: 46, z: -306 }]),
       mkNaturalTrail("task_anemo_2", "relay_3_1", -6.0, 1.6, false, null, null),
@@ -1472,6 +1492,7 @@
       });
     }
     const mw = villages[1];
+    const ws0Node = nodeById.ws_0;
     curatedCottages.push({
       id: "maren_workshop_cottage",
       villageId: "maren_workshop",
@@ -1479,7 +1500,7 @@
       y: mw.y,
       z: mw.z,
       sc: 1.05,
-      rot: Math.atan2(-(-28 - mw.x), -34 - mw.z),
+      rot: Math.atan2(-(ws0Node.x - mw.x), ws0Node.z - mw.z),
       seed: 0.42,
     });
 
@@ -1974,6 +1995,76 @@
     c.width = c.height = size;
     const ctx = c.getContext("2d");
     drawFn(ctx, size);
+    // Bleed RGB from opaque neighbors into transparent texels to eliminate dark alpha-mipmap fringes
+    const img = ctx.getImageData(0, 0, size, size);
+    const d = img.data;
+    const len = size * size;
+    let sumR = 0, sumG = 0, sumB = 0, count = 0;
+    for (let p = 0; p < len; p++) {
+      const i = p * 4;
+      if (d[i + 3] > 24) {
+        sumR += d[i];
+        sumG += d[i + 1];
+        sumB += d[i + 2];
+        count++;
+      }
+    }
+    if (count > 0) {
+      const meanR = (sumR / count) | 0;
+      const meanG = (sumG / count) | 0;
+      const meanB = (sumB / count) | 0;
+      let tmp = new Uint8ClampedArray(d);
+      for (let pass = 0; pass < 2; pass++) {
+        const src = pass === 0 ? d : tmp;
+        const dst = pass === 0 ? tmp : d;
+        for (let y = 0; y < size; y++) {
+          const y0 = Math.max(0, y - 1), y1 = Math.min(size - 1, y + 1);
+          for (let x = 0; x < size; x++) {
+            const i = (y * size + x) * 4;
+            if (src[i + 3] > 0) continue;
+            const x0 = Math.max(0, x - 1), x1 = Math.min(size - 1, x + 1);
+            let r = 0, g = 0, b = 0, n = 0;
+            for (let ny = y0; ny <= y1; ny++) {
+              for (let nx = x0; nx <= x1; nx++) {
+                const j = (ny * size + nx) * 4;
+                if (src[j + 3] > 0 || (pass === 0 && src[j + 3] > 16)) {
+                  if (src[j + 3] > 0) {
+                    r += src[j];
+                    g += src[j + 1];
+                    b += src[j + 2];
+                    n++;
+                  }
+                }
+              }
+            }
+            if (n > 0) {
+              dst[i] = (r / n) | 0;
+              dst[i + 1] = (g / n) | 0;
+              dst[i + 2] = (b / n) | 0;
+            }
+          }
+        }
+        if (pass === 0) {
+          for (let p = 0; p < len; p++) {
+            const i = p * 4;
+            if (d[i + 3] === 0 && (tmp[i] | tmp[i + 1] | tmp[i + 2])) {
+              d[i] = tmp[i];
+              d[i + 1] = tmp[i + 1];
+              d[i + 2] = tmp[i + 2];
+            }
+          }
+        }
+      }
+      for (let p = 0; p < len; p++) {
+        const i = p * 4;
+        if (d[i + 3] === 0 && d[i] === 0 && d[i + 1] === 0 && d[i + 2] === 0) {
+          d[i] = meanR;
+          d[i + 1] = meanG;
+          d[i + 2] = meanB;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+    }
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texImage2D(
@@ -2103,7 +2194,7 @@
         const mx = lerp(s * 0.5, ex, 0.34);
         const my = lerp(y, ey, 0.34);
         const shade = 0.65 + t * 0.35;
-        ctx.fillStyle = `rgba(${Math.round(18 * shade)},${Math.round(52 * shade)},${Math.round(22 * shade)},0.65)`;
+        ctx.fillStyle = `rgba(${Math.round(38 * shade)},${Math.round(82 * shade)},${Math.round(44 * shade)},0.72)`;
         ctx.beginPath();
         ctx.ellipse(
           mx,
@@ -2151,8 +2242,8 @@
           const nSide = n % 2 === 0 ? 1 : -1;
           const nAng = ang + nSide * (0.45 + (n % 3) * 0.18);
           const nLen = (1 - nt * 0.45) * (10 + (n % 4) * 3.5) * sc;
-          const shade = 0.58 + t * 0.32 + nt * 0.22;
-          ctx.strokeStyle = `rgb(${Math.round((20 + (i % 14)) * shade)},${Math.round((60 + (i % 26)) * shade)},${Math.round((26 + (i % 12)) * shade)})`;
+          const shade = 0.68 + t * 0.30 + nt * 0.24;
+          ctx.strokeStyle = `rgb(${Math.round((48 + (i % 18)) * shade)},${Math.round((108 + (i % 32)) * shade)},${Math.round((52 + (i % 16)) * shade)})`;
           ctx.lineWidth = 2.8 * sc;
           ctx.beginPath();
           ctx.moveTo(nx, ny);
@@ -2326,7 +2417,7 @@
         const y = s * (0.12 + tier * 0.125),
           w = s * (0.095 + tier * 0.042),
           h = s * 0.18;
-        ctx.fillStyle = `rgb(${16 + tier * 2},${38 + tier * 4},${20 + tier * 2})`;
+        ctx.fillStyle = `rgb(${34 + tier * 4},${78 + tier * 8},${40 + tier * 4})`;
         ctx.beginPath();
         ctx.moveTo(s * 0.5, y - h * 0.78);
         ctx.lineTo(s * 0.5 + w, y + h * 0.45);
@@ -3342,12 +3433,12 @@
     for (let i = 0; i < 4; i++)
       b.curvedCard(
         0,
-        0.02,
+        -0.04,
         0,
         0.38,
         0.62,
         (i * Math.PI) / 2 + 0.35,
-        0.46,
+        0.44,
         0.28,
         0.16,
         0.72,
@@ -3356,13 +3447,13 @@
     for (let i = 0; i < 6; i++)
       b.curvedCard(
         0,
-        0.02,
+        -0.04,
         0,
         0.48,
         0.84,
         (i * Math.PI) / 3,
-        0.76,
-        0.36,
+        0.62,
+        0.34,
         0.18,
         0.82,
         0.65,
@@ -3648,22 +3739,38 @@
     b.box(0.02, 0.112, 0.0, 0.12, 0.012, 0.36, 0.55, 0.86, 0);
     meshes.conduit = b.build();
 
-    // Stylized Low Coastal & Woodland Shrub (clustered foliage cards)
+    // Grounded 2-Tier Domed Coastal & Woodland Shrub (lower skirt + upper dome)
     b = makeBuilder(gl);
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + 0.4;
       b.curvedCard(
-        Math.cos(a) * 0.22,
-        0.46 + (i % 2) * 0.14,
-        Math.sin(a) * 0.22,
-        0.95,
-        0.88,
+        Math.cos(a) * 0.10,
+        -0.08,
+        Math.sin(a) * 0.10,
+        0.86,
+        0.72,
         a,
-        1.15,
-        0.28,
-        0.1,
-        0.45 + (i % 3) * 0.12,
-        0.42,
+        0.58,
+        0.22,
+        0.18,
+        0.54 + (i % 2) * 0.10,
+        0.24,
+      );
+    }
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.78;
+      b.curvedCard(
+        Math.cos(a) * 0.06,
+        0.10,
+        Math.sin(a) * 0.06,
+        0.76,
+        0.64,
+        a,
+        0.36,
+        0.20,
+        0.16,
+        0.74 + (i % 2) * 0.10,
+        0.38,
       );
     }
     meshes.shrub = b.build();
@@ -3990,7 +4097,7 @@
     }
     const chunkLighthouses = [];
     for (const lh of getIslandLighthouses()) {
-      const m = half + 12;
+      const m = half + 42;
       if (Math.abs(lh.x - chunkMidX) <= m && Math.abs(lh.z - chunkMidZ) <= m) {
         chunkLighthouses.push(lh);
       }
@@ -4048,6 +4155,11 @@
     for (const cot of wg.curatedCottages) {
       if (!inChunk(cot.x, cot.z)) continue;
       const hy = getTerrainHeight(cot.x, cot.z);
+      const em =
+        cot.id === "maren_workshop_cottage" &&
+        discoveredJournal.has("maren_workshop")
+          ? 1.0
+          : 0.0;
       pushInst(
         "cottages",
         cot.x,
@@ -4057,7 +4169,7 @@
         cot.rot,
         0,
         cot.seed,
-        0.0,
+        em,
       );
       colliders.push({ x: cot.x, z: cot.z, r: 2.8 * cot.sc });
     }
@@ -4434,6 +4546,31 @@
       pushInst("weatherStations", nWeather.x, wy, nWeather.z, 1.0, rot, 0.72, 0.44);
       colliders.push({ x: nWeather.x, z: nWeather.z, r: 2.1 });
     }
+    // Trail signposts guiding Act 1 Waystone -> Maren's Workshop -> Warm Springs
+    const nMaren = wg.nodeById.maren_workshop;
+    const nPrism2 = wg.nodeById.task_prism_2;
+    if (nWs0 && nMaren) {
+      const dx = nMaren.x - nWs0.x, dz = nMaren.z - nWs0.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const spX = nWs0.x + (dx / len) * 8.0 - (dz / len) * 2.2;
+      const spZ = nWs0.z + (dz / len) * 8.0 + (dx / len) * 2.2;
+      if (inChunk(spX, spZ)) {
+        const rot = Math.atan2(-(nMaren.x - spX), nMaren.z - spZ);
+        pushInst("signposts", spX, getTerrainHeight(spX, spZ), spZ, 1.0, rot, 0, 0.49);
+        colliders.push({ x: spX, z: spZ, r: 0.35 });
+      }
+    }
+    if (nMaren && nPrism2) {
+      const dx = nPrism2.x - nMaren.x, dz = nPrism2.z - nMaren.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const spX = nMaren.x + (dx / len) * 5.2 - (dz / len) * 2.0;
+      const spZ = nMaren.z + (dz / len) * 5.2 + (dx / len) * 2.0;
+      if (inChunk(spX, spZ)) {
+        const rot = Math.atan2(-(nPrism2.x - spX), nPrism2.z - spZ);
+        pushInst("signposts", spX, getTerrainHeight(spX, spZ), spZ, 1.0, rot, 0, 0.58);
+        colliders.push({ x: spX, z: spZ, r: 0.35 });
+      }
+    }
     if (nWeather) {
       const nVane2 = wg.nodeById.task_anemo_2 || wg.nodeById.relay_3_1;
       const spX = nWeather.x - 3.6,
@@ -4542,13 +4679,17 @@
         Math.abs(st.z - chunkMidZ) > half + st.r + 4
       )
         continue;
-      const treeCount = st.trees || 3;
+      const treeCount = st.trees !== undefined ? st.trees : 3;
       for (let ti = 0; ti < treeCount; ti++) {
-        const ang = hash2D(si * 17 + ti, 311, 719) * Math.PI * 2;
-        const rad = st.r * (0.06 + hash2D(ti * 13, si * 23, 727) * 0.24);
+        const ang =
+          (ti / Math.max(1, treeCount)) * Math.PI * 2 +
+          (hash2D(si * 17 + ti, 311, 719) - 0.5) * 0.45;
+        const rad = st.r * (0.18 + hash2D(ti * 13, si * 23, 727) * 0.20);
         const tx = st.x + Math.cos(ang) * rad;
         const tz = st.z + Math.sin(ang) * rad;
         if (!inChunk(tx, tz)) continue;
+        if (Math.hypot(tx - ISLAND.seaStack.x, tz - ISLAND.seaStack.z) < 36.0)
+          continue;
         const th = getTerrainHeight(tx, tz);
         if (th < WATER_LEVEL + 4.5) continue;
         const seed = hash2D(si + 11, ti + 29, 733);
@@ -4561,12 +4702,16 @@
     const midClim = getClimate(chunkMidX, chunkMidZ);
     if (midClim.islandMask < 0.03) return;
 
-    // Organic Flora: Cathedral Silver-White Glade Groves, PNW Coastal Spruce & Alpine Pines
-    for (let i = 0; i < 30; i++) {
-      const rx = hash2D(cx * 31 + i, cz * 17, 811),
-        rz = hash2D(cx * 19, cz * 29 + i, 823);
-      const x = ox + rx * CHUNK_SIZE,
-        z = oz + rz * CHUNK_SIZE;
+    // Organic Flora: Stratified 5x5 Jittered Grid (guarantees >= 3.07m trunk separation across chunk edges)
+    const TREE_GRID = 5;
+    const TREE_CELL = CHUNK_SIZE / TREE_GRID;
+    for (let i = 0; i < TREE_GRID * TREE_GRID; i++) {
+      const gx = i % TREE_GRID,
+        gz = (i / TREE_GRID) | 0;
+      const jx = 0.24 + hash2D(cx * 31 + i, cz * 17, 811) * 0.52,
+        jz = 0.24 + hash2D(cx * 19, cz * 29 + i, 823) * 0.52;
+      const x = ox + (gx + jx) * TREE_CELL,
+        z = oz + (gz + jz) * TREE_CELL;
       const c = getClimate(x, z);
       if (c.islandMask < 0.08 || c.poolMask > 0.45) continue;
       const h = getTerrainHeight(x, z, c);
@@ -4575,7 +4720,7 @@
       if (
         inAnyVillage(x, z, 1, 3.5) ||
         inAnyWaystone(x, z, 6.0) ||
-        inAnyLighthouse(x, z, 8.0) ||
+        inAnyLighthouse(x, z, 36.0) ||
         nearLandmark(x, z, 7.5) ||
         getPathMask(x, z) > 0.35
       )
@@ -4590,7 +4735,7 @@
 
       let dens;
       if (isGlade) {
-        dens = 0.64 + smoothstep(0.26, 0.66, rawForest) * 0.32;
+        dens = Math.min(0.96, (0.64 + smoothstep(0.26, 0.66, rawForest) * 0.32) * 1.12);
       } else if (isTerrace) {
         // Keep central terrace amphitheater vistas open; cluster light groves near flanks/hamlet
         const sightDist = Math.hypot(x + 82, z - 285);
@@ -4598,7 +4743,7 @@
         dens = smoothstep(0.54, 0.74, rawForest) * 0.46 * sightClear;
       } else if (isBay) {
         // Lush PNW spruce-hemlock headlands rising right off coastal bluffs
-        dens = h > 1.8 ? smoothstep(0.28, 0.62, rawForest) * 0.72 : 0.0;
+        dens = h > 1.8 ? Math.min(0.96, smoothstep(0.28, 0.62, rawForest) * 0.72 * 1.12) : 0.0;
       } else {
         dens =
           smoothstep(0.44, 0.72, rawForest) *
@@ -4654,13 +4799,23 @@
           fz = z + Math.sin(fa) * fr;
         if (inChunk(fx, fz)) {
           const fc = getClimate(fx, fz);
-          if (fc.poolMask <= 0.45) {
+          const fh = getTerrainHeight(fx, fz, fc);
+          const fn = getTerrainNormal(fx, fz);
+          if (
+            fc.poolMask <= 0.45 &&
+            fh > WATER_LEVEL + 0.45 &&
+            fn[1] >= 0.82 &&
+            getPathMask(fx, fz) <= 0.35 &&
+            !nearChunkCollider(fx, fz, 0.55)
+          ) {
+            const fsc = 0.78 + seed * 0.48;
+            const fernSink = (1.0 - fn[1]) * fsc * 0.65 + 0.04;
             pushInst(
               "ferns",
               fx,
-              getTerrainHeight(fx, fz, fc),
+              fh - fernSink,
               fz,
-              0.78 + seed * 0.48,
+              fsc,
               fa,
               0.46,
               seed,
@@ -4681,6 +4836,7 @@
       if (
         inAnyVillage(x, z, 1, 0) ||
         nearLandmark(x, z, 6.5) ||
+        nearChunkCollider(x, z, 1.15) ||
         getPathMask(x, z) > 0.35
       )
         continue;
@@ -4818,11 +4974,16 @@
       if (pm > 0.24) {
         sc *= lerp(1.0, 0.48, smoothstep(0.24, 0.62, pm));
       }
+      if (kind === "ferns" && nearChunkCollider(x, z, 0.85)) continue;
+      const coverSink =
+        kind === "ferns"
+          ? (1.0 - n[1]) * sc * 0.65 + 0.04
+          : (1.0 - n[1]) * sc * 0.35 + 0.02;
 
       pushInst(
         kind,
         x,
-        h,
+        h - coverSink,
         z,
         sc,
         hash2D(cx, cz + i, 983) * 6.28,
@@ -4871,19 +5032,22 @@
       if (
         inAnyVillage(x, z, 0.92, 1.5) ||
         inAnyWaystone(x, z, 4.5) ||
+        inAnyLighthouse(x, z, 14.0) ||
         nearLandmark(x, z, 5.5) ||
         getPathMask(x, z) > 0.26
       )
         continue;
       const n = getTerrainNormal(x, z);
-      if (n[1] < 0.80) continue;
+      if (n[1] < 0.84) continue;
       const patch = fbm2D(x * 0.042, z * 0.042, 2, 1019);
       const baseChance = c.wSpires > 0.35 ? 0.28 * (1.0 - smoothstep(40, 64, h)) : c.wBay > 0.35 ? 0.48 : 0.42;
       if (hash2D(cx * 11 + i, cz * 17 + i, 1021) > baseChance * (0.45 + patch * 0.75)) continue;
       const seed = hash2D(cx + i * 3, cz - i, 1031);
       const sc = 0.75 + seed * 0.65;
+      if (nearChunkCollider(x, z, 0.95 * sc)) continue;
+      const shrubSink = (1.0 - n[1]) * sc * 0.85 + 0.08;
       const tint = c.wSpires > 0.35 ? 0.62 + seed * 0.28 : 0.34 + seed * 0.36;
-      pushInst("shrubs", x, h - 0.06, z, sc, hash2D(cx, cz + i, 1033) * Math.PI * 2, tint, seed);
+      pushInst("shrubs", x, h - shrubSink, z, sc, hash2D(cx, cz + i, 1033) * Math.PI * 2, tint, seed);
     }
 
     // Mossy Fallen Logs inside Glade & Coastal Forests
@@ -5036,11 +5200,15 @@
         const midClim = getClimate(midX, midZ);
         if (midClim.islandMask < 0.03) continue;
 
-        for (let i = 0; i < 30; i++) {
-          const rx = hash2D(cx * 31 + i, cz * 17, 811),
-            rz = hash2D(cx * 19, cz * 29 + i, 823);
-          const x = ox + rx * CHUNK_SIZE,
-            z = oz + rz * CHUNK_SIZE;
+        const TREE_GRID = 5;
+        const TREE_CELL = CHUNK_SIZE / TREE_GRID;
+        for (let i = 0; i < TREE_GRID * TREE_GRID; i++) {
+          const gx = i % TREE_GRID,
+            gz = (i / TREE_GRID) | 0;
+          const jx = 0.24 + hash2D(cx * 31 + i, cz * 17, 811) * 0.52,
+            jz = 0.24 + hash2D(cx * 19, cz * 29 + i, 823) * 0.52;
+          const x = ox + (gx + jx) * TREE_CELL,
+            z = oz + (gz + jz) * TREE_CELL;
           const c = getClimate(x, z);
           if (c.islandMask < 0.08 || c.poolMask > 0.45) continue;
           const h = getTerrainHeight(x, z, c);
@@ -5066,7 +5234,7 @@
           }
           if (!blocked) {
             for (let k = 0; k < lighthouses.length; k++) {
-              if (Math.hypot(x - lighthouses[k].x, z - lighthouses[k].z) < 8.0) {
+              if (Math.hypot(x - lighthouses[k].x, z - lighthouses[k].z) < 36.0) {
                 blocked = true;
                 break;
               }
@@ -5092,13 +5260,13 @@
 
           let dens;
           if (isGlade) {
-            dens = 0.64 + smoothstep(0.26, 0.66, rawForest) * 0.32;
+            dens = Math.min(0.96, (0.64 + smoothstep(0.26, 0.66, rawForest) * 0.32) * 1.12);
           } else if (isTerrace) {
             const sightDist = Math.hypot(x + 82, z - 285);
             const sightClear = smoothstep(48, 115, sightDist);
             dens = smoothstep(0.54, 0.74, rawForest) * 0.46 * sightClear;
           } else if (isBay) {
-            dens = h > 1.8 ? smoothstep(0.28, 0.62, rawForest) * 0.72 : 0.0;
+            dens = h > 1.8 ? Math.min(0.96, smoothstep(0.28, 0.62, rawForest) * 0.72 * 1.12) : 0.0;
           } else {
             dens =
               smoothstep(0.44, 0.72, rawForest) *
@@ -5135,12 +5303,16 @@
     // Include perched conifers atop offshore PNW sea stacks so they render from all views
     for (let si = 0; si < ISLAND.seaStacks.length; si++) {
       const st = ISLAND.seaStacks[si];
-      const treeCount = st.trees || 3;
+      const treeCount = st.trees !== undefined ? st.trees : 3;
       for (let ti = 0; ti < treeCount; ti++) {
-        const ang = hash2D(si * 17 + ti, 311, 719) * Math.PI * 2;
-        const rad = st.r * (0.06 + hash2D(ti * 13, si * 23, 727) * 0.24);
+        const ang =
+          (ti / Math.max(1, treeCount)) * Math.PI * 2 +
+          (hash2D(si * 17 + ti, 311, 719) - 0.5) * 0.45;
+        const rad = st.r * (0.18 + hash2D(ti * 13, si * 23, 727) * 0.20);
         const tx = st.x + Math.cos(ang) * rad;
         const tz = st.z + Math.sin(ang) * rad;
+        if (Math.hypot(tx - ISLAND.seaStack.x, tz - ISLAND.seaStack.z) < 36.0)
+          continue;
         const th = getTerrainHeight(tx, tz);
         if (th < WATER_LEVEL + 4.5) continue;
         const seed = hash2D(si + 11, ti + 29, 733);

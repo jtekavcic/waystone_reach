@@ -1027,6 +1027,28 @@
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(list));
     }
   }
+  function refreshMarenWorkshopVisual() {
+    const wg = getWorldGraph();
+    const mw = wg.nodeById.maren_workshop;
+    if (!mw) return;
+    const em = discoveredJournal.has("maren_workshop") ? 1.0 : 0.0;
+    for (const ch of chunks.values()) {
+      const list = ch.lists.cottages;
+      const ib = ch.instBufs.cottages;
+      if (!list || !list.length || !ib) continue;
+      let dirty = false;
+      for (let j = 0; j < list.length; j += 8) {
+        if (Math.hypot(list[j] - mw.x, list[j + 2] - mw.z) < 2.0) {
+          list[j + 7] = em;
+          dirty = true;
+        }
+      }
+      if (dirty) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, ib.buf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(list));
+      }
+    }
+  }
   function refreshConduitVisual(relayId) {
     const segs = getWorldGraph().conduitSegments.filter(
       (s) => s.relayId === relayId,
@@ -2689,7 +2711,7 @@
     clearTimeout(loreTimer);
     loreTimer = setTimeout(
       () => $("lore-banner").classList.remove("show"),
-      6800,
+      9600,
     );
   }
   function getIslandWaystoneForNode(node) {
@@ -2926,6 +2948,7 @@
       updateObjectivePill();
       renderSatchelBar();
       refreshChalkWallMarble();
+      refreshMarenWorkshopVisual();
 
       syncSubsystemHUD();
       updateJournalTelemetry();
@@ -2972,13 +2995,20 @@
       discoveredJournal.set(nodeId, jEntry);
       updateJournalTelemetry();
       updateObjectivePill();
+      if (nodeId === "maren_workshop") {
+        refreshMarenWorkshopVisual();
+        if (persist) {
+          const tPrism2 = wg.nodeById.task_prism_2;
+          if (tPrism2) triggerLookBeat(tPrism2.x, tPrism2.y + 3.0, tPrism2.z, 2.0);
+        }
+      }
       if (jEntry.stamp) showDiagFlash(jEntry.stamp, 2600);
       if (persist) saveProgress();
     }
     if (showBanner) {
       showLoreBanner(
         `${String(jEntry.order).padStart(2, "0")}. ${jEntry.title}`,
-        jEntry.summary || jEntry.body,
+        jEntry.body || jEntry.summary,
         `Act ${jEntry.act} · ${jEntry.author}`,
       );
     }
@@ -3840,10 +3870,11 @@
       const dist = Math.hypot(player.x - node.x, player.z - node.z);
       const dy = Math.abs(player.y - (node.y + 1.2));
 
+      const autoDiscR = node.id === "village_0" ? 14.0 : 10.5;
       if (
         (node.role === "village" ||
           (node.role === "landmark" && node.autoDiscover)) &&
-        dist < 14.0 &&
+        dist < autoDiscR &&
         dy < 8.0 &&
         node.journal &&
         !discoveredJournal.has(node.id)
@@ -3863,10 +3894,17 @@
       ) {
         if (dist3 < bestDist3) {
           bestDist3 = dist3;
+          const LANDMARK_PROMPTS = {
+            maren_workshop: "[E] Read Maren's Ledger",
+            dock_2: "[E] Read Halcyon Manifest",
+            mirror_lighthouse: "[E] Read Toma's Log",
+            weather_3: "[E] Read Station Log",
+            glasshouse_0: "[E] Read Conservatory Note",
+          };
           nextInteract = {
             kind: node.role,
             node,
-            prompt: `[E] Read Note`,
+            prompt: LANDMARK_PROMPTS[node.id] || "[E] Read Note",
           };
         }
       } else if (
@@ -4665,9 +4703,9 @@
     pulseWaveColor = [1.55, 1.15, 0.42];
     if (prov === 1) painterFlash = 1.0;
     const nextLookTargets = [
-      ISLAND.regions.glade,
-      ISLAND.regions.bay,
-      ISLAND.regions.spires,
+      wg.nodeById.maren_workshop || ISLAND.regions.glade,
+      wg.nodeById.dock_2 || ISLAND.regions.bay,
+      wg.nodeById.weather_3 || ISLAND.regions.spires,
       wg.nodeById.cache_lighthouse_roof,
     ];
     const lookTgt = nextLookTargets[prov];
